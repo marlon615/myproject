@@ -34,6 +34,11 @@ async function sign(page) {
   for (let i = 1; i <= 18; i++) await page.mouse.move(b.x + 40 + i * 14, b.y + b.height * 0.6 - Math.sin(i / 2) * 30);
   await page.mouse.up();
 }
+async function pin(page, digits) { for (const d of digits) await page.click(`.pin-key[data-d="${d}"]`); }
+async function unlock(page, digits = "1357") {
+  await page.waitForSelector("#pin-title, #od-today, #st-name, #rec-list, .rec-card", { timeout: 8000 });
+  if (await page.locator("#pin-title").count()) { await pin(page, digits); await page.waitForSelector("#pin-title", { state: "detached", timeout: 8000 }); }
+}
 const dbAll = (page, store) => page.evaluate(async (s) => (await import("/js/db.js"))[s].all(), store);
 async function pay(page, supplier, invoice, amount) {
   await page.goto(`${PAY}/#/`);
@@ -68,6 +73,19 @@ async function pay(page, supplier, invoice, amount) {
     check(made.connected && made.store.name === "Hill Top Grocery" && made.store.ownerLink.startsWith(`${PAY}/?k=`) && made.store.paid === false, "the maker's console creates a Marlon Pay store with an owner link (unpaid to start)");
     const ownerLink = made.store.ownerLink, storeId = made.store.id;
     const other = (await (await post(MARLON, "/api/console/pay", { name: "Corner Shop", places: 0 }, token)).json()).store;
+    // Unpaid stores are blocked, with a message to contact the seller.
+    const blockedTry = await post(PAY, "/api/activate", { key: ownerLink.split("k=")[1], device: "f".repeat(32) });
+    const blockedMsg = (await blockedTry.json()).error || "";
+    check(blockedTry.status === 403 && /isn't active for this store yet/.test(blockedMsg) && /contact us at marlonapp\.sales@gmail\.com/.test(blockedMsg), "an unpaid store is blocked, telling the owner to contact us (marlonapp.sales@gmail.com)", blockedMsg.slice(0, 90));
+    const uctx = await browser.newContext({ ...PHONE });
+    const U = await uctx.newPage();
+    await U.goto(ownerLink);
+    await U.waitForFunction(() => /can't be used here/.test(document.querySelector(".gate h1")?.textContent || ""));
+    check(/contact us at marlonapp\.sales@gmail\.com/.test(await U.textContent(".gate")), "…and the app shows that message on the phone");
+    await U.screenshot({ path: path.join(OUT, "pay-0-unpaid.png") });
+    await uctx.close();
+    for (const id of [storeId, other.id]) await post(MARLON, "/api/console/pay/set", { id, paid: true }, token);
+    check((await (await fetch(`${MARLON}/api/console/pay`, { headers: { Authorization: `Bearer ${token}` } })).json()).stores.find((x) => x.id === storeId).paid, "the maker marks the store paid in the console");
 
     // ── Owner device ────────────────────────────────────────────────────────────────────────────────────────────
     const octx = await browser.newContext({ ...PHONE, acceptDownloads: true });
@@ -100,7 +118,13 @@ async function pay(page, supplier, invoice, amount) {
 
     // ── Staff link: locked to the first device ────────────────────────────────────────────────────────────────
     await O.click("#nav-staff");
+    await O.waitForSelector("#pin-title");
+    check(/Choose an owner PIN/.test(await O.textContent("#pin-title")), "the owner's private screens ask the owner to choose a PIN first");
+    await pin(O, "1357"); await O.click("#pin-ok");
+    await O.waitForFunction(() => /Enter the same PIN again/.test(document.getElementById("pin-title")?.textContent || ""));
+    await pin(O, "1357"); await O.click("#pin-ok");
     await O.waitForSelector("#st-name");
+    check(true, "after choosing the PIN (and entering it again), the Staff screen opens");
     await O.fill("#st-name", "Andre"); await O.click("#st-add");
     await O.waitForSelector(".staff .staff-link");
     const staffLink = await O.inputValue(".staff .staff-link");
@@ -149,6 +173,7 @@ async function pay(page, supplier, invoice, amount) {
     await A.waitForSelector("#sync-pill");
     check(/1 waiting to send/.test(await A.textContent("#sync-pill")), "offline: after reloading the app, the record is still there, waiting to send", await A.textContent("#sync-pill"));
     await A.goto(`${PAY}/#/records`); await A.waitForSelector(".rec-row");
+    check(await A.locator("#pin-title").count() === 0, "staff are never asked for the owner's PIN (they see only their own records)");
     check(/waiting to send/.test(await A.textContent(".rec-list")), "the records list shows it's waiting to send");
     await actx.setOffline(false);
     await A.evaluate(() => window.__paySync());
@@ -172,7 +197,20 @@ async function pay(page, supplier, invoice, amount) {
     await pay(O, "Island Fresh", "INV-102", "80");
     await O.evaluate(() => window.__paySync());
     await O.click("#nav-owner");
+    await unlock(O);
     await O.waitForSelector("#od-today");
+    // Lock, a wrong PIN, then the right one.
+    await O.click("#od-lock");
+    await O.waitForSelector("#sup-add");
+    await O.click("#nav-owner");
+    await O.waitForSelector("#pin-title");
+    await pin(O, "0000");
+    await O.waitForFunction(() => /isn't right\. 4 more tries/.test(document.getElementById("pin-msg")?.textContent || ""));
+    check(await O.locator("#od-today").count() === 0, "after Lock, the dashboard needs the PIN again; a wrong PIN is refused (4 more tries before a wait)");
+    await O.screenshot({ path: path.join(OUT, "pay-5a-pin.png") });
+    await pin(O, "1357");
+    await O.waitForSelector("#od-today");
+    check(true, "the right PIN opens the dashboard");
     const tiles = { today: await O.textContent("#od-today strong"), week: await O.textContent("#od-week strong"), month: await O.textContent("#od-month strong") };
     check(tiles.today === "$1,630.50" && tiles.week === "$1,630.50" && tiles.month === "$1,630.50", "dashboard: cash paid out today, this week and this month ($1,250.50 + $300 + $80)", JSON.stringify(tiles));
     const bySup = (await O.locator("#od-by-supplier tbody tr").allTextContents()).map((t) => t.replace(/\s+/g, " "));
@@ -219,6 +257,17 @@ async function pay(page, supplier, invoice, amount) {
     const many = await O.evaluate(async () => { const { pagesToPdfBlob } = await import("/js/pdf.js"); const c = () => { const x = document.createElement("canvas"); x.width = 200; x.height = 260; return x; }; return new TextDecoder("latin1").decode(await (await pagesToPdfBlob([c(), c(), c()])).arrayBuffer()).match(/\/Count (\d+)/)[1]; });
     check(many === "3", "long reports run over several pages", many);
 
+    // Forgot PIN: type RESET, choose a new one; records untouched.
+    await O.click("#od-lock"); await O.waitForSelector("#sup-add");
+    await O.click("#nav-owner"); await O.waitForSelector("#pin-forgot");
+    await O.click("#pin-forgot"); await O.fill("#pin-reset-text", "reset"); await O.click("#pin-reset-go");
+    await O.waitForFunction(() => /Choose a new PIN/.test(document.getElementById("pin-title")?.textContent || ""));
+    await pin(O, "2468"); await O.click("#pin-ok");
+    await O.waitForFunction(() => /Enter the new PIN again/.test(document.getElementById("pin-title")?.textContent || ""));
+    await pin(O, "2468"); await O.click("#pin-ok");
+    await O.waitForSelector("#od-today");
+    check(/Owner PIN last reset on/.test(await O.textContent("#od-pin-reset")) && (await O.textContent("#od-today strong")) === "$1,630.50", "Forgot PIN: type RESET, choose a new PIN; the dashboard says when it was reset and the records are untouched");
+
     // ── Encryption at rest and privacy between stores ──────────────────────────────────────────────────────────
     const files = []; const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else files.push(p); } }; walk(payState);
     check(files.length > 0 && !files.some((f) => fs.readFileSync(f).includes("iVBORw0KGgo")), "signatures are stored encrypted (no signature picture readable in the server's storage files)", `${files.length} files searched`);
@@ -247,15 +296,22 @@ async function pay(page, supplier, invoice, amount) {
     await C.waitForSelector(".con-pay-store");
     const card = C.locator(".con-pay-store", { hasText: "Hill Top Grocery" });
     const cardText = (await card.textContent()).replace(/\s+/g, " ");
-    check(/Unpaid/.test(cardText) && /Suppliers ?2/.test(cardText) && /Payments signed ?3 in all · 3 in 30 days/.test(cardText) && /2 devices in use/.test(cardText) && /1 of 2 staff places named/.test(cardText), "the console lists the store with its counts (active suppliers, payments, devices, staff places)", cardText.slice(0, 200));
+    check(/Paid/.test(cardText) && /Suppliers ?2/.test(cardText) && /Payments signed ?3 in all · 3 in 30 days/.test(cardText) && /2 devices in use/.test(cardText) && /1 of 2 staff places named/.test(cardText), "the console lists the store with its counts (active suppliers, payments, devices, staff places)", cardText.slice(0, 200));
     await card.locator(".con-pay-problems summary").click();
     const probs = await card.locator(".con-pay-problems").textContent();
     check(/second device tried to open a link/.test(probs) && /changed copy of a signed record/.test(probs) && /switched-off staff link/.test(probs), "the console shows the store's problems (second device, changed record refused, switched-off link)");
     check(!/Island Fresh|INV-101|1,250|Andre/.test(cardText + probs), "the console never shows the store's supplier names, invoice numbers, amounts or staff names");
     await C.screenshot({ path: path.join(OUT, "pay-7-console.png"), clip: await card.boundingBox() });
-    await card.locator("button", { hasText: "Mark paid" }).click();
-    await C.waitForFunction(() => [...document.querySelectorAll(".con-pay-store")].some((c) => /Hill Top/.test(c.textContent) && c.querySelector(".pay-paid-badge")?.textContent === "Paid" && /Mark unpaid/.test(c.textContent)));
-    check(true, "the console's paid/unpaid switch marks the store Paid");
+    await card.locator("button", { hasText: "Mark unpaid" }).click();
+    await C.waitForFunction(() => [...document.querySelectorAll(".con-pay-store")].some((c) => /Hill Top/.test(c.textContent) && c.querySelector(".pay-paid-badge")?.textContent === "Unpaid"));
+    await O.goto(`${PAY}/#/`); await O.waitForSelector("#sync-pill");
+    await O.evaluate(() => window.__paySync());
+    await O.waitForFunction(() => /isn't active yet/.test(document.querySelector(".gate h1")?.textContent || ""), null, { timeout: 8000 });
+    check(/contact us at marlonapp\.sales@gmail\.com/.test(await O.textContent(".gate")) && /Records already on this device are kept/.test(await O.textContent(".gate")), "marking a store unpaid in the console blocks it: the owner is told to contact us, records are kept");
+    await C.locator(".con-pay-store", { hasText: "Hill Top Grocery" }).locator("button", { hasText: "Mark paid" }).click();
+    await C.waitForFunction(() => [...document.querySelectorAll(".con-pay-store")].some((c) => /Hill Top/.test(c.textContent) && c.querySelector(".pay-paid-badge")?.textContent === "Paid"));
+    await O.reload(); await O.waitForSelector("#sup-add");
+    check((await O.evaluate(() => window.__paySync())).ok === true, "marking it paid again lets the store work again");
     await C.fill("#pay-name", "Sunrise Mart"); await C.fill("#pay-places", "1"); await C.click("#pay-create");
     await C.waitForSelector("#pay-created");
     check(/Owner link for Sunrise Mart/.test(await C.textContent("#pay-created")), "a new store can be created from the console, with its owner link");

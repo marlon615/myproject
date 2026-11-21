@@ -46,13 +46,15 @@ export function syncNow() {
       last = { ok: true };
       if (sendP.length < 15 && sendS.length < 200 && sendN.length < 50) break; // nothing more waiting
     }
+    // Blocked (unpaid, switched off, link taken): the app shows why. Records on the device are kept.
+    if (last.reason) document.dispatchEvent(new CustomEvent("pay:blocked", { detail: last }));
     return last;
   })().finally(async () => { running = null; listener(await waitingCount().catch(() => 0)); });
   return running;
 }
 
 export function startSync() {
-  const kick = () => { if (document.visibilityState !== "hidden") syncNow().then((r) => { if (r?.reason) document.dispatchEvent(new CustomEvent("pay:blocked", { detail: r })); }); };
+  const kick = () => { if (document.visibilityState !== "hidden") syncNow(); };
   kick();
   clearInterval(timer);
   timer = setInterval(kick, 15000);

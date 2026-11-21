@@ -4,7 +4,8 @@
  * The Worker serves the app (packed in from public/) and its API. One Durable Object (SQLite), PayHub, keeps every
  * store's data; every request is checked against the store's own link + device, so a store only ever sees its own.
  *
- * Links: the maker creates a store in the maker's console (marlon-app) → an owner link. The owner names staff places
+ * Links: the maker creates a store in the maker's console (marlon-app) → an owner link. A store can only be used once
+ * the maker has marked it paid (unpaid stores are blocked with a message to contact the seller). The owner names staff places
  * and shares each staff link. Every link locks to the first device that opens it (like Marlon); others are turned away.
  *
  *   POST /api/activate     { key, device }  → { ok, role: "owner"|"staff", store, staffName } | { ok: false, reason }
@@ -113,6 +114,8 @@ export class PayHub extends DurableObject {
     const r = key && this.#resolve(key);
     if (!r || !r.store) return { error: "unknown" };
     if (r.store.off) { this.#problem(r.store.id, "store-off", r.role); return { error: "storeoff" }; }
+    // A store the maker hasn't marked paid can't be used yet (records already on its devices are kept there).
+    if (!r.store.paid) { this.#problem(r.store.id, "store-unpaid", r.role); return { error: "unpaid" }; }
     if (r.place?.off) { this.#problem(r.store.id, "staff-off", `place ${r.place.n}`); return { error: "off" }; }
     const d = this.sql.exec("SELECT * FROM devices WHERE key = ?", key).toArray()[0];
     const now = new Date().toISOString();
@@ -282,6 +285,7 @@ const REASON = {
   taken: "This link is already in use on another device. Ask the store owner for your own link.",
   off: "This link has been switched off. Ask the store owner.",
   storeoff: "Marlon Pay is switched off for this store. Contact the person who sold it to you.",
+  unpaid: "Marlon Pay isn't active for this store yet, because payment hasn't been completed. Store owner: please contact us at marlonapp.sales@gmail.com to finish setting it up.",
   owner: "Only the store owner can do that.",
 };
 async function api(request, env, path) {

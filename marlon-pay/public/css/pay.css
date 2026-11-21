@@ -151,3 +151,14 @@ a { color: var(--brand); }
   font-weight: 700; z-index: 50; transition: transform .25s; max-width: 90vw; text-align: center; }
 .toast.is-on { transform: translate(-50%, 0); }
 @media print { .top, .btn, .nav { display: none !important; } }
+/* Owner PIN keypad (big keys, like a phone lock screen) */
+.pin-screen { max-width: 420px; justify-items: stretch; }
+.pin-lock { font-size: 34px; text-align: center; }
+.pin-dots { display: flex; justify-content: center; gap: 14px; margin: 4px 0; min-height: 18px; }
+.pin-dots span { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--ink-2); }
+.pin-dots span.is-on { background: var(--ink); border-color: var(--ink); }
+.pin-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.pin-key { min-height: 68px; border-radius: 18px; border: 1.5px solid var(--line-strong); background: var(--paper); color: var(--ink); font: inherit; font-size: 28px; font-weight: 700; cursor: pointer; }
+.pin-key:active { background: var(--brand-soft); border-color: var(--brand); }
+.pin-back { font-size: 22px; }
+#pin-msg:empty { display: none; }

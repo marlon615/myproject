@@ -605,6 +605,7 @@ const PAY_PROBLEMS = {
   "other-device": "A second device tried to open a link that's already in use",
   "staff-off": "A switched-off staff link tried to work",
   "store-off": "Someone tried to use the store while it's switched off",
+  "store-unpaid": "Someone tried to use the store while it's marked unpaid",
   "changed-record": "A device sent a changed copy of a signed record (refused, the original kept)",
 };
 function paySection() {
@@ -644,7 +645,7 @@ function paySection() {
     };
     box.replaceChildren(...[ // (flattened and without empty values: replaceChildren would print them)
       el("h2", { id: "con-h-pay" }, "Marlon Pay stores"),
-      el("p", { class: "con-note" }, "Stores using Marlon Pay, the signed cash-payout book. You see counts and problems only: each store's suppliers, amounts and signatures stay private to that store."),
+      el("p", { class: "con-note" }, "Stores using Marlon Pay, the signed cash-payout book. You see counts and problems only: each store's suppliers, amounts and signatures stay private to that store. An unpaid store is blocked: its owner and staff are asked to contact you at marlonapp.sales@gmail.com."),
       el("form", { class: "card con-card con-pay-new", onsubmit: async (e) => {
         e.preventDefault(); msg.hidden = true;
         const x = await api("/api/console/pay", { method: "POST", auth: true, body: { name: name.value, places: Number(places.value) } }).catch(() => null);
@@ -656,7 +657,7 @@ function paySection() {
         el("label", { class: "con-field" }, el("span", {}, "Staff places (links for staff, besides the owner)"), places),
         msg, el("button", { type: "submit", class: "btn btn-primary", id: "pay-create" }, "Create store and owner link")),
       created ? el("div", { class: "card con-card con-created", id: "pay-created" }, el("h3", {}, `Owner link for ${created.name}`),
-        el("p", { class: "con-note" }, "Send this to the store owner. It works on the first device that opens it. The owner adds staff and sends their links from Marlon Pay."), linkBox(created.ownerLink)) : null,
+        el("p", { class: "con-note" }, "Send this to the store owner. It works on the first device that opens it. The owner adds staff and sends their links from Marlon Pay. The store can't be used until you mark it paid."), linkBox(created.ownerLink)) : null,
       d.stores.length ? d.stores.map(card) : el("p", { class: "con-note" }, "No Marlon Pay stores yet.")].flat().filter(Boolean));
   }
   draw();

@@ -26,7 +26,9 @@ async function deliver(blob, name) {
 }
 const csvCell = (v) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
-export async function ownerDashboard({ openRecord }) {
+import { pinResetAt } from "./pin.js";
+
+export async function ownerDashboard({ openRecord, lock }) {
   const lic = await meta.get("license");
   const view = { from: periods().month, to: periods().today, q: "" };
   const box = h("main", { class: "wrap owner", id: "owner" });
@@ -54,7 +56,9 @@ export async function ownerDashboard({ openRecord }) {
     const lastSync = await meta.get("lastSync");
     put(box,
       h("div", { class: "owner-head" }, h("h1", { class: "title" }, "Cash paid out"),
-        h("button", { type: "button", class: "btn btn-small", id: "od-refresh", onclick: async (e) => { e.currentTarget.disabled = true; await syncNow(); render(); } }, "Refresh")),
+        h("div", { class: "row" },
+          h("button", { type: "button", class: "btn btn-small", id: "od-refresh", onclick: async (e) => { e.currentTarget.disabled = true; await syncNow(); render(); } }, "Refresh"),
+          h("button", { type: "button", class: "btn btn-small", id: "od-lock", onclick: () => lock() }, "🔒 Lock"))),
       h("p", { class: "muted" }, lastSync ? `Up to date as of ${prettyDate(lastSync.slice(0, 10))}, ${timeText(lastSync)}. Records from staff devices arrive when those devices have signal.` : "Records from staff devices arrive when those devices have signal."),
       h("div", { class: "tiles" }, tile("Today", today, "od-today"), tile("This week", week, "od-week"), tile("This month", month, "od-month")),
       h("section", { class: "card" },
@@ -66,7 +70,8 @@ export async function ownerDashboard({ openRecord }) {
         h("div", { class: "row" },
           h("button", { type: "button", class: "btn btn-primary", id: "od-csv", onclick: () => exportCsv(lic, ranged, ns, view) }, "Download CSV"),
           h("button", { type: "button", class: "btn btn-primary", id: "od-pdf", onclick: (e) => exportPdf(lic, ranged, ns, view, e.currentTarget) }, "Download PDF"))),
-      h("section", { class: "card" }, h("h2", {}, "Find a record"), search, h("p", { class: "muted small" }, "Shows the dates above until you search. Tap a record to see its signature."), results));
+      h("section", { class: "card" }, h("h2", {}, "Find a record"), search, h("p", { class: "muted small" }, "Shows the dates above until you search. Tap a record to see its signature."), results),
+      (await pinResetAt()) ? h("p", { class: "muted small", id: "od-pin-reset" }, `Owner PIN last reset on ${prettyDate((await pinResetAt()).slice(0, 10))}, ${timeText(await pinResetAt())}.`) : null);
     const onRange = () => { if (from.value && to.value) { view.from = from.value <= to.value ? from.value : to.value; view.to = from.value <= to.value ? to.value : from.value; render(); } };
     from.addEventListener("change", onRange); to.addEventListener("change", onRange);
     drawResults();

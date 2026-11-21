@@ -13,6 +13,7 @@ import { onSync, startSync, syncNow, waitingCount } from "./sync.js";
 import { SignaturePad } from "./signature.js";
 import { centsText, h, money, nameKey, prettyDate, put, timeText, tidy, toCents, todayISO, uid } from "./util.js";
 import { ownerDashboard, staffScreen } from "./owner.js";
+import { lockPin, pinScreen, pinUnlocked } from "./pin.js";
 
 const app = document.getElementById("app");
 const state = { lic: null, draft: null, waiting: 0, showArchived: false, query: "" };
@@ -101,7 +102,8 @@ async function start() {
   if (!state.lic) { gate("Open your personal link", "Marlon Pay opens from the link the store owner sent you. Each link works on one device."); return; }
   onSync((n) => { state.waiting = n; refreshPill(); });
   document.addEventListener("pay:blocked", (e) => {
-    if (["off", "storeoff", "taken", "unknown"].includes(e.detail.reason)) gate("This device has been switched off", `${e.detail.error || "Ask the store owner."} Records already on this device are kept.`);
+    if (e.detail.reason === "unpaid") gate("Marlon Pay isn't active yet", `${e.detail.error} Records already on this device are kept.`);
+    else if (["off", "storeoff", "taken", "unknown"].includes(e.detail.reason)) gate("This device has been switched off", `${e.detail.error || "Ask the store owner."} Records already on this device are kept.`);
   });
   window.addEventListener("hashchange", () => route());
   window.addEventListener("online", refreshPill); window.addEventListener("offline", refreshPill);
@@ -117,13 +119,18 @@ async function route() {
   const [path, query] = hash.slice(1).split("?");
   const parts = path.split("/").filter(Boolean);
   if (parts[0] === "marlon") return fromMarlon(new URLSearchParams(query || ""));
+  // The owner's private screens ask for the owner's PIN first (like Marlon's owner dashboard).
+  if (state.lic.role === "owner" && ["owner", "staff", "records", "record"].includes(parts[0]) && !pinUnlocked()) {
+    put(app, header()); const box = h("div"); app.append(box); window.scrollTo(0, 0);
+    return pinScreen(box, () => route());
+  }
   if (parts[0] === "supplier") return supplierForm(parts[1] === "new" ? null : parts[1]);
   if (parts[0] === "pay") return payForm(parts[1]);
   if (parts[0] === "sign") return signScreen();
   if (parts[0] === "done") return doneScreen(parts[1]);
   if (parts[0] === "records") return recordsScreen();
   if (parts[0] === "record") return recordScreen(parts[1]);
-  if (parts[0] === "owner" && state.lic.role === "owner") return screen(header(), await ownerDashboard({ openRecord: (id) => go(`#/record/${id}`) }));
+  if (parts[0] === "owner" && state.lic.role === "owner") return screen(header(), await ownerDashboard({ openRecord: (id) => go(`#/record/${id}`), lock: () => { lockPin(); go("#/"); } }));
   if (parts[0] === "staff" && state.lic.role === "owner") return screen(header(), await staffScreen());
   return home();
 }
