@@ -1,7 +1,7 @@
 /**
- * Marlon Pay · the store owner's screens: the dashboard (cash paid out today, this week, this month and any date range,
- * by supplier and by staff member, search, every record with its signature, CSV and PDF for the accountant) and the
- * staff links (name a staff member, share their link, switch it off, or give the place to someone new).
+ * Marlon Pay · the boss's dashboard (the boss link): cash paid out today, this week, this month and any date range,
+ * by supplier, search, every record with its signature, CSV and PDF for the accountant. Every payment made on the
+ * store's pay device arrives here.
  */
 import { meta, notes, payouts } from "./db.js";
 import { syncNow } from "./sync.js";
@@ -59,14 +59,13 @@ export async function ownerDashboard({ openRecord, lock }) {
         h("div", { class: "row" },
           h("button", { type: "button", class: "btn btn-small", id: "od-refresh", onclick: async (e) => { e.currentTarget.disabled = true; await syncNow(); render(); } }, "Refresh"),
           h("button", { type: "button", class: "btn btn-small", id: "od-lock", onclick: () => lock() }, "🔒 Lock"))),
-      h("p", { class: "muted" }, lastSync ? `Up to date as of ${prettyDate(lastSync.slice(0, 10))}, ${timeText(lastSync)}. Records from staff devices arrive when those devices have signal.` : "Records from staff devices arrive when those devices have signal."),
+      h("p", { class: "muted" }, lastSync ? `Up to date as of ${prettyDate(lastSync.slice(0, 10))}, ${timeText(lastSync)}. Payments from the store's pay device arrive as soon as it has signal.` : "Payments from the store's pay device arrive as soon as it has signal."),
       h("div", { class: "tiles" }, tile("Today", today, "od-today"), tile("This week", week, "od-week"), tile("This month", month, "od-month")),
       h("section", { class: "card" },
         h("h2", {}, "Any dates"),
         h("div", { class: "range" }, h("label", {}, h("span", {}, "From"), from), h("label", {}, h("span", {}, "To"), to)),
         h("p", { class: "range-total", id: "od-range-total" }, h("strong", { class: "num" }, money(sum(ranged))), ` paid in ${ranged.length} payment${ranged.length === 1 ? "" : "s"}, ${prettyDate(view.from)} – ${prettyDate(view.to)}`),
         h("h3", {}, "By supplier"), table("od-by-supplier", ["Supplier", "Payments", "Paid"], groupBy(ranged, (p) => p.supplierName)),
-        h("h3", {}, "By staff member"), table("od-by-staff", ["Staff", "Payments", "Paid"], groupBy(ranged, (p) => p.staffName)),
         h("div", { class: "row" },
           h("button", { type: "button", class: "btn btn-primary", id: "od-csv", onclick: () => exportCsv(lic, ranged, ns, view) }, "Download CSV"),
           h("button", { type: "button", class: "btn btn-primary", id: "od-pdf", onclick: (e) => exportPdf(lic, ranged, ns, view, e.currentTarget) }, "Download PDF"))),
@@ -141,43 +140,4 @@ async function exportPdf(lic, list, ns, view, button) {
     }
     await deliver(await pagesToPdfBlob(pages, { title: `${lic.storeName} cash paid out` }), `marlon-pay-${view.from}-to-${view.to}.pdf`);
   } finally { button.disabled = false; button.textContent = "Download PDF"; }
-}
-
-// ── Staff links ─────────────────────────────────────────────────────────────────────────────────────────────────
-export async function staffScreen() {
-  const lic = await meta.get("license");
-  const box = h("main", { class: "wrap", id: "staff" });
-  const call = async (path, body = {}) => {
-    try {
-      const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: lic.key, device: lic.device, ...body }) });
-      return { ok: res.ok, data: await res.json().catch(() => ({})) };
-    } catch { return { ok: false, data: { error: "No connection. Staff links need the internet." } }; }
-  };
-  async function render(r = null, msg = "") {
-    r ||= await call("/api/staff");
-    if (!r.ok) { put(box, h("h1", { class: "title" }, "Staff"), h("p", { class: "error" }, r.data.error)); return; }
-    const { places, total } = r.data;
-    const name = h("input", { type: "text", id: "st-name", class: "big-input", maxlength: "60", autocapitalize: "words", placeholder: "Staff member's name" });
-    put(box,
-      h("h1", { class: "title" }, "Staff"),
-      h("p", { class: "muted" }, `Each staff member gets their own link. It works on the first device that opens it. ${places.length} of ${total} staff place${total === 1 ? "" : "s"} in use.`),
-      msg ? h("p", { class: "ok-msg", role: "status" }, msg) : null,
-      places.length < total ? h("form", { class: "card form", onsubmit: async (e) => { e.preventDefault(); const x = await call("/api/staff/add", { name: name.value }); if (x.ok) render(x, `Added ${name.value.trim()}. Send them their link below.`); else render(null, x.data.error); } },
-        h("label", { class: "field" }, h("span", { class: "field-label" }, "Add a staff member"), name), h("button", { type: "submit", class: "btn btn-primary btn-xl", id: "st-add" }, "Add and get their link")) : null,
-      h("ul", { class: "staff-list" }, places.map((p) => h("li", { class: `card staff${p.off ? " is-off" : ""}`, dataset: { n: String(p.n) } },
-        h("div", { class: "staff-top" }, h("strong", {}, p.name), h("span", { class: `badge ${p.off ? "is-off" : p.device ? "is-on" : ""}` }, p.off ? "Switched off" : p.device ? `On ${p.device.label}` : "Link not opened yet")),
-        h("input", { type: "text", class: "staff-link", readOnly: true, value: p.link, "aria-label": `${p.name}'s link` }),
-        h("div", { class: "row" },
-          h("button", { type: "button", class: "btn btn-small st-copy", onclick: async (e) => { try { await navigator.clipboard.writeText(p.link); e.currentTarget.textContent = "Copied ✓"; } catch { e.currentTarget.previousSibling; } } }, "Copy link"),
-          navigator.share ? h("button", { type: "button", class: "btn btn-small", onclick: () => navigator.share({ title: "Marlon Pay", text: `${p.name}, your Marlon Pay link (open it on your own phone):`, url: p.link }).catch(() => {}) }, "Share") : null,
-          h("button", { type: "button", class: "btn btn-small st-off", onclick: async () => { const x = await call("/api/staff/off", { n: p.n, off: !p.off }); render(x.ok ? x : null, x.ok ? (p.off ? `${p.name}'s link works again.` : `${p.name}'s link is switched off. Their device stops working the next time it's online.`) : x.data.error); } }, p.off ? "Switch on" : "Switch off"),
-          h("button", { type: "button", class: "btn btn-small btn-ghost st-replace", onclick: async () => {
-            const who = prompt(`Give ${p.name}'s place to a new staff member. Their name:`);
-            if (!who) return;
-            const x = await call("/api/staff/replace", { n: p.n, name: who });
-            render(x.ok ? x : null, x.ok ? `${who.trim()} has a new link. ${p.name}'s old link no longer works.` : x.data.error);
-          } }, "Give to new staff"))))));
-  }
-  await render();
-  return box;
 }

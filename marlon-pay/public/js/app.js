@@ -1,22 +1,25 @@
 /**
- * Marlon Pay — the store's signed cash-payout book, on the counter's phone, tablet or laptop.
+ * Marlon Pay — the store's signed cash-payout book. Each store has exactly two links:
  *
- *   Suppliers (big buttons) → tap one → date, invoice number, amount paid → turn the device to the supplier → they sign
- *   → Done. The record locks: nobody can change or delete it; the owner can add a dated correction note.
- *   From Marlon: a rep's Marlon invoice page has "Record cash payment in Marlon Pay", which opens #/marlon?… here with
- *   the supplier, invoice number and total filled in; the supplier just signs.
- *   Everything saves on this device first (works offline) and syncs when there's signal (sync.js).
- *   The owner's link also opens the dashboard (owner.js).
+ *   The store pay link (role "pay"), on one company device (tablet, company phone or laptop): the Pay screen only.
+ *     Suppliers (a compact A to Z list, fast with thousands) → tap one, it highlights → Pay → date, invoice number,
+ *     amount paid → turn the device to the supplier → they sign → Done. The record locks: nobody can change or delete it.
+ *     From Marlon: a rep's Marlon invoice page has "Record it in Marlon Pay", which opens #/marlon?… here with the
+ *     supplier, invoice number and total filled in; the supplier just signs.
+ *     Everything saves on this device first (works offline) and syncs when there's signal (sync.js).
+ *   The boss link (role "owner"): the Dashboard and Records only, behind the owner's PIN (owner.js, pin.js). Every payment
+ *     from the pay device arrives there; the boss can add a dated correction note to a record.
  */
 import { keepData, meta, notes, payouts, suppliers } from "./db.js";
 import { onSync, startSync, syncNow, waitingCount } from "./sync.js";
 import { SignaturePad } from "./signature.js";
 import { centsText, h, money, nameKey, prettyDate, put, timeText, tidy, toCents, todayISO, uid } from "./util.js";
-import { ownerDashboard, staffScreen } from "./owner.js";
+import { ownerDashboard } from "./owner.js";
 import { lockPin, pinScreen, pinUnlocked } from "./pin.js";
 
 const app = document.getElementById("app");
-const state = { lic: null, draft: null, waiting: 0, showArchived: false, query: "" };
+const state = { lic: null, draft: null, waiting: 0, showArchived: false, query: "", letter: "", selected: null };
+const isBoss = () => state.lic?.role === "owner";
 const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
 
 // ── Small UI helpers ────────────────────────────────────────────────────────────────────────────────────────────
@@ -39,11 +42,10 @@ export function confirmSheet(title, text, yes = "Yes", danger = false) {
   });
 }
 const field = (label, input, hint) => h("label", { class: "field" }, h("span", { class: "field-label" }, label, hint ? h("small", {}, ` ${hint}`) : null), input);
-const screen = (...nodes) => { put(app, ...nodes); window.scrollTo(0, 0); };
+const screen = (...nodes) => { document.body.classList.remove("fill"); put(app, ...nodes); window.scrollTo(0, 0); };
 
 function header() {
   const lic = state.lic;
-  const owner = lic?.role === "owner";
   const here = location.hash.split("/")[1] || "";
   const tab = (id, label, hash, active) => h("a", { href: hash, id, class: active ? "nav-btn is-on" : "nav-btn", "aria-current": active ? "page" : null }, label);
   return h("header", { class: "top" },
@@ -51,11 +53,10 @@ function header() {
       h("div", { class: "brand" }, h("span", { class: "brand-mark", "aria-hidden": "true" }, "M"), h("span", {}, h("strong", {}, "Marlon Pay"), h("small", {}, lic?.storeName || ""))),
       h("button", { type: "button", id: "sync-pill", class: `pill ${state.waiting ? "is-waiting" : "is-ok"}`, onclick: () => syncNow().then(() => refreshPill()) },
         state.waiting ? `${state.waiting} waiting to send` : "All saved ✓")),
-    lic ? h("nav", { class: "nav", "aria-label": "Main" },
-      tab("nav-pay", "Pay", "#/", here === "" || here === "pay" || here === "supplier" || here === "sign" || here === "done"),
-      tab("nav-records", "Records", "#/records", here === "records" || here === "record"),
-      owner ? tab("nav-owner", "Dashboard", "#/owner", here === "owner") : null,
-      owner ? tab("nav-staff", "Staff", "#/staff", here === "staff") : null) : null);
+    // The boss link: Dashboard and Records only. The store pay link: no tabs at all (the Pay screen only).
+    isBoss() ? h("nav", { class: "nav", "aria-label": "Main" },
+      tab("nav-owner", "Dashboard", "#/owner", here === "" || here === "owner"),
+      tab("nav-records", "Records", "#/records", here === "records" || here === "record")) : null);
 }
 async function refreshPill() {
   state.waiting = await waitingCount();
@@ -78,7 +79,7 @@ async function start() {
   if (!device) device = await meta.set("device", Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join(""));
   if (k && /^[0-9a-f]{32}$/.test(k) && k !== state.lic?.key) {
     if (state.lic && (await waitingCount())) {
-      gate("Send this device's records first", "This device has records waiting to be sent. Open Marlon Pay with signal so they send, then open the new link again.");
+      gate("Send this device's payments first", "This device has payments waiting to be sent. Open Marlon Pay with signal so they send, then open the new link again.");
       return;
     }
     // iPhone: Safari and a Home Screen app keep separate storage, so add it to the Home Screen first (like Marlon).
@@ -94,16 +95,16 @@ async function start() {
     try { res = await fetch("/api/activate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: k, device }) }); }
     catch { gate("No connection", "Connect to the internet and open your link again."); return; }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.ok) { gate("This link can't be used here", data.error || "Ask the store owner for your own link."); return; }
-    state.lic = await meta.set("license", { key: k, device, role: data.role, storeName: data.store.name, staffName: data.staffName, at: new Date().toISOString() });
+    if (!res.ok || !data.ok) { gate("This link can't be used here", data.error || "Ask the store owner."); return; }
+    state.lic = await meta.set("license", { key: k, device, role: data.role, storeName: data.store.name, paidBy: data.paidBy, at: new Date().toISOString() });
     history.replaceState(null, "", "/" + location.hash);
     keepData();
   }
-  if (!state.lic) { gate("Open your personal link", "Marlon Pay opens from the link the store owner sent you. Each link works on one device."); return; }
+  if (!state.lic) { gate("Open your Marlon Pay link", "Marlon Pay opens from the store's own link. Each link works on one device."); return; }
   onSync((n) => { state.waiting = n; refreshPill(); });
   document.addEventListener("pay:blocked", (e) => {
-    if (e.detail.reason === "unpaid") gate("Marlon Pay isn't active yet", `${e.detail.error} Records already on this device are kept.`);
-    else if (["off", "storeoff", "taken", "unknown"].includes(e.detail.reason)) gate("This device has been switched off", `${e.detail.error || "Ask the store owner."} Records already on this device are kept.`);
+    if (e.detail.reason === "unpaid") gate("Marlon Pay isn't active yet", `${e.detail.error} Payments already on this device are kept.`);
+    else if (["off", "storeoff", "taken", "unknown"].includes(e.detail.reason)) gate("This device has been switched off", `${e.detail.error || "Ask the store owner."} Payments already on this device are kept.`);
   });
   window.addEventListener("hashchange", () => route());
   window.addEventListener("online", refreshPill); window.addEventListener("offline", refreshPill);
@@ -118,52 +119,120 @@ async function route() {
   const hash = location.hash || "#/";
   const [path, query] = hash.slice(1).split("?");
   const parts = path.split("/").filter(Boolean);
-  if (parts[0] === "marlon") return fromMarlon(new URLSearchParams(query || ""));
-  // The owner's private screens ask for the owner's PIN first (like Marlon's owner dashboard).
-  if (state.lic.role === "owner" && ["owner", "staff", "records", "record"].includes(parts[0]) && !pinUnlocked()) {
-    put(app, header()); const box = h("div"); app.append(box); window.scrollTo(0, 0);
-    return pinScreen(box, () => route());
+  if (isBoss()) {
+    // The boss link: the Dashboard and Records only, behind the owner's PIN (like Marlon's owner dashboard).
+    if (parts[0] === "marlon") { toast("Cash payments are recorded on the store's pay device."); history.replaceState(null, "", "#/owner"); return route(); }
+    if (!pinUnlocked()) {
+      screen(header()); const box = h("div"); app.append(box);
+      return pinScreen(box, () => route());
+    }
+    if (parts[0] === "records") return recordsScreen();
+    if (parts[0] === "record") return recordScreen(parts[1]);
+    return screen(header(), await ownerDashboard({ openRecord: (id) => go(`#/record/${id}`), lock: () => { lockPin(); route(); } }));
   }
+  // The store pay link: the Pay screen only.
+  if (parts[0] === "marlon") return fromMarlon(new URLSearchParams(query || ""));
   if (parts[0] === "supplier") return supplierForm(parts[1] === "new" ? null : parts[1]);
   if (parts[0] === "pay") return payForm(parts[1]);
   if (parts[0] === "sign") return signScreen();
   if (parts[0] === "done") return doneScreen(parts[1]);
-  if (parts[0] === "records") return recordsScreen();
-  if (parts[0] === "record") return recordScreen(parts[1]);
-  if (parts[0] === "owner" && state.lic.role === "owner") return screen(header(), await ownerDashboard({ openRecord: (id) => go(`#/record/${id}`), lock: () => { lockPin(); go("#/"); } }));
-  if (parts[0] === "staff" && state.lic.role === "owner") return screen(header(), await staffScreen());
+  if (parts[0]) history.replaceState(null, "", "#/");
   return home();
 }
 
-// ── Home: the suppliers, as big buttons ─────────────────────────────────────────────────────────────────────────
+// ── Pay screen: the supplier list (compact A to Z rows, like Marlon's product list) ─────────────────────────────
+// Fast with thousands of suppliers: the list only draws the rows on screen (a fixed row height, rebuilt as it scrolls),
+// and searching or tapping a letter filters a list worked out once when the screen opens.
+const ROW = 56;
+const LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "#"];
+const fold = (s) => tidy(s).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const letterOf = (key) => (/^[a-z]/.test(key) ? key[0].toUpperCase() : "#");
+
 async function home() {
   const all = await suppliers.all();
-  const list = h("div", { class: "sup-list", id: "sup-list" });
-  const search = h("input", { type: "search", id: "sup-search", class: "big-input", placeholder: "Find a supplier", autocomplete: "off", value: state.query, "aria-label": "Find a supplier" });
-  const draw = () => {
-    const q = nameKey(search.value);
-    state.query = search.value;
-    const shown = all.filter((s) => (state.showArchived || !s.archived) && (!q || nameKey(s.name).includes(q) || (s.phone || "").replace(/\D/g, "").includes(q.replace(/\D/g, "") || "~")));
-    put(list, shown.length ? shown.map((s) => h("div", { class: `sup-item${s.archived ? " is-archived" : ""}` },
-      h("button", { type: "button", class: "sup-btn", dataset: { id: s.id }, onclick: () => go(`#/pay/${s.id}`), disabled: s.archived || null },
-        h("strong", {}, s.name), h("small", {}, [s.phone, s.archived ? "archived" : ""].filter(Boolean).join(" · ") || "Tap to pay")),
-      h("button", { type: "button", class: "btn btn-small sup-edit", "aria-label": `Edit ${s.name}`, onclick: () => go(`#/supplier/${s.id}`) }, "Edit")))
-      : h("p", { class: "empty" }, all.length ? "No supplier matches." : "No suppliers yet. Add the suppliers you pay in cash, once."));
+  const coll = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+  const items = all.map((s) => { const key = fold(s.name); return { s, key, letter: letterOf(key), digits: (s.phone || "").replace(/\D/g, "") }; })
+    .sort((a, b) => coll.compare(a.key, b.key) || coll.compare(a.s.name, b.s.name));
+  if (state.selected && !items.some((it) => it.s.id === state.selected)) state.selected = null;
+  let shown = [], raf = 0;
+
+  const search = h("input", { type: "search", id: "sup-search", class: "big-input ph-search", placeholder: "Find a supplier", autocomplete: "off", enterkeyhint: "search", value: state.query, "aria-label": "Find a supplier" });
+  const add = h("button", { type: "button", class: "btn btn-small ph-add", id: "sup-add", onclick: () => go("#/supplier/new") }, "+ Add a supplier");
+  const az = h("div", { class: "az", id: "sup-az", role: "toolbar", "aria-label": "Suppliers by first letter" });
+  const count = h("p", { class: "ph-count", id: "sup-count", "aria-live": "polite" });
+  const archivedBtn = all.some((s) => s.archived) ? h("button", { type: "button", class: "ph-archived", id: "sup-archived", onclick: () => { state.showArchived = !state.showArchived; archivedBtn.textContent = state.showArchived ? "Hide archived" : "Show archived"; draw(true); } }, state.showArchived ? "Hide archived" : "Show archived") : null;
+  const spacer = h("div", { class: "sup-spacer", role: "listbox", "aria-label": "Suppliers" });
+  const scroller = h("div", { class: "sup-scroll", id: "sup-list" }, spacer);
+  const payBtn = h("button", { type: "button", class: "btn btn-primary pay-go", id: "sup-pay" });
+  const editBtn = h("button", { type: "button", class: "btn btn-small pay-edit", id: "sup-edit" }, "Edit");
+  const bar = h("div", { class: "pay-bar", id: "pay-bar" }, editBtn, payBtn);
+
+  const visible = (it) => state.showArchived || !it.s.archived;
+  const row = (it, i) => {
+    const on = it.s.id === state.selected;
+    return h("button", { type: "button", role: "option", "aria-selected": String(on), class: `sup-row${on ? " is-on" : ""}${it.s.archived ? " is-archived" : ""}`, dataset: { id: it.s.id }, style: `top:${i * ROW}px` },
+      h("span", { class: "sup-tick", "aria-hidden": "true" }, on ? "✓" : ""),
+      h("span", { class: "sup-name" }, it.s.name),
+      h("span", { class: "sup-phone" }, it.s.archived ? "archived" : it.s.phone || ""));
   };
-  search.addEventListener("input", draw);
+  const paint = () => {
+    const top = scroller.scrollTop, height = scroller.clientHeight || 600;
+    const from = Math.max(0, Math.floor(top / ROW) - 6), to = Math.min(shown.length, Math.ceil((top + height) / ROW) + 6);
+    const nodes = [];
+    for (let i = from; i < to; i++) nodes.push(row(shown[i], i));
+    spacer.replaceChildren(...nodes);
+    if (!shown.length) spacer.replaceChildren(h("p", { class: "empty sup-empty" }, all.length ? (state.letter ? `No suppliers starting with ${state.letter}.` : "No supplier matches.") : "No suppliers yet. Add the suppliers you pay in cash, once."));
+  };
+  const drawBar = () => {
+    const it = items.find((x) => x.s.id === state.selected);
+    editBtn.disabled = !it;
+    payBtn.disabled = !it || it.s.archived;
+    payBtn.textContent = !it ? "Tap a supplier, then pay" : it.s.archived ? "Archived: tap Edit to bring back" : `Pay ${it.s.name} ›`;
+  };
+  const drawAz = () => {
+    const have = new Set(items.filter(visible).map((it) => it.letter));
+    put(az, h("button", { type: "button", class: `az-btn az-all${state.letter ? "" : " is-on"}`, dataset: { l: "" }, "aria-pressed": String(!state.letter) }, "All"),
+      LETTERS.map((l) => h("button", { type: "button", class: `az-btn${state.letter === l ? " is-on" : ""}`, dataset: { l }, "aria-pressed": String(state.letter === l), disabled: !have.has(l) || null, "aria-label": l === "#" ? "Names starting with a number or sign" : `Suppliers starting with ${l}` }, l)));
+  };
+  function draw(reset = false) {
+    const q = fold(search.value), qd = q.replace(/\D/g, "");
+    state.query = search.value;
+    shown = items.filter((it) => visible(it) && (!state.letter || it.letter === state.letter) && (!q || it.key.includes(q) || (qd && it.digits.includes(qd))));
+    spacer.style.height = `${shown.length * ROW}px`;
+    const n = shown.length.toLocaleString("en-US");
+    count.textContent = !all.length ? "" : state.letter ? `${n} supplier${shown.length === 1 ? "" : "s"} starting with ${state.letter}` : q ? `${n} found` : `${n} supplier${shown.length === 1 ? "" : "s"}, A to Z`;
+    if (reset) scroller.scrollTop = 0;
+    drawAz(); paint(); drawBar();
+  }
+  const select = (id) => { state.selected = id; paint(); drawBar(); };
+
+  search.addEventListener("input", () => { state.letter = ""; draw(true); });
+  search.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); search.blur(); if (shown.length === 1) select(shown[0].s.id); } });
+  az.addEventListener("click", (e) => {
+    const b = e.target.closest(".az-btn");
+    if (!b || b.disabled) return;
+    state.letter = b.dataset.l === state.letter ? "" : b.dataset.l;
+    if (search.value) search.value = "";
+    draw(true);
+  });
+  spacer.addEventListener("click", (e) => { const r = e.target.closest(".sup-row"); if (r) select(r.dataset.id); });
+  scroller.addEventListener("scroll", () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; paint(); }); }, { passive: true });
+  payBtn.addEventListener("click", () => { if (state.selected) go(`#/pay/${state.selected}`); });
+  editBtn.addEventListener("click", () => { if (state.selected) go(`#/supplier/${state.selected}`); });
+
+  screen(header(), h("main", { class: "pay-home" },
+    h("div", { class: "ph-top" }, h("h1", { class: "ph-title" }, "Pay a supplier"), add),
+    search, az,
+    h("div", { class: "ph-meta" }, count, archivedBtn),
+    scroller, bar));
+  document.body.classList.add("fill");
+  const resize = () => { if (!scroller.isConnected) return removeEventListener("resize", resize); paint(); };
+  addEventListener("resize", resize);
   draw();
-  const today = (await payouts.all()).filter((p) => p.date === todayISO());
-  const mine = state.lic.role === "owner" ? today : today.filter((p) => !p.fromServer);
-  screen(header(), h("main", { class: "wrap" },
-    h("h1", { class: "title" }, "Pay a supplier"),
-    search,
-    h("button", { type: "button", class: "btn btn-primary btn-xl", id: "sup-add", onclick: () => go("#/supplier/new") }, "+ Add a supplier"),
-    list,
-    all.some((s) => s.archived) ? h("button", { type: "button", class: "btn btn-ghost", id: "sup-archived", onclick: () => { state.showArchived = !state.showArchived; draw(); } }, state.showArchived ? "Hide archived suppliers" : "Show archived suppliers") : null,
-    h("section", { class: "card today", "aria-labelledby": "h-today" },
-      h("h2", { id: "h-today" }, "Paid today", h("span", { class: "num" }, money(mine.reduce((t, p) => t + p.amountCents, 0)))),
-      mine.length ? h("ul", { class: "rec-list" }, mine.map(recRow)) : h("p", { class: "empty" }, "Nothing paid out yet today."))));
-  if (!all.length) search.hidden = true;
+  // Coming back from paying or editing: the chosen supplier is still highlighted and in view.
+  const at = shown.findIndex((it) => it.s.id === state.selected);
+  if (at >= 0) { scroller.scrollTop = Math.max(0, at * ROW - scroller.clientHeight / 2 + ROW / 2); paint(); }
+  if (!all.length) { search.hidden = true; az.hidden = true; add.classList.add("btn-primary"); }
 }
 
 function recRow(p) {
@@ -254,7 +323,7 @@ function signScreen() {
     doneBtn.disabled = true;
     try {
       const rec = await payouts.create({ id: uid("po_"), supplierId: d.supplierId, supplierName: d.supplierName, date: d.date, invoiceNo: d.invoiceNo, amountCents: d.amountCents,
-        staffName: state.lic.staffName, signedAt: new Date().toISOString(), signature: pad.toDataURL(), fromMarlon: d.fromMarlon });
+        staffName: state.lic.paidBy || "Store pay device", signedAt: new Date().toISOString(), signature: pad.toDataURL(), fromMarlon: d.fromMarlon });
       state.draft = null;
       if (navigator.vibrate) navigator.vibrate(30);
       refreshPill();
@@ -295,8 +364,7 @@ function recordCard(p, ns = []) {
 }
 
 async function recordsScreen() {
-  const owner = state.lic.role === "owner";
-  const all = (await payouts.all()).filter((p) => owner || !p.fromServer);
+  const all = await payouts.all();
   const q = h("input", { type: "search", id: "rec-search", class: "big-input", placeholder: "Supplier, invoice number or date", autocomplete: "off", "aria-label": "Search records" });
   const list = h("ul", { class: "rec-list", id: "rec-list" });
   const draw = () => {
@@ -306,13 +374,13 @@ async function recordsScreen() {
   };
   q.addEventListener("input", draw);
   draw();
-  screen(header(), h("main", { class: "wrap" }, h("h1", { class: "title" }, owner ? "All records" : "My records"), q, list));
+  screen(header(), h("main", { class: "wrap" }, h("h1", { class: "title" }, "All records"), q, list));
 }
 
 async function recordScreen(id) {
   const p = await payouts.get(id);
   if (!p) return go("#/records");
-  const owner = state.lic.role === "owner";
+  const owner = isBoss();
   const ns = await notesFor(id);
   const noteIn = h("textarea", { id: "note-text", rows: "3", maxlength: "500", placeholder: "e.g. Supplier says the invoice number is 1043, not 1034." });
   const err = h("p", { class: "error", role: "alert", hidden: true });

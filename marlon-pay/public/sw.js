@@ -1,6 +1,6 @@
 /* Marlon Pay offline: the app's files are kept on the device, so it opens and works with no signal.
    /api/ always goes to the network (records are saved in the app's own storage and sent by sync.js). */
-const VERSION = "4f2ed2f3ce69";
+const VERSION = "58a86b24bac5";
 const CACHE = `marlon-pay-${VERSION}`;
 const PRECACHE = [
   "/",

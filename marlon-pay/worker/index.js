@@ -4,11 +4,14 @@
  * The Worker serves the app (packed in from public/) and its API. One Durable Object (SQLite), PayHub, keeps every
  * store's data; every request is checked against the store's own link + device, so a store only ever sees its own.
  *
- * Links: the maker creates a store in the maker's console (marlon-app) → an owner link. A store can only be used once
- * the maker has marked it paid (unpaid stores are blocked with a message to contact the seller). The owner names staff places
- * and shares each staff link. Every link locks to the first device that opens it (like Marlon); others are turned away.
+ * Links: the maker creates a store in the maker's console (marlon-app). Each store has exactly two links:
+ *   · the boss link ("owner"): the Dashboard and Records, behind the owner's PIN (no Pay screen);
+ *   · the store pay link ("pay"): the Pay screen only, for one company device (tablet, company phone or laptop).
+ * Both lock to the first device that opens them (like Marlon); others are turned away. The maker can switch the pay link
+ * off, or make a new one if the device is lost or stolen (the old link and its device never work again). A store can
+ * only be used once the maker has marked it paid (unpaid stores are blocked with a message to contact us).
  *
- *   POST /api/activate     { key, device }  → { ok, role: "owner"|"staff", store, staffName } | { ok: false, reason }
+ *   POST /api/activate     { key, device }  → { ok, role: "owner"|"pay", store, paidBy } | { ok: false, reason }
  *   POST /api/sync         { key, device, cursor, suppliers, payouts, notes }
  *                          → { ok, stored: { suppliers, payouts, notes }, rejected: { payouts: [{ id, reason }] }, cursor, changes }
  *        Payouts are signed records: append only. A payout id the server already has is only ever accepted again if it
@@ -16,8 +19,6 @@
  *        ("locked") and logged as a problem. There is no way to edit or delete a payout. Notes (owner only) are
  *        dated corrections added to a payout, never changed or removed.
  *   POST /api/signatures   { key, device, ids } (owner) → { signatures: { id: dataURL } }   (decrypted on demand)
- *   POST /api/staff        { key, device } (owner) → { places }
- *   POST /api/staff/add    … + { name } → { place }   POST /api/staff/off … + { n, off }   POST /api/staff/replace … + { n }
  *
  * Signatures are kept encrypted (AES-256-GCM) with the ENCRYPTION_KEY secret; without it, sync refuses (records stay
  * safely on the devices) instead of storing signatures in the clear.
@@ -28,7 +29,6 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { FILES, RULES } from "./assets.generated.js";
 
-const MAX_PLACES = 50;
 const hex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
 const randomHex = (n) => hex(crypto.getRandomValues(new Uint8Array(n)));
 const sha256Hex = async (text) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
@@ -82,7 +82,10 @@ export class PayHub extends DurableObject {
     this.sql = ctx.storage.sql;
     this.sql.exec(`CREATE TABLE IF NOT EXISTS stores (id TEXT PRIMARY KEY, name TEXT NOT NULL, places INTEGER NOT NULL, owner_key TEXT NOT NULL UNIQUE,
       paid INTEGER NOT NULL DEFAULT 0, off INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, seq INTEGER NOT NULL DEFAULT 0)`);
-    this.sql.exec(`CREATE TABLE IF NOT EXISTS places (key TEXT PRIMARY KEY, store TEXT NOT NULL, n INTEGER NOT NULL, name TEXT NOT NULL, off INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL)`);
+    // Each store's pay link (added after the first version: existing stores get one here, once).
+    for (const col of ["pay_key TEXT", "pay_off INTEGER NOT NULL DEFAULT 0"]) { try { this.sql.exec(`ALTER TABLE stores ADD COLUMN ${col}`); } catch { /* already there */ } }
+    for (const r of this.sql.exec("SELECT id FROM stores WHERE pay_key IS NULL").toArray()) this.sql.exec("UPDATE stores SET pay_key = ? WHERE id = ?", randomHex(16), r.id);
+    this.sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS stores_pay_key ON stores (pay_key)");
     this.sql.exec(`CREATE TABLE IF NOT EXISTS devices (key TEXT PRIMARY KEY, store TEXT NOT NULL, device TEXT NOT NULL, label TEXT NOT NULL, first_at TEXT NOT NULL, last_at TEXT NOT NULL)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS suppliers (store TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL, notes TEXT NOT NULL,
       archived INTEGER NOT NULL, updated TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (store, id))`);
@@ -102,25 +105,26 @@ export class PayHub extends DurableObject {
   }
   #nextSeq(store) { this.sql.exec("UPDATE stores SET seq = seq + 1 WHERE id = ?", store); return this.#store(store).seq; }
 
-  /** Who a link belongs to: { store, role, place } (no device check). */
+  /** Who a link belongs to: { store, role: "owner" (the boss link) | "pay" (the store pay link) } (no device check). */
   #resolve(key) {
     const s = this.sql.exec("SELECT * FROM stores WHERE owner_key = ?", key).toArray()[0];
-    if (s) return { store: s, role: "owner", place: null };
-    const p = this.sql.exec("SELECT * FROM places WHERE key = ?", key).toArray()[0];
-    return p ? { store: this.#store(p.store), role: "staff", place: p } : null;
+    if (s) return { store: s, role: "owner" };
+    const p = this.sql.exec("SELECT * FROM stores WHERE pay_key = ?", key).toArray()[0];
+    return p ? { store: p, role: "pay" } : null;
   }
   /** A link + device that may use the store now, or { error }. The first device to open a link takes it. */
   #who(key, device, label = "", { claim = false } = {}) {
     const r = key && this.#resolve(key);
     if (!r || !r.store) return { error: "unknown" };
-    if (r.store.off) { this.#problem(r.store.id, "store-off", r.role); return { error: "storeoff" }; }
+    const link = r.role === "owner" ? "boss link" : "pay link";
+    if (r.store.off) { this.#problem(r.store.id, "store-off", link); return { error: "storeoff" }; }
     // A store the maker hasn't marked paid can't be used yet (records already on its devices are kept there).
-    if (!r.store.paid) { this.#problem(r.store.id, "store-unpaid", r.role); return { error: "unpaid" }; }
-    if (r.place?.off) { this.#problem(r.store.id, "staff-off", `place ${r.place.n}`); return { error: "off" }; }
+    if (!r.store.paid) { this.#problem(r.store.id, "store-unpaid", link); return { error: "unpaid" }; }
+    if (r.role === "pay" && r.store.pay_off) { this.#problem(r.store.id, "pay-off", "pay link"); return { error: "off" }; }
     const d = this.sql.exec("SELECT * FROM devices WHERE key = ?", key).toArray()[0];
     const now = new Date().toISOString();
     if (d) {
-      if (d.device !== device) { this.#problem(r.store.id, "other-device", r.role === "owner" ? "owner link" : `staff place ${r.place.n}`); return { error: "taken" }; }
+      if (d.device !== device) { this.#problem(r.store.id, "other-device", link); return { error: "taken" }; }
       this.sql.exec("UPDATE devices SET last_at = ? WHERE key = ?", now, key);
     } else {
       if (!claim) return { error: "unknown" };
@@ -132,7 +136,7 @@ export class PayHub extends DurableObject {
   activate(key, device, label) {
     const w = this.#who(key, device, label, { claim: true });
     if (w.error) return { ok: false, reason: w.error };
-    return { ok: true, role: w.role, store: { name: w.store.name }, staffName: w.role === "owner" ? "Owner" : w.place.name, place: w.place?.n ?? null };
+    return { ok: true, role: w.role, store: { name: w.store.name }, paidBy: w.role === "owner" ? "Owner" : "Store pay device" };
   }
 
   async sync(key, device, body, sealed) {
@@ -172,15 +176,13 @@ export class PayHub extends DurableObject {
       stored.notes.push(n.id);
     }
     if (body.suppliers.length || sealed.length || body.notes.length) this.#count(store, "syncs");
-    // What changed since this device last asked. Staff get suppliers and their own records; the owner gets everything.
+    // What changed since this device last asked. The pay device gets the suppliers; the boss gets everything.
     const since = Number.isInteger(body.cursor) && body.cursor >= 0 ? body.cursor : 0;
     const changes = {
       suppliers: this.sql.exec("SELECT id, name, phone, notes, archived, updated FROM suppliers WHERE store = ? AND seq > ? ORDER BY seq", store, since).toArray()
         .map((r) => ({ id: r.id, name: r.name, phone: r.phone, notes: r.notes, archived: Boolean(r.archived), updatedAt: r.updated })),
-      payouts: (w.role === "owner"
-        ? this.sql.exec("SELECT data, device_key, received FROM payouts WHERE store = ? AND seq > ? ORDER BY seq", store, since)
-        : this.sql.exec("SELECT data, device_key, received FROM payouts WHERE store = ? AND seq > ? AND device_key = ? ORDER BY seq", store, since, key)).toArray()
-        .map((r) => ({ ...JSON.parse(r.data), receivedAt: r.received })),
+      payouts: w.role === "owner" ? this.sql.exec("SELECT data, received FROM payouts WHERE store = ? AND seq > ? ORDER BY seq", store, since).toArray()
+        .map((r) => ({ ...JSON.parse(r.data), receivedAt: r.received })) : [],
       notes: w.role === "owner" ? this.sql.exec("SELECT id, payout, text, created FROM notes WHERE store = ? AND seq > ? ORDER BY seq", store, since).toArray()
         .map((r) => ({ id: r.id, payoutId: r.payout, text: r.text, createdAt: r.created })) : [],
     };
@@ -197,55 +199,36 @@ export class PayHub extends DurableObject {
     return { ok: true, sealed: out };
   }
 
-  // ── Staff links (owner) ─────────────────────────────────────────────────────────────────────────────────────────
-  #places(store) {
-    const s = this.#store(store);
-    const rows = this.sql.exec("SELECT p.key, p.n, p.name, p.off, d.label, d.last_at FROM places p LEFT JOIN devices d ON d.key = p.key WHERE p.store = ? ORDER BY p.n", store).toArray();
-    return { total: s.places, places: rows.map((r) => ({ n: r.n, name: r.name, key: r.key, off: Boolean(r.off), device: r.label ? { label: r.label, lastSeen: r.last_at } : null })) };
-  }
-  staff(key, device, action = "list", arg = {}) {
-    const w = this.#who(key, device);
-    if (w.error) return { error: w.error };
-    if (w.role !== "owner") return { error: "owner" };
-    const store = w.store.id;
-    if (action === "add") {
-      const used = new Set(this.sql.exec("SELECT n FROM places WHERE store = ?", store).toArray().map((r) => r.n));
-      let n = 1; while (used.has(n)) n++;
-      if (n > w.store.places) return { error: "full" };
-      this.sql.exec("INSERT INTO places (key, store, n, name, off, created) VALUES (?, ?, ?, ?, 0, ?)", randomHex(16), store, n, arg.name, new Date().toISOString());
-    } else if (action === "off") {
-      this.sql.exec("UPDATE places SET off = ? WHERE store = ? AND n = ?", arg.off ? 1 : 0, store, arg.n);
-    } else if (action === "replace") {
-      // A new staff member: a new link for the same place; the old link and its device never work again.
-      const p = this.sql.exec("SELECT key FROM places WHERE store = ? AND n = ?", store, arg.n).toArray()[0];
-      if (!p) return { error: "unknown" };
-      this.sql.exec("DELETE FROM places WHERE key = ?", p.key);
-      this.sql.exec("DELETE FROM devices WHERE key = ?", p.key);
-      this.sql.exec("INSERT INTO places (key, store, n, name, off, created) VALUES (?, ?, ?, ?, 0, ?)", randomHex(16), store, arg.n, arg.name, new Date().toISOString());
-    }
-    return { ok: true, ...this.#places(store) };
-  }
-
   // ── The maker's console (through PayAdmin) ──────────────────────────────────────────────────────────────────────
-  adminCreate(name, places) {
-    const id = randomHex(16), owner = randomHex(16);
-    this.sql.exec("INSERT INTO stores (id, name, places, owner_key, created) VALUES (?, ?, ?, ?, ?)", id, name, places, owner, new Date().toISOString());
+  adminCreate(name) {
+    const id = randomHex(16);
+    this.sql.exec("INSERT INTO stores (id, name, places, owner_key, pay_key, created) VALUES (?, ?, 0, ?, ?, ?)", id, name, randomHex(16), randomHex(16), new Date().toISOString());
     return this.adminStores().stores.find((s) => s.id === id);
   }
-  adminSet(id, { paid, off, places }) {
+  adminSet(id, { paid, off, payOff }) {
     if (!this.#store(id)) return { error: "unknown" };
     if (paid !== undefined) this.sql.exec("UPDATE stores SET paid = ? WHERE id = ?", paid ? 1 : 0, id);
     if (off !== undefined) this.sql.exec("UPDATE stores SET off = ? WHERE id = ?", off ? 1 : 0, id);
-    if (places !== undefined) this.sql.exec("UPDATE stores SET places = ? WHERE id = ?", places, id);
+    if (payOff !== undefined) this.sql.exec("UPDATE stores SET pay_off = ? WHERE id = ?", payOff ? 1 : 0, id);
     return { ok: true, store: this.adminStores().stores.find((s) => s.id === id) };
+  }
+  /** A lost or stolen pay device: a new pay link; the old link and its device never work again (its records stay on it). */
+  adminNewPayLink(id) {
+    const s = this.#store(id);
+    if (!s) return { error: "unknown" };
+    this.sql.exec("DELETE FROM devices WHERE key = ?", s.pay_key);
+    this.sql.exec("UPDATE stores SET pay_key = ?, pay_off = 0 WHERE id = ?", randomHex(16), id);
+    this.#problem(id, "new-pay-link", "the old pay link no longer works");
+    return { ok: true, store: this.adminStores().stores.find((x) => x.id === id) };
   }
   /** Every store with counts and problems only: never supplier names, amounts or signatures. */
   adminStores() {
     const since30 = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
     const n = (sql, ...a) => this.sql.exec(sql, ...a).toArray()[0].n;
+    const dev = (key) => { const d = this.sql.exec("SELECT label, last_at FROM devices WHERE key = ?", key).toArray()[0]; return d ? { label: d.label, lastSeen: d.last_at } : null; };
     const stores = this.sql.exec("SELECT * FROM stores ORDER BY created DESC").toArray().map((s) => ({
-      id: s.id, name: s.name, created: s.created, paid: Boolean(s.paid), off: Boolean(s.off), places: s.places, ownerKey: s.owner_key,
-      staffNamed: n("SELECT COUNT(*) AS n FROM places WHERE store = ?", s.id),
+      id: s.id, name: s.name, created: s.created, paid: Boolean(s.paid), off: Boolean(s.off), payOff: Boolean(s.pay_off), ownerKey: s.owner_key, payKey: s.pay_key,
+      ownerDevice: dev(s.owner_key), payDevice: dev(s.pay_key),
       devices: n("SELECT COUNT(*) AS n FROM devices WHERE store = ?", s.id),
       suppliers: n("SELECT COUNT(*) AS n FROM suppliers WHERE store = ? AND archived = 0", s.id),
       payouts: n("SELECT COUNT(*) AS n FROM payouts WHERE store = ?", s.id),
@@ -263,18 +246,18 @@ const hub = (env) => env.HUB.get(env.HUB.idFromName("hub"));
 /** The maker's console (marlon-app) calls these through a service binding; they aren't reachable from the internet. */
 export class PayAdmin extends WorkerEntrypoint {
   async stores() { return hub(this.env).adminStores(); }
-  async createStore(name, places) {
-    const n = txt(name, 80), p = Number(places);
+  async createStore(name) {
+    const n = txt(name, 80);
     if (!n) return { error: "Type the store's name." };
-    if (!Number.isInteger(p) || p < 0 || p > MAX_PLACES) return { error: `Staff places: a whole number from 0 to ${MAX_PLACES}.` };
-    return { ok: true, store: await hub(this.env).adminCreate(n, p) };
+    return { ok: true, store: await hub(this.env).adminCreate(n) };
   }
+  async newPayLink(id) { return hex32(id) ? hub(this.env).adminNewPayLink(id) : { error: "unknown" }; }
   async setStore(id, changes = {}) {
     if (!hex32(id)) return { error: "unknown" };
     const c = {};
     if (changes.paid !== undefined) c.paid = Boolean(changes.paid);
     if (changes.off !== undefined) c.off = Boolean(changes.off);
-    if (changes.places !== undefined) { const p = Number(changes.places); if (!Number.isInteger(p) || p < 0 || p > MAX_PLACES) return { error: "bad places" }; c.places = p; }
+    if (changes.payOff !== undefined) c.payOff = Boolean(changes.payOff);
     return hub(this.env).adminSet(id, c);
   }
 }
@@ -282,7 +265,7 @@ export class PayAdmin extends WorkerEntrypoint {
 // ── HTTP API ─────────────────────────────────────────────────────────────────────────────────────────────────────
 const REASON = {
   unknown: "This link isn't valid. Ask the store owner for a new one.",
-  taken: "This link is already in use on another device. Ask the store owner for your own link.",
+  taken: "This link is already in use on another device. Ask the store owner.",
   off: "This link has been switched off. Ask the store owner.",
   storeoff: "Marlon Pay is switched off for this store. Contact the person who sold it to you.",
   unpaid: "Marlon Pay isn't active for this store yet, because payment hasn't been completed. Store owner: please contact us at marlonapp.sales@gmail.com to finish setting it up.",
@@ -296,7 +279,7 @@ async function api(request, env, path) {
   const key = hex32(body.key), device = hex32(body.device);
   if (!key || !device) return json({ ok: false, reason: "unknown", error: REASON.unknown }, 403);
   const h = hub(env);
-  const fail = (r) => json({ ok: false, reason: r.error, error: REASON[r.error] || "That didn't work." }, r.error === "owner" ? 403 : r.error === "full" ? 409 : 403);
+  const fail = (r) => json({ ok: false, reason: r.error, error: REASON[r.error] || "That didn't work." }, r.error === "owner" ? 403 : 403);
 
   if (path === "/api/activate") {
     const label = (() => { const ua = request.headers.get("User-Agent") || ""; return /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" : /Mac/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows" : "Browser"; })();
@@ -328,17 +311,6 @@ async function api(request, env, path) {
     const signatures = {};
     for (const [id, s] of Object.entries(r.sealed)) { try { signatures[id] = await unseal(env, s); } catch { signatures[id] = null; } }
     return json({ ok: true, signatures });
-  }
-  if (path === "/api/staff" || path === "/api/staff/add" || path === "/api/staff/off" || path === "/api/staff/replace") {
-    const action = path.split("/")[3] || "list";
-    const name = txt(body.name, 60), n = Number(body.n);
-    if ((action === "add" || action === "replace") && !name) return json({ error: "Type the staff member's name." }, 400);
-    if ((action === "off" || action === "replace") && !(Number.isInteger(n) && n >= 1)) return json({ error: "bad request" }, 400);
-    const r = await h.staff(key, device, action, { name, n, off: Boolean(body.off) });
-    if (r.error === "full") return json({ error: "All your staff places are in use. Ask the person who sold you Marlon Pay for more." }, 409);
-    if (r.error) return fail(r);
-    const origin = new URL(request.url).origin;
-    return json({ ...r, places: r.places.map((p) => ({ ...p, link: `${origin}/?k=${p.key}`, key: undefined })) });
   }
   return json({ error: "Not found" }, 404);
 }

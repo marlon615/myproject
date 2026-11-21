@@ -1,6 +1,6 @@
 /**
- * Marlon Pay · the owner's PIN (like Marlon's owner dashboard). Asked before the Dashboard, Staff and Records screens
- * on the owner's device; staff links never see those screens.
+ * Marlon Pay · the owner's PIN (like Marlon's owner dashboard). Asked before the Dashboard and Records on the boss
+ * link's device; the store pay link never sees those screens.
  *   - 4 to 6 digits, kept only as a salted PBKDF2-SHA-256 hash (210,000 rounds) on this device.
  *   - 5 wrong tries, then a 30-second wait that doubles after each further wrong PIN, up to an hour.
  *   - Locks when the app is hidden (switched away from, phone locked) and after 5 minutes without activity.
@@ -48,7 +48,7 @@ export async function pinScreen(box, onDone) {
   const forgot = h("button", { type: "button", class: "btn btn-ghost", id: "pin-forgot", onclick: () => forgotPin() }, "Forgot PIN?");
   const draw = async () => {
     title.textContent = { unlock: "Enter your PIN", create: "Choose an owner PIN", confirm: "Enter the same PIN again", reset: "Choose a new PIN", "confirm-reset": "Enter the new PIN again" }[st.mode];
-    help.textContent = st.mode === "unlock" ? "Only the owner can open the dashboard, staff links and all records." : st.mode.startsWith("confirm") ? "Just to be sure." : "4 to 6 digits. You'll enter it to open the dashboard, staff links and records on this device.";
+    help.textContent = st.mode === "unlock" ? "Only the owner can open the dashboard and the records." : st.mode.startsWith("confirm") ? "Just to be sure." : "4 to 6 digits. You'll enter it to open the dashboard and records on this device.";
     const shown = st.mode === "unlock" && st.len ? st.len : Math.max(4, st.entry.length);
     put(dots, Array.from({ length: shown }, (_, i) => h("span", { class: i < st.entry.length ? "is-on" : "" })));
     msg.textContent = st.msg;

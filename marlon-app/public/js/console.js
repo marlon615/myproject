@@ -603,7 +603,9 @@ function buyersSection(data, refresh) {
 // ── Marlon Pay (the store-side app): every store, paid or unpaid, counts and problems — never names or amounts ──
 const PAY_PROBLEMS = {
   "other-device": "A second device tried to open a link that's already in use",
-  "staff-off": "A switched-off staff link tried to work",
+  "pay-off": "The switched-off store pay link tried to work",
+  "new-pay-link": "A new store pay link was made",
+  "staff-off": "A switched-off link tried to work",
   "store-off": "Someone tried to use the store while it's switched off",
   "store-unpaid": "Someone tried to use the store while it's marked unpaid",
   "changed-record": "A device sent a changed copy of a signed record (refused, the original kept)",
@@ -611,9 +613,9 @@ const PAY_PROBLEMS = {
 function paySection() {
   const box = el("section", { class: "con-pay", id: "con-pay", "aria-labelledby": "con-h-pay" }, el("h2", { id: "con-h-pay" }, "Marlon Pay stores"), el("p", { class: "con-note" }, "Loading…"));
   const name = el("input", { type: "text", id: "pay-name", maxlength: "80", autocomplete: "off", autocapitalize: "words", placeholder: "e.g. Hill Top Grocery" });
-  const places = el("input", { type: "number", id: "pay-places", min: "0", max: "50", step: "1", inputmode: "numeric", value: "2" });
   const msg = el("p", { class: "con-error", role: "alert", hidden: true });
   let created = null;
+  const seen = (d) => (d ? `In use on ${d.label}, last seen ${dayText(d.lastSeen.slice(0, 10), false)}` : "Not opened yet");
   async function draw() {
     const r = await api("/api/console/pay", { auth: true }).catch(() => ({ ok: false, data: {} }));
     const d = r.data || {};
@@ -622,42 +624,54 @@ function paySection() {
       return;
     }
     const card = (st) => {
-      const toggle = (label, on, change) => el("button", { type: "button", class: `btn btn-small ${on ? "is-on" : ""}`, "aria-pressed": String(on), onclick: async (e) => {
-        e.currentTarget.disabled = true;
-        const x = await api("/api/console/pay/set", { method: "POST", auth: true, body: { id: st.id, ...change } }).catch(() => null);
+      const send = async (path, body, btn) => {
+        btn.disabled = true;
+        const x = await api(path, { method: "POST", auth: true, body: { id: st.id, ...body } }).catch(() => null);
         if (!x?.ok) { msg.textContent = x?.data?.error || "That didn't work."; msg.hidden = false; }
         draw();
-      } }, label);
+      };
+      const toggle = (label, on, change, cls = "") => el("button", { type: "button", class: `btn btn-small ${on ? "is-on" : ""} ${cls}`, "aria-pressed": String(on), onclick: (e) => send("/api/console/pay/set", change, e.currentTarget) }, label);
       return el("article", { class: `card con-card con-pay-store${st.off ? " is-off" : ""}`, "data-id": st.id },
         el("div", { class: "con-buyer-head" }, el("h3", {}, st.name),
           el("span", { class: `con-badge ${st.paid ? "con-badge-pro" : "con-badge-off"} pay-paid-badge` }, st.paid ? "Paid" : "Unpaid"), st.off ? el("span", { class: "con-badge con-badge-off" }, "Switched off") : null),
-        el("p", { class: "con-note" }, `Since ${dayText(st.created.slice(0, 10), false)} · ${st.devices} device${st.devices === 1 ? "" : "s"} in use · ${st.staffNamed} of ${st.places} staff place${st.places === 1 ? "" : "s"} named${st.lastActive ? ` · last active ${dayText(st.lastActive.slice(0, 10), false)}` : ""}`),
+        el("p", { class: "con-note" }, `Since ${dayText(st.created.slice(0, 10), false)} · ${st.devices} device${st.devices === 1 ? "" : "s"} in use${st.lastActive ? ` · last active ${dayText(st.lastActive.slice(0, 10), false)}` : ""}`),
         el("dl", { class: "con-pay-counts" },
           el("dt", {}, "Suppliers"), el("dd", {}, String(st.suppliers)),
           el("dt", {}, "Payments signed"), el("dd", {}, `${st.payouts} in all · ${st.payouts30} in 30 days`),
           el("dt", {}, "Problems"), el("dd", { class: st.problems30 ? "con-pay-has-problems" : "" }, st.problems30 ? `${st.problems30} in 30 days` : "None")),
         st.problems.length ? el("details", { class: "con-pay-problems" }, el("summary", {}, "Latest problems"),
           el("ul", {}, st.problems.map((p) => el("li", {}, el("strong", {}, `${dayText(p.at.slice(0, 10), false)}: `), PAY_PROBLEMS[p.kind] || p.kind, p.detail ? ` (${p.detail})` : "")))) : null,
-        el("details", { class: "con-buyer-link" }, el("summary", {}, "Owner link"), linkBox(st.ownerLink)),
+        el("div", { class: "con-pay-link pay-boss-link" },
+          el("h4", {}, "Boss link"),
+          el("p", { class: "con-note" }, `Dashboard and records, behind the owner's PIN. ${seen(st.ownerDevice)}.`), linkBox(st.ownerLink)),
+        el("div", { class: `con-pay-link pay-device-link${st.payOff ? " is-off" : ""}` },
+          el("h4", {}, "Store pay link", st.payOff ? el("span", { class: "con-badge con-badge-off" }, "Switched off") : null),
+          el("p", { class: "con-note" }, `The Pay screen only, for one company device (tablet, company phone or laptop). ${seen(st.payDevice)}.`), linkBox(st.payLink),
+          el("div", { class: "con-actions" },
+            toggle(st.payOff ? "Switch pay link on" : "Switch pay link off", st.payOff, { payOff: !st.payOff }, "pay-link-off"),
+            el("button", { type: "button", class: "btn btn-small pay-new-link", onclick: (e) => {
+              if (!confirm(`Make a new store pay link for ${st.name}? The old link and the device it's on stop working straight away. Payments already sent are kept.`)) return;
+              send("/api/console/pay/newlink", {}, e.currentTarget);
+            } }, "Make a new pay link"))),
         el("div", { class: "con-actions" },
           toggle(st.paid ? "Mark unpaid" : "Mark paid", st.paid, { paid: !st.paid }),
           toggle(st.off ? "Switch store on" : "Switch store off", st.off, { off: !st.off })));
     };
     box.replaceChildren(...[ // (flattened and without empty values: replaceChildren would print them)
       el("h2", { id: "con-h-pay" }, "Marlon Pay stores"),
-      el("p", { class: "con-note" }, "Stores using Marlon Pay, the signed cash-payout book. You see counts and problems only: each store's suppliers, amounts and signatures stay private to that store. An unpaid store is blocked: its owner and staff are asked to contact you at marlonapp.sales@gmail.com."),
+      el("p", { class: "con-note" }, "Stores using Marlon Pay, the signed cash-payout book. Each store has two links: the boss link (dashboard and records) and the store pay link (the Pay screen, on one company device). You see counts and problems only: each store's suppliers, amounts and signatures stay private to that store. An unpaid store is blocked: it's asked to contact you at marlonapp.sales@gmail.com."),
       el("form", { class: "card con-card con-pay-new", onsubmit: async (e) => {
         e.preventDefault(); msg.hidden = true;
-        const x = await api("/api/console/pay", { method: "POST", auth: true, body: { name: name.value, places: Number(places.value) } }).catch(() => null);
+        const x = await api("/api/console/pay", { method: "POST", auth: true, body: { name: name.value } }).catch(() => null);
         if (!x?.ok) { msg.textContent = x?.data?.error || "That didn't work."; msg.hidden = false; return; }
         created = x.data.store; name.value = ""; draw();
       } },
         el("h3", {}, "New Marlon Pay store"),
         el("label", { class: "con-field" }, el("span", {}, "Store name"), name),
-        el("label", { class: "con-field" }, el("span", {}, "Staff places (links for staff, besides the owner)"), places),
-        msg, el("button", { type: "submit", class: "btn btn-primary", id: "pay-create" }, "Create store and owner link")),
-      created ? el("div", { class: "card con-card con-created", id: "pay-created" }, el("h3", {}, `Owner link for ${created.name}`),
-        el("p", { class: "con-note" }, "Send this to the store owner. It works on the first device that opens it. The owner adds staff and sends their links from Marlon Pay. The store can't be used until you mark it paid."), linkBox(created.ownerLink)) : null,
+        msg, el("button", { type: "submit", class: "btn btn-primary", id: "pay-create" }, "Create store and its two links")),
+      created ? el("div", { class: "card con-card con-created", id: "pay-created" }, el("h3", {}, `Links for ${created.name}`),
+        el("p", { class: "con-note" }, "Send the boss link to the store owner, and open the store pay link on the store's one company device. Each works on the first device that opens it. The store can't be used until you mark it paid."),
+        el("h4", {}, "Boss link"), linkBox(created.ownerLink), el("h4", {}, "Store pay link"), linkBox(created.payLink)) : null,
       d.stores.length ? d.stores.map(card) : el("p", { class: "con-note" }, "No Marlon Pay stores yet.")].flat().filter(Boolean));
   }
   draw();
