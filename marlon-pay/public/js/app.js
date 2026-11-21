@@ -10,7 +10,7 @@
  *   The boss link (role "owner"): the Dashboard and Records only, behind the owner's PIN (owner.js, pin.js). Every payment
  *     from the pay device arrives there; the boss can add a dated correction note to a record.
  */
-import { keepData, meta, notes, payouts, suppliers } from "./db.js";
+import { dbNameFor, keepData, LEGACY_DB, meta, notes, payouts, suppliers, useDb } from "./db.js";
 import { onSync, startSync, syncNow, waitingCount } from "./sync.js";
 import { SignaturePad } from "./signature.js";
 import { centsText, h, money, nameKey, prettyDate, put, timeText, tidy, toCents, todayISO, uid } from "./util.js";
@@ -71,13 +71,27 @@ function gate(title, text, extra = null) {
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const standalone = () => window.matchMedia?.("(display-mode: standalone)").matches || navigator.standalone === true;
 
+// Which link this tab is using: remembered per tab, and the last one used for a fresh tab (both links can live on one phone).
+const remember = (op) => { try { return op(); } catch { return null; } };
+async function pickDb(k) {
+  const want = k || remember(() => sessionStorage.getItem("marlon.pay.tab")) || remember(() => localStorage.getItem("marlon.pay.last"));
+  useDb(LEGACY_DB);
+  if (!want || !/^[0-9a-f]{32}$/.test(want)) return;
+  const first = await meta.get("license");
+  if (first?.key === want || (!first && k)) return; // the original database holds this link (or is still empty: it takes it)
+  useDb(dbNameFor(want));
+  if (!k && !(await meta.get("license"))) useDb(LEGACY_DB); // a remembered link that isn't here any more
+}
+
 async function start() {
   const url = new URL(location.href);
-  const k = url.searchParams.get("k");
+  const k0 = url.searchParams.get("k");
+  const k = k0 && /^[0-9a-f]{32}$/.test(k0) ? k0 : null;
+  await pickDb(k);
   state.lic = await meta.get("license");
   let device = await meta.get("device");
   if (!device) device = await meta.set("device", Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join(""));
-  if (k && /^[0-9a-f]{32}$/.test(k) && k !== state.lic?.key) {
+  if (k && k !== state.lic?.key) {
     if (state.lic && (await waitingCount())) {
       gate("Send this device's payments first", "This device has payments waiting to be sent. Open Marlon Pay with signal so they send, then open the new link again.");
       return;
@@ -101,6 +115,8 @@ async function start() {
     keepData();
   }
   if (!state.lic) { gate("Open your Marlon Pay link", "Marlon Pay opens from the store's own link. Each link works on one device."); return; }
+  remember(() => sessionStorage.setItem("marlon.pay.tab", state.lic.key));
+  remember(() => localStorage.setItem("marlon.pay.last", state.lic.key));
   onSync((n) => { state.waiting = n; refreshPill(); });
   document.addEventListener("pay:blocked", (e) => {
     if (e.detail.reason === "unpaid") gate("Marlon Pay isn't active yet", `${e.detail.error} Payments already on this device are kept.`);

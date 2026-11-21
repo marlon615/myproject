@@ -7,10 +7,23 @@
  *             A payout is a SIGNED record: it can only be created, never changed or deleted. The only thing that ever
  *             changes afterwards is whether the server has it (synced) or refused it (rejected, kept and flagged).
  *   notes     { id, payoutId, text, createdAt, synced }   owner's dated corrections, added to a payout, never changed
- *   meta      { key, value }   license, device id, sync cursor
+ *   meta      { key, value }   license, device id, sync cursor, owner PIN
+ *
+ * Each link opened in this browser has its own database, so one phone can hold both of a store's links (the boss link
+ * and the store pay link) in separate tabs without mixing them. The first link keeps the original "marlon-pay"
+ * database (phones that already had a link keep everything); other links get "marlon-pay-<first 16 of the key>".
  */
-const DB = "marlon-pay", VERSION = 1;
+export const LEGACY_DB = "marlon-pay";
+export const dbNameFor = (key) => `${LEGACY_DB}-${String(key).slice(0, 16)}`;
+const VERSION = 1;
+let DB = LEGACY_DB;
 let dbp = null;
+/** Switch this tab to another link's database (before reading anything for that link). */
+export function useDb(name) {
+  if (name === DB) return;
+  const old = dbp; dbp = null; DB = name;
+  old?.then((d) => d.close(), () => {});
+}
 function open() {
   return (dbp ||= new Promise((resolve, reject) => {
     if (!("indexedDB" in self)) return reject(new Error("This browser can't save data. Open Marlon Pay in Safari or Chrome."));

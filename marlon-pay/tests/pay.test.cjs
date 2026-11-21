@@ -116,7 +116,7 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
     const p2 = await (await browser.newContext({ ...PHONE })).newPage();
     await p2.goto(payLink);
     await p2.waitForFunction(() => { const t = document.querySelector(".gate h1")?.textContent || ""; return t && !/Setting up|Marlon Pay$/.test(t); });
-    check(/can't be used here/.test(await p2.textContent(".gate h1")) && /already in use on another device/.test(await p2.textContent(".gate")), "a second device opening the store pay link is turned away");
+    check(/can't be used here/.test(await p2.textContent(".gate h1")) && /already open on another device/.test(await p2.textContent(".gate")) && /Safari and a Home Screen icon count as two devices/.test(await p2.textContent(".gate")), "a second device opening the store pay link is turned away");
 
     // Suppliers: add (small button), no duplicates, A to Z, edit, archive.
     for (const [n, ph] of [["Island Fresh Distributors", "+1 876 555 0101"], ["Bay Foods", ""], ["Coastline Juices", "876 555 0199"], ["Zeta Wholesale", ""], ["Ébène Traders", ""], ["7 Star Meats", ""]]) {
@@ -413,6 +413,34 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
     const shell = await (await fetch(`${PAY}/`)).text() + await (await fetch(`${PAY}/manifest.webmanifest`)).text();
     check(!/staff/i.test(shell), "…nor in the page or the app's install details");
 
+    // ── Both links on one phone (for testing): separate tabs, kept apart ───────────────────────────────────────
+    const two = (await (await post(MARLON, "/api/console/pay", { name: "Test Shop" }, token)).json()).store;
+    await post(MARLON, "/api/console/pay/set", { id: two.id, paid: true }, token);
+    const tctx = await browser.newContext({ ...PHONE });
+    const T1 = await tctx.newPage(); watch(T1, "same phone: pay tab");
+    await T1.goto(two.payLink); await T1.waitForSelector("#sup-add");
+    await T1.click("#sup-add"); await T1.fill("#sf-name", "MD Williams"); await T1.click("#sf-save"); await T1.waitForSelector(".sup-row");
+    await pay(T1, "MD Williams", "MDW-1", "3000");
+    await T1.evaluate(() => window.__paySync());
+    const T2 = await tctx.newPage(); watch(T2, "same phone: boss tab");
+    await T2.goto(two.ownerLink);
+    await T2.waitForFunction(() => document.querySelector("#pin-title") || (document.querySelector(".gate h1") && !/Setting up|Marlon Pay$/.test(document.querySelector(".gate h1").textContent)));
+    check(await T2.locator("#pin-title").count() === 1, "on one phone, after the store pay link, the boss link opens in a new tab of the same browser", await T2.locator(".gate").textContent().catch(() => ""));
+    await pin(T2, "1357"); await T2.click("#pin-ok"); await T2.waitForFunction(() => /again/.test(document.getElementById("pin-title")?.textContent || "")); await pin(T2, "1357"); await T2.click("#pin-ok");
+    await T2.waitForSelector("#od-today");
+    await T2.evaluate(() => window.__paySync()); await T2.click("#nav-owner"); await T2.waitForSelector("#od-today");
+    check(await T2.textContent("#od-today strong") === "$3,000.00", "…and the boss tab's dashboard shows the $3,000 paid to MD Williams in the pay tab", await T2.textContent("#od-today strong"));
+    await T1.goto(`${PAY}/#/`); await T1.reload(); await T1.waitForSelector("#sup-add, #pin-title, .gate h1");
+    check(await T1.locator("#sup-add").count() === 1 && await T1.locator("nav").count() === 0, "the pay tab stays the Pay screen after the boss link was opened (the two links don't mix)");
+    await T2.reload(); await T2.waitForSelector("#pin-title, #od-today");
+    check(await T2.locator("#sup-add").count() === 0 && await T2.locator("#nav-owner").count() === 1, "the boss tab stays the boss's after a reload");
+    const t1Lic = await T1.evaluate(async () => (await import("/js/db.js")).meta.get("license")), t2Lic = await T2.evaluate(async () => (await import("/js/db.js")).meta.get("license"));
+    check(t1Lic.role === "pay" && t2Lic.role === "owner" && t1Lic.device !== t2Lic.device, "each link keeps its own storage on the phone");
+    const T3 = await tctx.newPage(); watch(T3, "same phone: fresh tab");
+    await T3.goto(`${PAY}/`); await T3.waitForSelector("#pin-title, #od-today, #sup-add");
+    check(await T3.locator("#pin-title, #od-today").count() >= 1, "a fresh tab with no link opens the link used last (the boss's)");
+    await tctx.close();
+
     // ── 3,500 suppliers: still fast ───────────────────────────────────────────────────────────────────────────
     const bigLink = (await consoleStores(token)).find((s) => s.name === "Corner Shop").payLink;
     const bctx = await browser.newContext({ ...PHONE });
@@ -462,6 +490,19 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
     await B.setViewportSize({ width: 320, height: 568 }); await B.goto(`${PAY}/#/`); await B.waitForSelector(".sup-row");
     const sm = await B.evaluate(() => ({ list: document.getElementById("sup-list").getBoundingClientRect().height, pay: document.getElementById("sup-pay").getBoundingClientRect().bottom, sw: document.documentElement.scrollWidth }));
     check(sm.list >= 150 && sm.pay <= 568 && sm.sw <= 320, "on a small 320 × 568 phone the list still has room, the Pay button is on screen, no sideways scrolling", JSON.stringify(sm));
+    // ── The boss link moves to a new device (new phone, or opened somewhere else first) ────────────────────────
+    await C.goto(`${MARLON}/console`); await C.waitForSelector(".con-pay-store");
+    await card().locator(".pay-move-boss").click();
+    await C.waitForFunction(() => [...document.querySelectorAll(".con-pay-store")].some((c) => /Hill Top/.test(c.textContent) && /Not opened yet/.test(c.querySelector(".pay-boss-link")?.textContent || "")));
+    check(await card().locator(".pay-boss-link .con-link").inputValue() === ownerLink, "“Move boss link to a new device” keeps the same boss link");
+    await O.goto(`${PAY}/#/owner`); await O.waitForSelector("#sync-pill");
+    await O.evaluate(() => window.__paySync());
+    await O.waitForSelector(".gate h1");
+    check(/switched off/.test(await O.textContent(".gate h1")), "…the old boss device stops");
+    const mctx = await browser.newContext({ ...PHONE });
+    const M = await mctx.newPage(); watch(M, "moved boss");
+    await M.goto(ownerLink); await M.waitForFunction(() => document.querySelector("#pin-title") || (document.querySelector(".gate h1") && !/Setting up|Marlon Pay$/.test(document.querySelector(".gate h1").textContent)));
+    check(await M.locator("#pin-title").count() === 1, "…and the boss link opens on the new device");
     check(errors.length === 0, "no page errors", errors.join(" | "));
   } catch (e) {
     console.error(e); failures++;

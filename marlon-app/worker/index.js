@@ -45,6 +45,7 @@
  *   POST /api/console/pay         (Bearer) { name } → { store }   a new store with its two links: the boss link and the store pay link
  *   POST /api/console/pay/set     (Bearer) { id, paid?, off?, payOff? } → { store }
  *   POST /api/console/pay/newlink (Bearer) { id } → { store }   a new store pay link (lost or stolen device); the old one stops
+ *   POST /api/console/pay/moveboss (Bearer) { id } → { store }  the same boss link, free to open on a new device
  *   Marlon Pro · My Products (each company's own product list, private to that company; shelf photo matches only these):
  *   POST /api/pro/products        { key, device } or boss Bearer → { pro, canEdit, version, products: [{ id, name, size, price,
  *                                unit, photos: [{ id, thumb }] }] }   (a solo phone and the boss can edit; reps only read)
@@ -1313,7 +1314,7 @@ async function api(request, env, path) {
   if (path.startsWith("/api/console/") && !["/api/console/state", "/api/console/claim", "/api/console/login", "/api/console/logout"].includes(path)
     && !(await stub.check(token))) return json({ error: "Please enter your passcode again." }, 401);
   if (path === "/api/console/buyers" && request.method === "GET") return json(await stub.buyers());
-  if (path === "/api/console/pay" || path === "/api/console/pay/set" || path === "/api/console/pay/newlink") {
+  if (path === "/api/console/pay" || path === "/api/console/pay/set" || path === "/api/console/pay/newlink" || path === "/api/console/pay/moveboss") {
     const origin = String(env.PAY_ORIGIN || "https://marlon-pay.marlon615.workers.dev").replace(/\/$/, "");
     const withLink = (s) => ({ ...s, ownerLink: `${origin}/?k=${s.ownerKey}`, payLink: `${origin}/?k=${s.payKey}`, ownerKey: undefined, payKey: undefined });
     if (!env.PAY) return json({ connected: false, error: "Marlon Pay isn't connected yet (deploy marlon-pay, then this app)." });
@@ -1323,6 +1324,7 @@ async function api(request, env, path) {
       try { body = await readJson(request, 2000); } catch { return json({ error: "bad request" }, 400); }
       const r = path === "/api/console/pay" ? await env.PAY.createStore(body.name)
         : path === "/api/console/pay/newlink" ? await env.PAY.newPayLink(body.id)
+        : path === "/api/console/pay/moveboss" ? await env.PAY.moveBoss(body.id)
         : await env.PAY.setStore(body.id, { paid: body.paid, off: body.off, payOff: body.payOff });
       if (r.error) return json({ error: r.error === "unknown" ? "That store isn't there." : r.error }, 400);
       return json({ connected: true, store: withLink(r.store) });

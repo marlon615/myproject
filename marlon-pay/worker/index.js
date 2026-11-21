@@ -212,6 +212,15 @@ export class PayHub extends DurableObject {
     if (payOff !== undefined) this.sql.exec("UPDATE stores SET pay_off = ? WHERE id = ?", payOff ? 1 : 0, id);
     return { ok: true, store: this.adminStores().stores.find((s) => s.id === id) };
   }
+  /** The boss has a new phone (or opened the link somewhere else first): the same boss link, free for the next device that
+   *  opens it. The old device stops working the next time it's online (records already on it are kept there). */
+  adminMoveBoss(id) {
+    const s = this.#store(id);
+    if (!s) return { error: "unknown" };
+    this.sql.exec("DELETE FROM devices WHERE key = ?", s.owner_key);
+    this.#problem(id, "boss-moved", "the boss link can open on a new device");
+    return { ok: true, store: this.adminStores().stores.find((x) => x.id === id) };
+  }
   /** A lost or stolen pay device: a new pay link; the old link and its device never work again (its records stay on it). */
   adminNewPayLink(id) {
     const s = this.#store(id);
@@ -251,6 +260,7 @@ export class PayAdmin extends WorkerEntrypoint {
     if (!n) return { error: "Type the store's name." };
     return { ok: true, store: await hub(this.env).adminCreate(n) };
   }
+  async moveBoss(id) { return hex32(id) ? hub(this.env).adminMoveBoss(id) : { error: "unknown" }; }
   async newPayLink(id) { return hex32(id) ? hub(this.env).adminNewPayLink(id) : { error: "unknown" }; }
   async setStore(id, changes = {}) {
     if (!hex32(id)) return { error: "unknown" };
@@ -265,7 +275,7 @@ export class PayAdmin extends WorkerEntrypoint {
 // ── HTTP API ─────────────────────────────────────────────────────────────────────────────────────────────────────
 const REASON = {
   unknown: "This link isn't valid. Ask the store owner for a new one.",
-  taken: "This link is already in use on another device. Ask the store owner.",
+  taken: "This link is already open on another device. (On iPhone, Safari and a Home Screen icon count as two devices.) Ask the person who set up Marlon Pay to move it to this device.",
   off: "This link has been switched off. Ask the store owner.",
   storeoff: "Marlon Pay is switched off for this store. Contact the person who sold it to you.",
   unpaid: "Marlon Pay isn't active for this store yet, because payment hasn't been completed. Store owner: please contact us at marlonapp.sales@gmail.com to finish setting it up.",

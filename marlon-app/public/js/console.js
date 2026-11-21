@@ -605,6 +605,7 @@ const PAY_PROBLEMS = {
   "other-device": "A second device tried to open a link that's already in use",
   "pay-off": "The switched-off store pay link tried to work",
   "new-pay-link": "A new store pay link was made",
+  "boss-moved": "The boss link was freed to open on a new device",
   "staff-off": "A switched-off link tried to work",
   "store-off": "Someone tried to use the store while it's switched off",
   "store-unpaid": "Someone tried to use the store while it's marked unpaid",
@@ -643,7 +644,11 @@ function paySection() {
           el("ul", {}, st.problems.map((p) => el("li", {}, el("strong", {}, `${dayText(p.at.slice(0, 10), false)}: `), PAY_PROBLEMS[p.kind] || p.kind, p.detail ? ` (${p.detail})` : "")))) : null,
         el("div", { class: "con-pay-link pay-boss-link" },
           el("h4", {}, "Boss link"),
-          el("p", { class: "con-note" }, `Dashboard and records, behind the owner's PIN. ${seen(st.ownerDevice)}.`), linkBox(st.ownerLink)),
+          el("p", { class: "con-note" }, `Dashboard and records, behind the owner's PIN. ${seen(st.ownerDevice)}.`), linkBox(st.ownerLink),
+          st.ownerDevice ? el("div", { class: "con-actions" }, el("button", { type: "button", class: "btn btn-small pay-move-boss", onclick: (e) => {
+            if (!confirm(`Let ${st.name}'s boss link open on a new device? The device it's on now (${st.ownerDevice.label}) stops working. The link stays the same.`)) return;
+            send("/api/console/pay/moveboss", {}, e.currentTarget);
+          } }, "Move boss link to a new device")) : null),
         el("div", { class: `con-pay-link pay-device-link${st.payOff ? " is-off" : ""}` },
           el("h4", {}, "Store pay link", st.payOff ? el("span", { class: "con-badge con-badge-off" }, "Switched off") : null),
           el("p", { class: "con-note" }, `The Pay screen only, for one company device (tablet, company phone or laptop). ${seen(st.payDevice)}.`), linkBox(st.payLink),
