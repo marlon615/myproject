@@ -96,6 +96,9 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
     await uctx.close();
     for (const id of [storeId, other.id]) await post(MARLON, "/api/console/pay/set", { id, paid: true }, token);
     check((await consoleStores(token)).find((x) => x.id === storeId).paid, "the maker marks the store paid in the console");
+    // The public demo is switched off (no DEMO_ENABLED here, as on the live Worker).
+    const demoLink = await fetch(`${PAY}/demo/owner`, { redirect: "manual" }), demoKey = await post(PAY, "/api/activate", { key: "de30de30de30de30de30de30de30de30", device: "e".repeat(32) });
+    check(demoLink.status === 404 && demoKey.status === 403 && (await demoKey.json()).reason === "unknown", "with the demo switched off, its links lead nowhere and its keys are unknown", `${demoLink.status} / ${demoKey.status}`);
     for (const p of ["/api/staff", "/api/staff/add"]) check((await post(PAY, p, { key: ownerLink.split("k=")[1], device: "e".repeat(32) })).status === 404, `the old staff API is gone (${p})`);
 
     // ── The store pay link: the Pay screen only, on one company device ────────────────────────────────────────

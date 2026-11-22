@@ -13,9 +13,10 @@ preview_urls = false
 name = "HUB"
 class_name = "PayHub"
 
-# The public demo goes back to its sample data every night at 2 AM Jamaica time (UTC−5 all year = 07:00 UTC).
+# The public demo is switched off on the live Worker (no DEMO_ENABLED var), so there is no nightly reset either.
+# To switch it on: add DEMO_ENABLED = "1" under [vars] and set crons = ["0 7 * * *"] (2 AM Jamaica = 07:00 UTC).
 [triggers]
-crons = ["0 7 * * *"]
+crons = []
 
 [[migrations]]
 tag = "v1"

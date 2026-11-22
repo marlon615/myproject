@@ -15,7 +15,7 @@ const PAYMENT = { search: "wisynco", invoice: "WIS-20417", amount: "48,250" };
 function startDev(port, inspector, stateDir) {
   const log = [];
   const child = spawn(WRANGLER, ["dev", "--port", String(port), "--inspector-port", String(inspector), "--persist-to", stateDir, "--show-interactive-dev-session=false", "--log-level", "warn",
-    "--var", `ENCRYPTION_KEY:${crypto.randomBytes(32).toString("base64")}`], { cwd: ROOT, env: { ...process.env, WRANGLER_SEND_METRICS: "false", CLOUDFLARE_API_TOKEN: "placeholder-not-used-locally" }, stdio: ["ignore", "pipe", "pipe"] });
+    "--var", `ENCRYPTION_KEY:${crypto.randomBytes(32).toString("base64")}`, "--var", "DEMO_ENABLED:1"], { // (the demo is off unless switched on) cwd: ROOT, env: { ...process.env, WRANGLER_SEND_METRICS: "false", CLOUDFLARE_API_TOKEN: "placeholder-not-used-locally" }, stdio: ["ignore", "pipe", "pipe"] });
   child.stdout.on("data", (d) => log.push(String(d))); child.stderr.on("data", (d) => log.push(String(d)));
   const ready = (async () => { for (let i = 0; i < 120; i++) { try { if ((await fetch(`http://localhost:${port}/`)).status) return; } catch {} await new Promise((r) => setTimeout(r, 500)); } throw new Error(`wrangler dev didn't start:\n${log.join("")}`); })();
   return { ready, stop: () => new Promise((ok) => { child.once("exit", ok); child.kill("SIGTERM"); setTimeout(() => { child.kill("SIGKILL"); ok(); }, 5000); }) };

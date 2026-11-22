@@ -52,7 +52,7 @@ const settle = (page, sel) => page.waitForFunction((s) => document.querySelector
     "30 sample payments over the 2 weeks before the reset (never in the future), each with an invoice number, a JMD amount, a date, a daytime time and a signature", `${days.size} different days`);
 
   const payState = fs.mkdtempSync(path.join(os.tmpdir(), "demo-")), appState = fs.mkdtempSync(path.join(os.tmpdir(), "demoapp-"));
-  const payDev = startDev(ROOT, 8881, 9381, { ENCRYPTION_KEY: crypto.randomBytes(32).toString("base64") }, payState, ["--test-scheduled"]);
+  const payDev = startDev(ROOT, 8881, 9381, { ENCRYPTION_KEY: crypto.randomBytes(32).toString("base64"), DEMO_ENABLED: "1" }, payState, ["--test-scheduled"]); // (the demo is off unless switched on)
   await payDev.ready;
   const appDev = startDev(APP, 8882, 9382, { PAY_ORIGIN: PAY }, appState);
   const browser = await chromium.launch();

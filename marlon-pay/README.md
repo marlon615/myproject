@@ -29,7 +29,11 @@ The store's signed cash-payout book: the store-side partner to Marlon. A separat
   asked to contact us) and a store switch-off. It reaches
   this Worker through the `PayAdmin` entrypoint (service binding `PAY` in marlon-app; not on the internet).
 
-## Public demo (for store owners to try)
+## Public demo (for store owners to try): switched off
+
+The demo is **off** on the live Worker: it only works when the Worker has `DEMO_ENABLED = "1"` (and the nightly
+cron is set in wrangler.toml). The tests and `scripts/record-store-demo.cjs` switch it on in their local copies.
+
 
 - **Demo Owner link:** `/demo/owner` (the boss dashboard, no PIN). **Demo Store Pay link:** `/demo/pay` (the Pay
   screen). No sign-up, no payment, any phone (demo links aren't locked to one device; iPhone opens in Safari).
