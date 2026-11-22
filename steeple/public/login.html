@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sign in · Steeple</title>
+<meta name="theme-color" content="#2c4a3e">
+<link rel="icon" href="/img/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/img/icon-180.png">
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="auth">
+<header class="top"><div class="wrap"><a class="brand" href="/"><img src="/img/icon.svg" alt="">Steeple</a><a href="/signup" class="btn small">Start free trial</a></div></header>
+<main><div class="wrap narrow">
+  <h1 style="font-size:2rem">Welcome back</h1>
+  <form id="login" class="card" novalidate>
+    <div class="error" hidden role="alert"></div>
+    <div class="field"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="username" inputmode="email" autocapitalize="off" required></div>
+    <div class="field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required></div>
+    <button class="btn block" type="submit">Sign in</button>
+    <p class="tiny" style="margin:12px 0 0;text-align:center"><button type="button" class="link" id="forgotBtn">Forgot your password?</button></p>
+  </form>
+  <form id="forgot" class="card" hidden novalidate>
+    <div class="error" hidden role="alert"></div>
+    <h3>Reset your password</h3>
+    <p class="muted small">We'll email you a link to choose a new password.</p>
+    <div class="field"><label for="femail">Email</label><input id="femail" name="email" type="email" autocomplete="email" inputmode="email" autocapitalize="off" required></div>
+    <button class="btn block" type="submit">Email me a link</button>
+  </form>
+</div></main>
+<footer class="site"><div class="wrap row between"><span>© Steeple</span><span class="row"><a href="/terms">Terms</a><a href="/privacy">Privacy</a></span></div></footer>
+<script type="module" src="/js/auth.js"></script>
+</body>
+</html>

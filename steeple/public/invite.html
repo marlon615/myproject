@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Join your church on Steeple</title>
+<meta name="theme-color" content="#2c4a3e">
+<link rel="icon" href="/img/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="auth">
+<header class="top"><div class="wrap"><a class="brand" href="/"><img src="/img/icon.svg" alt="">Steeple</a></div></header>
+<main><div class="wrap narrow">
+  <h1 style="font-size:2rem" id="inviteTitle">Join your church on Steeple</h1>
+  <form id="invite" class="card" novalidate>
+    <div class="error" hidden role="alert"></div>
+    <p class="muted" id="inviteFor"></p>
+    <div class="field" id="nameField"><label for="name">Your name</label><input id="name" name="name" type="text" autocomplete="name" maxlength="80"></div>
+    <div class="field"><label for="password" id="pwLabel">Choose a password</label><input id="password" name="password" type="password" autocomplete="new-password" required><div class="hint" id="pwHint">At least 10 characters.</div></div>
+    <div class="field notice"><label class="check" for="agree"><input id="agree" name="agree" type="checkbox" value="yes"><span>I agree to the <a href="/terms" target="_blank">Terms of Service</a> and <a href="/privacy" target="_blank">Privacy Policy</a>, and I'll keep callers' information private.</span></label></div>
+    <button class="btn block" type="submit">I agree, join</button>
+  </form>
+</div></main>
+<script type="module" src="/js/auth.js"></script>
+</body>
+</html>

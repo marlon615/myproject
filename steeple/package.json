@@ -1,0 +1,15 @@
+{
+  "name": "steeple-receptionist",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Steeple: the AI phone receptionist for churches (Telnyx calls, Claude, Stripe subscriptions).",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node tests/e2e.test.mjs",
+    "deploy": "npm run build && npx wrangler@4 deploy"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.12.0"
+  }
+}

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Choose a new password · Steeple</title>
+<meta name="theme-color" content="#2c4a3e">
+<link rel="icon" href="/img/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="auth">
+<header class="top"><div class="wrap"><a class="brand" href="/"><img src="/img/icon.svg" alt="">Steeple</a></div></header>
+<main><div class="wrap narrow">
+  <h1 style="font-size:2rem">Choose a new password</h1>
+  <form id="reset" class="card" novalidate>
+    <div class="error" hidden role="alert"></div>
+    <div class="field"><label for="password">New password</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="10" required><div class="hint">At least 10 characters. You'll be signed out on other devices.</div></div>
+    <button class="btn block" type="submit">Save and sign in</button>
+  </form>
+</div></main>
+<script type="module" src="/js/auth.js"></script>
+</body>
+</html>
