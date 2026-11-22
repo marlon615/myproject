@@ -510,8 +510,8 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
     await small.goto(ownerLink.replace(/k=.*/, "")); // (no link: the gate)
     for (const [pg, url] of [[N, `${PAY}/#/`], [N, `${PAY}/#/supplier/new`], [O, `${PAY}/#/owner`], [O, `${PAY}/#/records`], [small, `${PAY}/`]]) {
       await pg.goto(url); await pg.waitForTimeout(600);
-      const sw = await pg.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
-      check(sw[0] <= sw[1], `no sideways scrolling at ${sw[1]} px: ${url.replace(PAY, "")}`, `${sw[0]}px`);
+      const sw = await pg.evaluate(() => [Math.max(document.documentElement.scrollWidth, innerWidth), screen.width]); // (a too-wide page also widens innerWidth on a phone)
+      check(sw[0] <= Math.min(sw[1], pg.viewportSize().width), `no sideways scrolling at ${sw[1]} px: ${url.replace(PAY, "")}`, `${sw[0]}px`);
     }
     await B.setViewportSize({ width: 320, height: 568 }); await B.goto(`${PAY}/#/`); await B.waitForSelector(".sup-row");
     const sm = await B.evaluate(() => ({ list: document.getElementById("sup-list").getBoundingClientRect().height, pay: document.getElementById("sup-pay").getBoundingClientRect().bottom, sw: document.documentElement.scrollWidth }));

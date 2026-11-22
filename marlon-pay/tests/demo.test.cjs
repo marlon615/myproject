@@ -157,8 +157,8 @@ const settle = (page, sel) => page.waitForFunction((s) => document.querySelector
     // ── Phone layout ──────────────────────────────────────────────────────────────────────────────────────────
     for (const [pg, url, who] of [[I, `${PAY}/#/`, "iPhone Pay"], [A, `${PAY}/#/owner`, "Android dashboard"], [A, `${PAY}/#/records`, "Android records"]]) {
       await pg.goto(url); await pg.waitForTimeout(700);
-      const sw = await pg.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
-      check(sw[0] <= sw[1], `no sideways scrolling: ${who} (${sw[1]} px)`, `${sw[0]}px`);
+      const sw = await pg.evaluate(() => [Math.max(document.documentElement.scrollWidth, innerWidth), screen.width]); // (a too-wide page also widens innerWidth on a phone)
+      check(sw[0] <= Math.min(sw[1], pg.viewportSize().width), `no sideways scrolling: ${who} (${sw[1]} px)`, `${sw[0]}px`);
     }
     const se = await (await browser.newContext({ ...devices["iPhone SE"], defaultBrowserType: undefined })).newPage(); watch(se, "iPhone SE");
     await se.goto(`${PAY}/demo/pay`); await settle(se, "#sup-add");
