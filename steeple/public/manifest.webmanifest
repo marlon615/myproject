@@ -1,2 +1,2 @@
-{ "name": "Steeple", "short_name": "Steeple", "start_url": "/app", "display": "standalone", "background_color": "#f8f5ee", "theme_color": "#2c4a3e",
+{ "name": "Greetwell Desk", "short_name": "Greetwell", "start_url": "/app", "display": "standalone", "background_color": "#f8f5ee", "theme_color": "#2c4a3e",
   "icons": [{ "src": "/img/icon.svg", "sizes": "any", "type": "image/svg+xml" }, { "src": "/img/icon-180.png", "sizes": "180x180", "type": "image/png" }] }

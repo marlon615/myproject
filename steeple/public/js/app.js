@@ -43,10 +43,10 @@ function chrome() {
   $("#sideNav").innerHTML = links.map(([h, i, t, b, urgent, soft]) => `<a href="${h}" data-nav="${h}"><span class="ico" aria-hidden="true">${i}</span>${t}${b ? `<span class="badge${urgent ? "" : " soft"}">${b}</span>` : ""}</a>`).join("");
   $("#tabbar").innerHTML = [["#/", "🏠", "Home"], ["#/calls", "📞", "Calls", n.urgent], ["#/inbox", "✉️", "Messages", n.messages + n.prayers], ["#/meetings", "📅", "Meetings"], ["#/more", "☰", "More"]]
     .map(([h, i, t, b]) => `<a href="${h}" data-nav="${h}"><span class="ico" aria-hidden="true">${i}</span>${t}${b ? `<span class="dot">${b}</span>` : ""}</a>`).join("");
-  $("#sideChurch").textContent = c.settings.name; $("#sideUser").textContent = S.me.account.email; $("#mobChurch").textContent = c.settings.name || "Steeple";
+  $("#sideChurch").textContent = c.settings.name; $("#sideUser").textContent = S.me.account.email; $("#mobChurch").textContent = c.settings.name || "Greetwell Desk";
   const [label, tone] = STATUS[c.status] || [c.status, "warn"];
   $("#mobPill").innerHTML = `<span class="pill ${tone}">${esc(label)}</span>`;
-  document.title = `${c.settings.name} · Steeple`;
+  document.title = `${c.settings.name} · Greetwell Desk`;
 }
 
 function route() {
@@ -63,8 +63,8 @@ const head = (title, right = "") => `<div class="pagehead"><h1>${esc(title)}</h1
 
 function banners() {
   const c = S.church, out = [];
-  if (!c.enabled) out.push(`<div class="error">Steeple is switched off for your church right now, so calls aren't being answered. Please contact Steeple support.</div>`);
-  if (c.status === "setup" || c.status === "incomplete_expired") out.push(`<div class="notice"><b>Start your free trial</b> so Steeple can answer your calls. <a href="#/billing">Choose a plan</a></div>`);
+  if (!c.enabled) out.push(`<div class="error">Greetwell Desk is switched off for your church right now, so calls aren't being answered. Please contact Greetwell Desk support.</div>`);
+  if (c.status === "setup" || c.status === "incomplete_expired") out.push(`<div class="notice"><b>Start your free trial</b> so Greetwell Desk can answer your calls. <a href="#/billing">Choose a plan</a></div>`);
   if (["past_due", "unpaid"].includes(c.status)) out.push(`<div class="error">Your last payment didn't go through. <a href="#/billing">Update your card</a> to keep calls answered.</div>`);
   if (c.status === "canceled") out.push(`<div class="notice">Your plan is cancelled and calls aren't being answered. <a href="#/billing">Restart your plan</a></div>`);
   return out.join("");
@@ -73,7 +73,7 @@ function banners() {
 // ── Terms (must agree before anything else) ─────────────────────────────────────────────────────────────────
 function termsGate() {
   view.innerHTML = `<div class="card" style="max-width:620px;margin:20px auto">
-    <h2>Updated terms</h2><p class="muted">Steeple's terms have changed. ${admin() ? "Please read and agree to continue using Steeple." : "Your church's admin needs to agree to them before Steeple can be used."}</p>
+    <h2>Updated terms</h2><p class="muted">Greetwell Desk's terms have changed. ${admin() ? "Please read and agree to continue using Greetwell Desk." : "Your church's admin needs to agree to them before Greetwell Desk can be used."}</p>
     <p><a href="/terms" target="_blank">Read the Terms of Service</a> · <a href="/privacy" target="_blank">Read the Privacy Policy</a></p>
     ${admin() ? `<form id="tf"><div class="error" hidden></div><div class="field notice"><label class="check"><input type="checkbox" id="tagree"><span>I agree to the Terms of Service and Privacy Policy on behalf of ${esc(S.church.settings.name)}, including call recording with notice to callers.</span></label></div>
     <button class="btn" type="submit">I agree</button></form>` : ""}</div>`;
@@ -91,17 +91,17 @@ async function home() {
   const live = ["trialing", "active", "past_due"].includes(c.status);
   const steps = [
     [c.ready.ok, "Add your church details", c.ready.ok ? "Done" : `Still needed: ${c.ready.missing.join(", ")}`, "#/details"],
-    [live, "Start your 14-day free trial", live ? (STATUS[c.status] || [c.status])[0] : "Choose a plan to get your Steeple number", "#/billing"],
-    [Boolean(c.phone), "Get your Steeple phone number", c.phone ? c.phonePretty : c.numberStatus === "failed" ? "We couldn't get a number yet. Open Billing to try again." : c.numberStatus === "ordering" ? "Getting your number…" : "Comes with your plan", "#/billing"],
-    [false, "Forward unanswered calls to Steeple", c.phone ? `In your phone provider's settings, turn on “forward when busy or unanswered” to ${c.phonePretty}.` : "Once you have your number", "#/details"],
+    [live, "Start your 14-day free trial", live ? (STATUS[c.status] || [c.status])[0] : "Choose a plan to get your Greetwell Desk number", "#/billing"],
+    [Boolean(c.phone), "Get your Greetwell Desk phone number", c.phone ? c.phonePretty : c.numberStatus === "failed" ? "We couldn't get a number yet. Open Billing to try again." : c.numberStatus === "ordering" ? "Getting your number…" : "Comes with your plan", "#/billing"],
+    [false, "Forward unanswered calls to Greetwell Desk", c.phone ? `In your phone provider's settings, turn on “forward when busy or unanswered” to ${c.phonePretty}.` : "Once you have your number", "#/details"],
     [false, "Try a conversation", "Type to the receptionist to hear how it answers.", "#/try"],
   ];
   const showSetup = !(c.ready.ok && live && c.phone && recent.length);
   view.innerHTML = `${head(`Welcome${S.me.account.name ? `, ${esc(S.me.account.name.split(" ")[0])}` : ""}`)}${banners()}
-    ${showSetup ? `<div class="card" style="margin-bottom:14px"><h3>Get Steeple answering</h3><ol class="checklist" style="padding-left:20px;margin:6px 0 0">
+    ${showSetup ? `<div class="card" style="margin-bottom:14px"><h3>Get Greetwell Desk answering</h3><ol class="checklist" style="padding-left:20px;margin:6px 0 0">
       ${steps.map(([ok, t, d, href]) => `<li><a href="${href}" style="color:inherit;text-decoration:none"><b class="${ok ? "done" : ""}">${ok ? "✓ " : ""}${esc(t)}</b><div class="small muted">${esc(d)}</div></a></li>`).join("")}</ol></div>` : ""}
     <div class="grid stats">
-      <div class="card wide"><div class="tiny">Your Steeple number</div><div class="stat" style="font-size:1.5rem">${esc(c.phonePretty || "Not yet")}</div><div class="small muted">${c.phone ? "Forward unanswered calls here" : "Comes with your plan"}</div></div>
+      <div class="card wide"><div class="tiny">Your Greetwell Desk number</div><div class="stat" style="font-size:1.5rem">${esc(c.phonePretty || "Not yet")}</div><div class="small muted">${c.phone ? "Forward unanswered calls here" : "Comes with your plan"}</div></div>
       <div class="card wide"><div class="tiny">Minutes this month</div><div class="stat">${c.minutesUsed}<span class="small muted"> / ${c.planMinutes.toLocaleString()}</span></div>
         <div class="meter${pct >= 100 ? " over" : ""}"><i style="width:${pct}%"></i></div><div class="small muted" style="margin-top:6px">${esc(c.planName)} plan · ${c.callsThisMonth} call${c.callsThisMonth === 1 ? "" : "s"}</div></div>
       <a class="card" href="#/calls?urgent=1" style="text-decoration:none;color:inherit"><div class="tiny">Urgent, not done</div><div class="stat" style="color:${c.counts.urgent ? "var(--urgent)" : "inherit"}">${c.counts.urgent}</div><div class="small muted">Deaths, hospital visits, crises</div></a>
@@ -112,7 +112,7 @@ async function home() {
 }
 
 function callList(list) {
-  if (!list.length) return `<div class="list"><div class="empty"><div class="big">📞</div><p>No calls yet. When Steeple answers a call, it shows up here with a summary, the recording and the transcript.</p></div></div>`;
+  if (!list.length) return `<div class="list"><div class="empty"><div class="big">📞</div><p>No calls yet. When Greetwell Desk answers a call, it shows up here with a summary, the recording and the transcript.</p></div></div>`;
   return `<div class="list">${list.map((c) => `<a class="item${c.urgent ? " urgent" : ""}${c.handled ? " done" : ""}" href="#/calls/${c.id}">
     <div class="avatar${c.urgent ? " urgent" : ""}">${c.urgent ? "!" : esc(initials(c.caller_name || "☎"))}</div>
     <div class="body"><div class="title">${esc(callerLabel(c))}${c.urgent ? `<span class="pill urgent">Urgent</span>` : ""}${c.status === "live" ? `<span class="pill ok">On the line</span>` : ""}${c.handled ? `<span class="pill">Done</span>` : ""}</div>
@@ -153,7 +153,7 @@ async function callDetail(id) {
       <p style="margin:10px 0 6px;white-space:pre-wrap">${esc(i.text)}</p><div class="small muted">${esc([i.name, i.phonePretty || i.phone].filter(Boolean).join(" · "))}${i.kind === "prayer" ? ` · ${i.share ? "May be shared with the prayer team" : "For the pastor only"}` : ""}</div></div>`).join("")}
     ${c.bookings.map((b) => `<div class="card"><h3 style="margin:0 0 6px">📅 Meeting booked</h3><p style="margin:0">${esc(new Date(b.start_ms).toLocaleString(undefined, { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }))}</p><div class="small muted">${esc([b.name, b.reason].filter(Boolean).join(" · "))}</div></div>`).join("")}
     ${c.recording ? `<div class="card"><h3>Recording</h3><audio controls preload="none" src="${C(`/calls/${id}/recording`)}"></audio></div>` : ""}
-    <div class="card"><h3>Transcript</h3>${c.transcript.length ? `<div class="transcript">${c.transcript.map((t) => `<div class="who${t.who === "caller" ? " r" : ""}">${t.who === "caller" ? "Caller" : "Steeple"}</div><div class="bubble ${t.who === "caller" ? "caller" : "ai"}">${esc(t.text)}</div>`).join("")}</div>`
+    <div class="card"><h3>Transcript</h3>${c.transcript.length ? `<div class="transcript">${c.transcript.map((t) => `<div class="who${t.who === "caller" ? " r" : ""}">${t.who === "caller" ? "Caller" : "Greetwell Desk"}</div><div class="bubble ${t.who === "caller" ? "caller" : "ai"}">${esc(t.text)}</div>`).join("")}</div>`
       : `<p class="muted" style="margin:0">No transcript${c.ended ? " (it may have been removed under your retention setting)" : ""}.</p>`}</div>
     ${notify.length ? `<div class="card"><h3>Sent to the church</h3><div class="small">${notify.map(esc).join("<br>")}</div></div>` : ""}
     ${admin() ? `<p style="margin-top:18px"><button class="btn danger small" id="del">Delete this call</button></p>` : ""}`;
@@ -220,7 +220,7 @@ const repeatBlock = (kind, list, addLabel) => `<div data-repeat="${kind}">${list
 async function details() {
   const s = S.church.settings, b = s.booking, ro = !admin();
   view.innerHTML = `${head("Church details")}${banners()}
-    <p class="muted">Steeple answers callers using only what's here. If something isn't covered, it takes a message. Keep it current: changes apply to the next call.</p>
+    <p class="muted">Greetwell Desk answers callers using only what's here. If something isn't covered, it takes a message. Keep it current: changes apply to the next call.</p>
     ${ro ? `<div class="notice">Only admins can change these details.</div>` : ""}
     <form id="df" novalidate><fieldset ${ro ? "disabled" : ""} style="border:0;padding:0;margin:0;min-width:0">
     <div class="card"><h3>Your church</h3>
@@ -236,10 +236,10 @@ async function details() {
     <div class="card"><h3>Upcoming events</h3>${repeatBlock("event", s.events, "Add an event")}</div>
     <div class="card"><h3>Visiting</h3>
       ${area("firstVisit", "What to expect on a first visit", s.firstVisit, { ph: "Services last about an hour. Dress is casual. Greeters will help you find a seat." })}
-      ${area("kids", "Children and youth", s.kids, { max: 1000 })}${area("accessibility", "Accessibility", s.accessibility, { max: 600 })}${area("giving", "Giving", s.giving, { max: 600, hint: "Steeple never takes card details on a call." })}</div>
+      ${area("kids", "Children and youth", s.kids, { max: 1000 })}${area("accessibility", "Accessibility", s.accessibility, { max: 600 })}${area("giving", "Giving", s.giving, { max: 600, hint: "Greetwell Desk never takes card details on a call." })}</div>
     <div class="card"><h3>Frequently asked questions</h3>${repeatBlock("faq", s.faqs, "Add a question")}${area("extraInfo", "Anything else callers often ask about", s.extraInfo, { max: 3000 })}</div>
     <div class="card"><h3>Greeting and voice</h3>
-      ${input("greeting", "Greeting", s.greeting, { ph: `Thank you for calling ${s.name || "our church"}. This is the church's virtual assistant.`, max: 400, hint: "Steeple always adds: “This call is recorded and transcribed so we can help you.”" })}
+      ${input("greeting", "Greeting", s.greeting, { ph: `Thank you for calling ${s.name || "our church"}. This is the church's virtual assistant.`, max: 400, hint: "Greetwell Desk always adds: “This call is recorded and transcribed so we can help you.”" })}
       ${select("voice", "Voice", s.voice, VOICES)}</div>
     <div class="card"><h3>Meetings with the pastor</h3>
       <label class="check" style="margin-bottom:14px"><input type="checkbox" name="bookingEnabled" ${b.enabled ? "checked" : ""}><span>Let callers book a meeting on the call</span></label>
@@ -252,7 +252,7 @@ async function details() {
       ${area("urgentSms", "Text urgent calls first to", s.notify.urgentSms.join("\n"), { hint: "The pastor's mobile. Urgent calls (a death, a hospital stay, a crisis) are texted here first.", max: 400 })}</div>
     <div class="card"><h3>Recordings and your number</h3>
       ${select("retentionDays", "Keep recordings and transcripts for", s.retentionDays, [[30, "30 days"], [90, "90 days"], [180, "6 months"], [365, "1 year"], [730, "2 years"]])}
-      ${input("areaCode", "Preferred area code for your Steeple number", s.areaCode, { ph: "217", max: 3, hint: S.church.phone ? `Your number is ${S.church.phonePretty}.` : "We'll try this area code first." })}</div>
+      ${input("areaCode", "Preferred area code for your Greetwell Desk number", s.areaCode, { ph: "217", max: 3, hint: S.church.phone ? `Your number is ${S.church.phonePretty}.` : "We'll try this area code first." })}</div>
     </fieldset>
     ${ro ? "" : `<div class="savebar"><div class="error" hidden></div><button class="btn block" type="submit">Save church details</button></div>`}</form>`;
   if (!ro) form($("#df"), async (_, el) => {
@@ -268,7 +268,7 @@ async function details() {
     const bad = [...body.notify.sms, ...body.notify.urgentSms].filter((p) => p.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "").length !== 10);
     if (bad.length) throw new Error(`This doesn't look like a US phone number: ${bad[0]}`);
     const r = await api(C("/settings"), { method: "PUT", body });
-    S.church = r.church; chrome(); toast("Saved. Steeple will use this on the next call."); details();
+    S.church = r.church; chrome(); toast("Saved. Greetwell Desk will use this on the next call."); details();
   });
 }
 function repeatClicks(e) {
@@ -281,7 +281,7 @@ function repeatClicks(e) {
 const chatLog = [];
 async function tryIt() {
   view.innerHTML = `${head("Try the receptionist")}
-    <p class="muted">Type as if you were a caller. Steeple answers from your church details, exactly as on the phone. Nothing is saved and no one is notified.</p>
+    <p class="muted">Type as if you were a caller. Greetwell Desk answers from your church details, exactly as on the phone. Nothing is saved and no one is notified.</p>
     <div class="card chat"><div class="log" id="log" aria-live="polite"></div>
       <form id="cf"><input name="t" type="text" placeholder="e.g. What time is your Sunday service?" autocomplete="off" maxlength="500" aria-label="Your message"><button class="btn" type="submit">Send</button></form>
       <div class="error" hidden style="margin:10px 0 0"></div></div>
@@ -315,7 +315,7 @@ async function team() {
     ${admin() ? `<form id="inv" class="card" style="margin-top:16px" novalidate><h3>Invite someone</h3><div class="error" hidden></div>
       <div class="two">${input("email", "Email", "", { type: "email", max: 200 })}${select("role", "Role", "staff", [["staff", "Staff (calls and messages)"], ["admin", "Admin (everything)"]])}</div>
       <button class="btn" type="submit">Send invitation</button><div id="invLink" class="small" style="margin-top:12px"></div></form>` : ""}`;
-  $$("[data-rm]").forEach((b) => b.addEventListener("click", async () => { if (!confirm("Remove this person from your church on Steeple?")) return; await api(C(`/team/${b.dataset.rm}`), { method: "DELETE" }); toast("Removed"); team(); }));
+  $$("[data-rm]").forEach((b) => b.addEventListener("click", async () => { if (!confirm("Remove this person from your church on Greetwell Desk?")) return; await api(C(`/team/${b.dataset.rm}`), { method: "DELETE" }); toast("Removed"); team(); }));
   if ($("#inv")) form($("#inv"), async (d) => {
     const r = await api(C("/team/invite"), { method: "POST", body: { email: d.email, role: d.role } });
     await team();
@@ -340,11 +340,11 @@ async function billing() {
         <ul><li>${p.minutes.toLocaleString()} call minutes a month</li><li>Every feature included</li></ul>
         ${admin() ? `<button class="btn block${(wanted || "church") === p.id ? "" : " ghost"}" data-plan="${p.id}">${c.billing ? "Restart" : "Start free trial"}</button>` : ""}</div>`).join("")}</div>
       ${admin() ? "" : `<p class="notice" style="margin-top:12px">Ask your church's admin to choose a plan.</p>`}` : ""}
-    <div class="card" style="margin-top:14px"><h3>Your Steeple number</h3>
-      ${c.phone ? `<div class="stat" style="font-size:1.5rem">${esc(c.phonePretty)}</div><p class="small muted" style="margin:6px 0 0">To have Steeple answer when nobody picks up, turn on <b>conditional call forwarding</b> (“forward when busy or unanswered”) on your church phone line and point it to this number. Your phone company can do this for you; your church's number stays the same.</p>`
+    <div class="card" style="margin-top:14px"><h3>Your Greetwell Desk number</h3>
+      ${c.phone ? `<div class="stat" style="font-size:1.5rem">${esc(c.phonePretty)}</div><p class="small muted" style="margin:6px 0 0">To have Greetwell Desk answer when nobody picks up, turn on <b>conditional call forwarding</b> (“forward when busy or unanswered”) on your church phone line and point it to this number. Your phone company can do this for you; your church's number stays the same.</p>`
         : c.numberStatus === "failed" ? `<div class="error">We couldn't get your number yet: ${esc(c.numberError || "")}</div>${admin() ? `<button class="btn small" id="retry">Try again</button>` : ""}`
         : c.numberStatus === "ordering" ? `<p class="muted" style="margin:0">Getting your number…</p>` : `<p class="muted" style="margin:0">Your number arrives as soon as your free trial starts.</p>`}</div>
-    <p class="tiny" style="margin-top:14px">Payments are handled securely by Stripe. Steeple never sees your full card number.</p>`;
+    <p class="tiny" style="margin-top:14px">Payments are handled securely by Stripe. Greetwell Desk never sees your full card number.</p>`;
   $$("[data-plan]").forEach((b) => b.addEventListener("click", async () => {
     b.disabled = true; b.textContent = "Opening secure checkout…";
     try { const r = await api(C("/billing/checkout"), { method: "POST", body: { plan: b.dataset.plan } }); location.href = r.url; }
@@ -357,7 +357,7 @@ async function billing() {
 // ── More (phone menu) ───────────────────────────────────────────────────────────────────────────────────────
 async function more() {
   view.innerHTML = `${head("More")}
-    <div class="list">${[["#/details", "⛪", "Church details", "What Steeple tells callers"], ["#/try", "💬", "Try it", "Type to the receptionist"], ["#/team", "👥", "Team", "Invite staff"], ["#/billing", "💳", "Billing", "Plan, card and your number"]]
+    <div class="list">${[["#/details", "⛪", "Church details", "What Greetwell Desk tells callers"], ["#/try", "💬", "Try it", "Type to the receptionist"], ["#/team", "👥", "Team", "Invite staff"], ["#/billing", "💳", "Billing", "Plan, card and your number"]]
       .map(([h, i, t, d]) => `<a class="item" href="${h}"><div class="avatar" aria-hidden="true">${i}</div><div class="body"><div class="title">${t}</div><div class="sub">${d}</div></div><div class="meta">›</div></a>`).join("")}</div>
     ${S.me.churches.length > 1 ? `<div class="card" style="margin-top:14px">${select("church", "Church", S.cid, S.me.churches.map((c) => [c.id, c.name]))}</div>` : ""}
     <div class="card" style="margin-top:14px"><div class="small muted">Signed in as ${esc(S.me.account.email)}</div><button class="btn ghost small" data-act="logout" style="margin-top:10px">Sign out</button></div>

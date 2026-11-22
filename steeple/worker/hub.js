@@ -1,4 +1,4 @@
-// Steeple's data and live call handling: one Durable Object (SQLite) holding every church, its people, calls,
+// Greetwell Desk's data and live call handling: one Durable Object (SQLite) holding every church, its people, calls,
 // messages, prayer requests and bookings. Each church only ever sees its own rows (every query is scoped by church).
 import { DurableObject } from "cloudflare:workers";
 import { checkPassword, clean, cleanEmail, hashPassword, localDate, monthKey, newId, nowISO, PLANS, prettyPhone, randomHex, sayTime, sha256, shortTime,
@@ -210,7 +210,7 @@ export class SteepleHub extends DurableObject {
     const i = this.one("SELECT * FROM invites WHERE token = ?", await sha256(String(token || "")));
     if (!i || i.used || i.expires < now()) return { error: "This invitation has expired. Ask for a new one." };
     let a = this.one("SELECT * FROM accounts WHERE email = ?", i.email);
-    if (a) { if (!(await checkPassword(String(password || ""), a.salt, a.hash))) return { error: "That password doesn't match your Steeple account." }; }
+    if (a) { if (!(await checkPassword(String(password || ""), a.salt, a.hash))) return { error: "That password doesn't match your Greetwell Desk account." }; }
     else {
       if (!clean(name, 80)) return { error: "Enter your name." };
       if (typeof password !== "string" || password.length < 10) return { error: "Choose a password of at least 10 characters." };
@@ -454,12 +454,12 @@ export class SteepleHub extends DurableObject {
     const link = `${origin}/app#/calls/${callId}`;
     const who = [c.caller_name, c.fromPretty].filter(Boolean).join(" · ") || "Unknown caller";
     const extras = [...c.items.map((i) => `${i.kind === "prayer" ? "Prayer request" : "Message"}${i.urgent ? " (urgent)" : ""}: ${i.text}`), ...c.bookings.map((b) => `Meeting booked: ${sayTime(b.start_ms, s.timezone)}`)];
-    const smsText = `${c.urgent ? `URGENT (${c.urgent_reason}) — ` : ""}Steeple: call from ${who}, ${shortTime(Date.parse(c.started), s.timezone)}. ${c.summary}`.slice(0, 300) + ` ${link}`;
+    const smsText = `${c.urgent ? `URGENT (${c.urgent_reason}) — ` : ""}Greetwell Desk: call from ${who}, ${shortTime(Date.parse(c.started), s.timezone)}. ${c.summary}`.slice(0, 300) + ` ${link}`;
     const result = { sms: [], email: null };
     const T = telnyx(this.env), from = church.phone;
     const targets = [...new Set([...(c.urgent ? s.notify.urgentSms : []), ...s.notify.sms])]; // urgent contacts first
     for (const to of targets) {
-      try { if (!from) throw new Error("no Steeple number yet"); await T.sms(from, to, smsText); result.sms.push({ to, ok: true }); }
+      try { if (!from) throw new Error("no Greetwell Desk number yet"); await T.sms(from, to, smsText); result.sms.push({ to, ok: true }); }
       catch (e) { result.sms.push({ to, ok: false, error: e.message }); }
     }
     try {
@@ -470,8 +470,8 @@ export class SteepleHub extends DurableObject {
         <p style="color:#6b6558;margin:0 0 14px">${escapeHtml(sayTime(Date.parse(c.started), s.timezone))} · ${Math.max(1, Math.round(c.seconds / 60))} min</p>
         <p style="font-size:16px;line-height:1.5">${escapeHtml(c.summary)}</p>
         ${extras.length ? `<ul>${extras.map((x) => `<li style="margin:6px 0">${escapeHtml(x)}</li>`).join("")}</ul>` : ""}
-        <p><a href="${escapeHtml(link)}" style="display:inline-block;background:#2c4a3e;color:#fff;padding:10px 16px;border-radius:10px;text-decoration:none">Open the call in Steeple</a></p>
-        <p style="color:#8a8475;font-size:12px">Sent by Steeple, the AI receptionist for ${escapeHtml(s.name)}.</p></div>`;
+        <p><a href="${escapeHtml(link)}" style="display:inline-block;background:#2c4a3e;color:#fff;padding:10px 16px;border-radius:10px;text-decoration:none">Open the call in Greetwell Desk</a></p>
+        <p style="color:#8a8475;font-size:12px">Sent by Greetwell Desk, the AI receptionist for ${escapeHtml(s.name)}.</p></div>`;
       const r = await sendEmail(this.env, { to: s.notify.emails, subject, html, text: `${subject}\n\n${c.summary}\n\n${extras.join("\n")}\n\n${link}` });
       result.email = r.skipped ? { ok: false, error: s.notify.emails.length ? "Email isn't connected yet" : "No email addresses set" } : { ok: true, to: s.notify.emails };
     } catch (e) { result.email = { ok: false, error: e.message }; }
@@ -483,8 +483,8 @@ export class SteepleHub extends DurableObject {
       if (used >= plan.minutes * pct / 100 && alerts[`${month}:${pct}`] !== true) {
         alerts[`${month}:${pct}`] = true; if (pct === 100) alerts[`${month}:80`] = true;
         this.run("UPDATE churches SET alerts = ? WHERE id = ?", JSON.stringify(alerts), church.id);
-        await sendEmail(this.env, { to: church.settings.notify.emails, subject: `Steeple: ${pct}% of this month's minutes used`,
-          text: `${church.settings.name} has used ${used} of ${plan.minutes} minutes on the ${plan.name} plan this month. Steeple keeps answering every call; to add minutes, change your plan in Steeple → Billing.` }).catch(() => {});
+        await sendEmail(this.env, { to: church.settings.notify.emails, subject: `Greetwell Desk: ${pct}% of this month's minutes used`,
+          text: `${church.settings.name} has used ${used} of ${plan.minutes} minutes on the ${plan.name} plan this month. Greetwell Desk keeps answering every call; to add minutes, change your plan in Greetwell Desk → Billing.` }).catch(() => {});
         break;
       }
     }

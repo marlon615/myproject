@@ -1,4 +1,4 @@
-/* Steeple — warm, calm and clear. Phone first; system fonts only. */
+/* Greetwell Desk — warm, calm and clear. Phone first; system fonts only. */
 :root {
   --bg: #f8f5ee; --surface: #ffffff; --surface-2: #f2eee4; --ink: #1f1d18; --ink-2: #5c574b; --ink-3: #8a8475; --line: #e4ded0;
   --brand: #2c4a3e; --brand-2: #3d6555; --brand-ink: #ffffff; --brand-soft: #e5eee9; --gold: #b07f2f; --gold-soft: #f6ecd9;
@@ -191,3 +191,11 @@ table.t th { font-size: .78rem; text-transform: uppercase; letter-spacing: .06em
 .switch span::after { content: ""; position: absolute; top: 3px; left: 3px; width: 26px; height: 26px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
 .switch input:checked + span { background: var(--ok); } .switch input:checked + span::after { transform: translateX(20px); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+/* Header on phones: the name stays on one line; the home page keeps "Sign in" and the big trial button sits in the page. */
+.top .brand { white-space: nowrap; min-width: 0; }
+.top nav.row { flex-wrap: nowrap; }
+@media (max-width: 480px) {
+  .top .brand { font-size: 1.1rem; gap: 8px; } .top .brand img { width: 28px; height: 28px; }
+  .top nav .btn.hide-phone { display: none; }
+  .top .btn.small { padding: 0 12px; }
+}

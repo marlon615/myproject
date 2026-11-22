@@ -15,7 +15,7 @@ if ($("#login")) {
   $("#forgotBtn").addEventListener("click", () => { $("#forgot").hidden = false; $("#femail").value = $("#email").value; $("#femail").focus(); });
   form($("#forgot"), async (d) => {
     await api("/api/forgot", { method: "POST", body: { email: d.email } });
-    $("#forgot").innerHTML = `<div class="okbox" style="margin:0">If that email has a Steeple account, a reset link is on its way. Check your inbox.</div>`;
+    $("#forgot").innerHTML = `<div class="okbox" style="margin:0">If that email has a Greetwell Desk account, a reset link is on its way. Check your inbox.</div>`;
   });
 }
 
@@ -31,9 +31,9 @@ if ($("#invite")) (async () => {
   const f = $("#invite");
   try {
     const info = await api(`/api/invite/${encodeURIComponent(token || "-")}`);
-    $("#inviteTitle").textContent = `Join ${info.church} on Steeple`;
+    $("#inviteTitle").textContent = `Join ${info.church} on Greetwell Desk`;
     $("#inviteFor").textContent = `This invitation is for ${info.email}.`;
-    if (info.hasAccount) { $("#nameField").hidden = true; $("#pwLabel").textContent = "Your Steeple password"; $("#pwHint").textContent = "You already have a Steeple account with this email."; }
+    if (info.hasAccount) { $("#nameField").hidden = true; $("#pwLabel").textContent = "Your Greetwell Desk password"; $("#pwHint").textContent = "You already have a Greetwell Desk account with this email."; }
   } catch (e) { f.innerHTML = `<div class="error" style="margin:0">${e.message}</div>`; return; }
   form(f, async (d) => {
     if (!$("#agree").checked) throw new Error("Please read and tick “I agree” to continue.");

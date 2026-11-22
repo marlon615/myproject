@@ -1,4 +1,4 @@
-// Small shared helpers for the Steeple Worker: ids, hashing, passwords, signatures, text cleaning and time zones.
+// Small shared helpers for the Greetwell Desk Worker: ids, hashing, passwords, signatures, text cleaning and time zones.
 
 export const enc = new TextEncoder();
 export const hex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");

@@ -1,4 +1,4 @@
-// Steeple end-to-end test. Runs the real Worker with `wrangler dev` (fresh local storage) against stand-in servers for
+// Greetwell Desk end-to-end test. Runs the real Worker with `wrangler dev` (fresh local storage) against stand-in servers for
 // Telnyx (calls, texts, numbers, recordings), Stripe, Resend and the Claude API, with properly signed webhooks.
 // Covers sign-up and terms, church details, billing and the free trial, number ordering, full simulated phone calls
 // (questions, urgent call, prayer request, meeting booking, goodbye, summary text + email), recordings, the owner
@@ -99,7 +99,7 @@ check(spawnSync(process.execPath, ["scripts/build.mjs"], { cwd: ROOT }).status =
 const PORT = 8790 + Math.floor(Math.random() * 100), BASE = `http://localhost:${PORT}`;
 const vars = { TELNYX_API_KEY: "KEY_test", TELNYX_PUBLIC_KEY: PUB_B64, TELNYX_CONNECTION_ID: "conn_test", TELNYX_MESSAGING_PROFILE_ID: "mp_test", TELNYX_API_BASE: `http://127.0.0.1:${SP}/telnyx`,
   STRIPE_SECRET_KEY: "sk_test_x", STRIPE_WEBHOOK_SECRET: STRIPE_SECRET, STRIPE_API_BASE: `http://127.0.0.1:${SP}/stripe`, STRIPE_PRICE_SOLO: "price_solo_test", STRIPE_PRICE_CHURCH: "price_church_test", STRIPE_PRICE_LARGE: "price_large_test",
-  RESEND_API_KEY: "re_test", RESEND_API_BASE: `http://127.0.0.1:${SP}/resend`, EMAIL_FROM: "Steeple <calls@test.example>", ANTHROPIC_API_KEY: "sk-ant-test", ANTHROPIC_BASE_URL: `http://127.0.0.1:${SP}/anthropic`, APP_ORIGIN: BASE };
+  RESEND_API_KEY: "re_test", RESEND_API_BASE: `http://127.0.0.1:${SP}/resend`, EMAIL_FROM: "Greetwell Desk <calls@test.example>", ANTHROPIC_API_KEY: "sk-ant-test", ANTHROPIC_BASE_URL: `http://127.0.0.1:${SP}/anthropic`, APP_ORIGIN: BASE };
 const DEV_VARS = path.join(ROOT, ".dev.vars");
 fs.writeFileSync(DEV_VARS, Object.entries(vars).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join("\n"));
 const state = fs.mkdtempSync(path.join(os.tmpdir(), "steeple-test-"));
@@ -206,7 +206,7 @@ try {
   await telnyxEvent("call.answered", { call_control_id: CC1, call_session_id: "sess-1" });
   await until(() => actionsFor(CC1).some((a) => a.name === "transcription_start"));
   const names = actionsFor(CC1).map((a) => a.name);
-  check(names.includes("record_start") && names.includes("speak") && names.includes("transcription_start"), "Steeple starts recording, greets the caller and starts listening");
+  check(names.includes("record_start") && names.includes("speak") && names.includes("transcription_start"), "Greetwell Desk starts recording, greets the caller and starts listening");
   const greet = spoken(CC1)[0] || "";
   check(greet.startsWith("Thank you for calling Grace Fellowship") && greet.includes("This call is recorded and transcribed"), "the greeting includes the recording notice");
   check(actionsFor(CC1).find((a) => a.name === "speak")?.body.voice === "AWS.Polly.Ruth-Neural", "the church's chosen voice is used");
@@ -231,7 +231,7 @@ try {
   await telnyxEvent("call.speak.ended", { call_control_id: CC1 });
   await telnyxEvent("call.transcription", { call_control_id: CC1, transcription_data: { transcript: "That's all, thank you. Bye.", is_final: true, transcription_track: "inbound" } });
   await until(() => spoken(CC1).length >= 4);
-  check(/goodbye/i.test(spoken(CC1)[3]), "Steeple says goodbye");
+  check(/goodbye/i.test(spoken(CC1)[3]), "Greetwell Desk says goodbye");
   check(!actionsFor(CC1).some((a) => a.name === "hangup"), "it doesn't hang up before the goodbye has been spoken");
   await telnyxEvent("call.speak.ended", { call_control_id: CC1 });
   await until(() => actionsFor(CC1).some((a) => a.name === "hangup"));
@@ -239,9 +239,9 @@ try {
   await telnyxEvent("call.recording.saved", { call_control_id: CC1, call_session_id: "sess-1", recording_urls: { mp3: "https://example.invalid/r.mp3" } });
   await telnyxEvent("call.hangup", { call_control_id: CC1, call_session_id: "sess-1", hangup_cause: "normal_clearing", start_time: start1.toISOString() });
   await until(() => log.emails.some((e) => /Call from/.test(e.subject)), 10000);
-  const sms1 = log.sms.filter((s) => /Steeple: call from/.test(s.text));
+  const sms1 = log.sms.filter((s) => /Greetwell Desk: call from/.test(s.text));
   check(sms1.length === 2 && sms1[0].to === "+12175550199" && sms1[1].to === "+12175550101", "the summary is texted, to the urgent contact first", JSON.stringify(sms1.map((s) => s.to)));
-  check(sms1[0]?.text.startsWith("URGENT (Death in the family)") && sms1[0].from === "+12175550123" && sms1[0].messaging_profile_id === "mp_test", "the text is marked URGENT with the reason and comes from the church's Steeple number");
+  check(sms1[0]?.text.startsWith("URGENT (Death in the family)") && sms1[0].from === "+12175550123" && sms1[0].messaging_profile_id === "mp_test", "the text is marked URGENT with the reason and comes from the church's Greetwell Desk number");
   const em = log.emails.find((e) => /Call from/.test(e.subject));
   check(em && em.to.join() === "office@grace.test" && /^URGENT: Death in the family/.test(em.subject) && /passed away/.test(em.html) && em.html.includes(`${BASE}/app#/calls/`), "the summary is emailed, marked urgent, with a link to the call");
 
@@ -351,8 +351,8 @@ try {
   // ── 9. Subscription changes ──────────────────────────────────────────────────────────────────────────────────
   console.log("\nSubscription changes");
   sub.status = "past_due";
-  await stripeEvent("customer.subscription.updated", { id: sub.id, status: "active" }); // (payload is stale; Steeple reads the current state)
-  check((await pastor.get(`/api/c/${CID}`)).data.church.status === "past_due", "Steeple uses the subscription's current state from Stripe, not a stale event");
+  await stripeEvent("customer.subscription.updated", { id: sub.id, status: "active" }); // (payload is stale; Greetwell Desk reads the current state)
+  check((await pastor.get(`/api/c/${CID}`)).data.church.status === "past_due", "Greetwell Desk uses the subscription's current state from Stripe, not a stale event");
   sub.status = "active"; sub.items.data[0].price.id = "price_large_test";
   await stripeEvent("customer.subscription.updated", { id: sub.id });
   r = (await pastor.get(`/api/c/${CID}`)).data.church;
@@ -372,6 +372,9 @@ try {
     const fits = async (name) => {
       const w = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth, body: document.body.scrollWidth, vw: window.innerWidth, sw: screen.width }));
       check(w.doc <= w.sw && w.body <= w.sw && w.vw <= w.sw, `${label}: ${name} fits the screen with no sideways scrolling`, JSON.stringify(w));
+      const hdr = await page.evaluate(() => { const t = document.querySelector(".top .wrap, .mobilehead"); if (!t) return null; const r = t.getBoundingClientRect(), kids = [...t.children].filter((k) => k.offsetParent);
+        return { fits: kids.every((k) => { const b = k.getBoundingClientRect(); return b.top >= r.top - 1 && b.bottom <= r.bottom + 1 && b.right <= r.right + 1; }), oneLine: !t.querySelector(".brand") || t.querySelector(".brand").getBoundingClientRect().height < 44 }; });
+      if (hdr) check(hdr.fits && hdr.oneLine, `${label}: ${name} header stays on one line inside the bar`, JSON.stringify(hdr));
       if (label === "iPhone 15") await page.screenshot({ path: path.join(OUT, `${name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.png`), fullPage: false });
     };
     for (const [p, name] of [["/", "home page"], ["/terms", "terms"], ["/privacy", "privacy"], ["/login", "sign in"]]) { await page.goto(BASE + p); await fits(name); }

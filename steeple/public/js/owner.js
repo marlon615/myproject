@@ -35,7 +35,7 @@ async function dashboard() {
   $("#q").addEventListener("input", (e) => { const q = e.target.value.toLowerCase(); $$("#cl .item").forEach((r) => (r.hidden = !r.dataset.s.includes(q))); });
   $$("[data-on]").forEach((sw) => sw.addEventListener("change", async () => {
     const on = sw.checked, name = sw.dataset.name;
-    if (!on && !confirm(`Turn Steeple off for ${name}? Their calls will get a short "can't take your call" message until you turn it back on.`)) { sw.checked = true; return; }
+    if (!on && !confirm(`Turn Greetwell Desk off for ${name}? Their calls will get a short "can't take your call" message until you turn it back on.`)) { sw.checked = true; return; }
     try { await api(`/api/owner/churches/${sw.dataset.on}/enabled`, { method: "POST", body: { enabled: on } }); toast(`${name} is ${on ? "on" : "off"}`); }
     catch (e) { sw.checked = !on; toast(e.message); }
   }));
@@ -54,7 +54,7 @@ function row(c) {
         · Terms agreed ${c.termsAt ? esc(new Date(c.termsAt).toLocaleDateString()) : "—"} · Joined ${esc(new Date(c.created).toLocaleDateString())}${c.lastCall ? ` · Last call ${esc(ago(c.lastCall))}` : ""}</div>
       <div class="row small" style="margin-top:8px"><button class="link" data-calls="${c.id}" data-name="${esc(c.name)}">See calls</button>${!c.phone && ["trialing", "active", "past_due"].includes(c.status) ? `<button class="link" data-number="${c.id}">Order number again</button>` : ""}</div>
       <div id="calls-${c.id}"></div></div>
-    <label class="switch" title="Steeple on or off for this church"><input type="checkbox" data-on="${c.id}" data-name="${esc(c.name)}" ${c.enabled ? "checked" : ""} aria-label="Steeple on for ${esc(c.name)}"><span></span></label></div>`;
+    <label class="switch" title="Greetwell Desk on or off for this church"><input type="checkbox" data-on="${c.id}" data-name="${esc(c.name)}" ${c.enabled ? "checked" : ""} aria-label="Greetwell Desk on for ${esc(c.name)}"><span></span></label></div>`;
 }
 
 async function showCalls(id, name) {

@@ -1,4 +1,4 @@
-# Steeple: the AI phone receptionist for churches. A separate app (its own Worker, storage and secrets).
+# Greetwell Desk: the AI phone receptionist for churches. A separate app (its own Worker, storage and secrets).
 # The Worker serves the site (packed in by scripts/build.mjs), the APIs and the Telnyx/Stripe webhooks.
 # One Durable Object (SQLite), SteepleHub, keeps every church's data, each church private to itself.
 name = "steeple-receptionist"

@@ -1,4 +1,4 @@
-// Steeple — the AI phone receptionist for churches. The Worker routes pages, the church and owner APIs, and the
+// Greetwell Desk — the AI phone receptionist for churches. The Worker routes pages, the church and owner APIs, and the
 // Telnyx and Stripe webhooks; all data and live call handling lives in the SteepleHub Durable Object.
 import { ASSETS } from "./assets.js";
 import { PLANS, TRIAL_DAYS, TERMS_VERSION, verifyStripe, verifyTelnyx, clean, escapeHtml, b64ToBytes } from "./util.js";
@@ -132,9 +132,9 @@ async function api(req, env, ctx, url, path, method) {
   if (path === "/api/logout" && method === "POST") { await H.logout(readCookie(req, COOKIE)); return json({ ok: true }, 200, { "Set-Cookie": cookie(COOKIE, "", 0) }); }
   if (path === "/api/forgot" && method === "POST") {
     const b = await body(req); const r = await H.requestReset(b?.email);
-    if (r.token) await sendEmail(env, { to: [r.email], subject: "Reset your Steeple password",
-      text: `Hi ${r.name},\n\nTo choose a new Steeple password, open this link within an hour:\n${origin}/reset#t=${r.token}\n\nIf you didn't ask for this, you can ignore this email.`,
-      html: `<p>Hi ${escapeHtml(r.name)},</p><p>To choose a new Steeple password, open this link within an hour:</p><p><a href="${origin}/reset#t=${r.token}">Choose a new password</a></p><p>If you didn't ask for this, you can ignore this email.</p>` }).catch((e) => console.error("reset email", e.message));
+    if (r.token) await sendEmail(env, { to: [r.email], subject: "Reset your Greetwell Desk password",
+      text: `Hi ${r.name},\n\nTo choose a new Greetwell Desk password, open this link within an hour:\n${origin}/reset#t=${r.token}\n\nIf you didn't ask for this, you can ignore this email.`,
+      html: `<p>Hi ${escapeHtml(r.name)},</p><p>To choose a new Greetwell Desk password, open this link within an hour:</p><p><a href="${origin}/reset#t=${r.token}">Choose a new password</a></p><p>If you didn't ask for this, you can ignore this email.</p>` }).catch((e) => console.error("reset email", e.message));
     return json({ ok: true });
   }
   if (path === "/api/reset" && method === "POST") {
@@ -204,9 +204,9 @@ async function api(req, env, ctx, url, path, method) {
       const b = await body(req); const r = await H.invite(cid, b?.email, b?.role);
       if (r.error) return fail(r.error);
       const link = `${origin}/invite#t=${r.token}`;
-      const sent = await sendEmail(env, { to: [r.email], subject: `You're invited to ${church.settings.name} on Steeple`,
-        text: `${me.account.name} invited you to help answer calls for ${church.settings.name} on Steeple.\n\nAccept within 7 days: ${link}`,
-        html: `<p>${escapeHtml(me.account.name)} invited you to help answer calls for <b>${escapeHtml(church.settings.name)}</b> on Steeple.</p><p><a href="${link}">Accept the invitation</a> (within 7 days)</p>` }).catch(() => ({ skipped: true }));
+      const sent = await sendEmail(env, { to: [r.email], subject: `You're invited to ${church.settings.name} on Greetwell Desk`,
+        text: `${me.account.name} invited you to help answer calls for ${church.settings.name} on Greetwell Desk.\n\nAccept within 7 days: ${link}`,
+        html: `<p>${escapeHtml(me.account.name)} invited you to help answer calls for <b>${escapeHtml(church.settings.name)}</b> on Greetwell Desk.</p><p><a href="${link}">Accept the invitation</a> (within 7 days)</p>` }).catch(() => ({ skipped: true }));
       return json({ ok: true, link, emailed: !sent?.skipped });
     }
     if (r1 && method === "DELETE") return json(await H.removeMember(cid, r1));
@@ -239,7 +239,7 @@ async function api(req, env, ctx, url, path, method) {
   return fail("Not found.", 404);
 }
 
-/** Recordings stream through Steeple (fresh Telnyx links each time), with Range support so iPhone Safari can play them. */
+/** Recordings stream through Greetwell Desk (fresh Telnyx links each time), with Range support so iPhone Safari can play them. */
 async function recording(req, env, H, cid, callId) {
   const c = await H.callSession(cid, callId);
   if (!c?.recording || !c.session) return fail("No recording for this call.", 404);
