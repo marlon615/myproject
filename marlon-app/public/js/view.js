@@ -64,7 +64,7 @@ function payLink(inv) {
   if (!inv.seller || !inv.number || !(inv.total > 0)) return null;
   const q = new URLSearchParams({ s: inv.seller, n: invoiceNo(inv.number), t: inv.total.toFixed(2), d: inv.date || "" });
   if (inv.sellerPhone) q.set("p", inv.sellerPhone);
-  return h("p", { class: "view-pay" }, h("a", { class: "btn btn-ghost", id: "pay-link", href: `${PAY_ORIGIN}/#/marlon?${q}` }, "Paying cash? Record it in Marlon Pay ›"));
+  return h("p", { class: "view-pay" }, h("a", { class: "btn btn-ghost", id: "pay-link", href: `${PAY_ORIGIN}/#/marlon?${q}` }, "Paying? Record it in Marlon Pay ›"));
 }
 
 const ICONS = {

@@ -14,7 +14,7 @@ The store's signed payout book (cash or cheque): the store-side partner to Marlo
   Done. The record **locks**: the device storage only ever creates records, the server keeps its own fingerprint
   (SHA-256) and refuses any changed copy (logged as a problem), and there is no edit or delete anywhere. The owner can
   add dated **correction notes**. No receipt is handed out: the signed record is the store's proof of payment.
-- **From Marlon:** a rep's Marlon invoice page (`/v#…` in marlon-app) has "Paying cash? Record it in Marlon Pay",
+- **From Marlon:** a rep's Marlon invoice page (`/v#…` in marlon-app) has "Paying? Record it in Marlon Pay",
   which opens `#/marlon?s=&n=&t=&d=&p=` here with the supplier (added if new), invoice number and total filled in.
   The details travel after "#" (never to a server). No scanning, no AI, no running costs.
 - **Offline:** everything saves in IndexedDB first; `js/sync.js` sends new records when there's signal (every 15 s,

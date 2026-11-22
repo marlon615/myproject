@@ -452,7 +452,7 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
     const V = await nctx.newPage(); watch(V, "marlon invoice page");
     await V.goto(vUrl);
     await V.waitForSelector("#pay-link");
-    check(/Record it in Marlon Pay/.test(await V.textContent("#pay-link")), "a Marlon invoice page has “Paying cash? Record it in Marlon Pay”");
+    check(/^Paying\? Record it in Marlon Pay/.test(await V.textContent("#pay-link")), "a Marlon invoice page has “Paying? Record it in Marlon Pay”");
     await V.screenshot({ path: path.join(OUT, "pay-8-marlon-invoice.png"), fullPage: true });
     await V.click("#pay-link");
     await V.waitForSelector("#pf-invoice");
