@@ -356,7 +356,10 @@ function bossTerms(which) {
 }
 
 function render(data, offline) {
-  if (!data.termsAt && !offline) { show(bossTerms("marlon")); return; }
+  if (!data.termsAt) {
+    if (offline) { show(el("p", { class: "boss-error", id: "boss-terms-offline" }, "Connect to the internet to read and accept the Marlon terms. The boss dashboard opens once you have.")); return; }
+    show(bossTerms("marlon")); return;
+  }
   const proOk = Boolean(data.proTermsAt);
   const p = periods();
   const repName = new Map(data.reps.map((r) => [r.device, r.name]));

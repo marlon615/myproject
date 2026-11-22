@@ -53,16 +53,18 @@ function startWorker(stateDir) {
     const sctx = await browser.newContext({ ...PHONE }); const S = await sctx.newPage();
     await S.goto(solo.link); await setUp(S);
     const rctx = await browser.newContext({ ...PHONE }); const R = await rctx.newPage();
+    // The team's boss signs in and accepts the Marlon terms first (the rep's phone waits for that).
+    const bctx = await browser.newContext({ ...PHONE }); const B = await bctx.newPage();
+    await B.goto(team.bossLink);
+    await B.fill("#boss-pass", "boss-secret-1"); await B.fill("#boss-pass2", "boss-secret-1"); await B.click("button[type=submit]");
+    await acceptBossTerms(B);
     await R.goto(team.repLinks[0]); await R.waitForSelector("#setup-rep"); await R.fill("#setup-rep", "Andre");
     await setUp(R, { name: "Test Team", address: "", phone: "", products: [{ name: "Mango Juice", price: "250", unit: "each" }] });
     await R.fill("#store", "Bay Market");
     await R.locator(".prod-row", { hasText: "Mango Juice" }).first().locator(".prod-check").click();
     await R.waitForTimeout(900);
     await R.evaluate(() => window.__teamSync());
-    const bctx = await browser.newContext({ ...PHONE }); const B = await bctx.newPage();
-    await B.goto(team.bossLink);
-    await B.fill("#boss-pass", "boss-secret-1"); await B.fill("#boss-pass2", "boss-secret-1"); await B.click("button[type=submit]");
-    await acceptBossTerms(B);
+    await B.reload();
     await B.waitForSelector(".boss-inv");
     check(true, "the test team has a rep phone, an invoice on the server and a signed-in boss");
 

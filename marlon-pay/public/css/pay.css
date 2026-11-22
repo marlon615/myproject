@@ -181,3 +181,16 @@ body.fill .top { position: static; flex: none; }
 .pin-key:active { background: var(--brand-soft); border-color: var(--brand); }
 .pin-back { font-size: 22px; }
 #pin-msg:empty { display: none; }
+
+/* The Marlon Pay terms (agreed once, on the boss link) */
+.terms-gate { gap: 12px; }
+.terms-kicker { margin: 0; color: var(--brand); font-size: 12px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+.terms-box { max-height: 46vh; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 4px 14px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--paper); font-size: 15px; line-height: 1.55; }
+.terms-box h2 { font-family: var(--font-display); font-size: 1.25rem; margin: 12px 0 4px; }
+.terms-box h3 { font-size: 1rem; margin: 14px 0 2px; }
+.terms-box ul { padding-left: 18px; margin: 4px 0; }
+.terms-box .updated { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+.terms-box section { border: 0; padding: 0; margin: 0; background: none; box-shadow: none; }
+.terms-check { display: flex; gap: 10px; align-items: flex-start; font-weight: 700; cursor: pointer; padding: 4px 0; }
+.terms-check input { width: 24px; height: 24px; flex: none; margin-top: 1px; accent-color: var(--brand); }
+.gate-actions { display: grid; gap: 10px; margin-top: 8px; }

@@ -105,7 +105,26 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
     await pctx.addInitScript((pay) => { try { localStorage.setItem("marlon.payOrigin", pay); } catch {} }, PAY);
     const P = await pctx.newPage(); watch(P, "pay device");
     await P.goto(payLink);
+    // The Marlon Pay terms: nothing opens until the store owner accepts them on the boss link.
+    await P.waitForSelector("#terms-check, #sup-add");
+    check(await P.locator("#terms-check").count() === 1 && await P.locator("#sup-add").count() === 0 && /store owner needs to accept the Marlon Pay terms/.test(await P.textContent(".gate")),
+      "the store pay link is blocked (“Waiting for the store owner”) until the store has accepted the Marlon Pay terms");
+    await grab(P);
+    const octx = await browser.newContext({ ...PHONE, acceptDownloads: true });
+    await octx.addInitScript((pay) => { try { localStorage.setItem("marlon.payOrigin", pay); } catch {} }, PAY);
+    const O = await octx.newPage(); watch(O, "boss");
+    await O.goto(ownerLink);
+    await O.waitForSelector("#terms-agree");
+    await O.waitForFunction(() => !document.querySelector(".terms-loading"));
+    check(await O.locator("#pin-title, #od-today").count() === 0 && /Each store gets two links/.test(await O.textContent(".terms-box")) && await O.isDisabled("#terms-agree"),
+      "the boss link shows the Marlon Pay terms first (nothing else opens); “I agree” waits for the tick");
+    await O.screenshot({ path: path.join(OUT, "pay-0b-terms.png") });
+    await O.check("#terms-tick"); await O.click("#terms-agree");
+    await O.waitForSelector("#pin-title");
+    check((await consoleStores(token)).find((x) => x.id === storeId).termsAt, "after “I agree”, the date is saved for the store, and the owner goes on to choose a PIN");
+    await P.click("#terms-check");
     await P.waitForSelector("#sup-add");
+    check(true, "the pay device opens once the store has agreed (“Check again”)");
     check(/Hill Top Grocery/.test(await P.textContent(".brand")) && new URL(P.url()).search === "", "the store pay link opens the Pay screen for the store (the link leaves the address bar)");
     check(await P.locator("nav, #nav-owner, #nav-records, #nav-staff, #nav-pay").count() === 0, "…with no tabs: no Dashboard, no Records, no Staff");
     await grab(P);
@@ -212,9 +231,6 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
     check((await post(PAY, "/api/payouts/delete", { key: pLic.key, device: pLic.device, id: first.id })).status === 404, "and the server has no way to delete one");
 
     // ── The boss link: Dashboard and Records only, behind the PIN ─────────────────────────────────────────────
-    const octx = await browser.newContext({ ...PHONE, acceptDownloads: true });
-    await octx.addInitScript((pay) => { try { localStorage.setItem("marlon.payOrigin", pay); } catch {} }, PAY);
-    const O = await octx.newPage(); watch(O, "boss");
     await O.goto(ownerLink);
     await O.waitForSelector("#pin-title");
     check(/Choose an owner PIN/.test(await O.textContent("#pin-title")), "the boss link opens straight to choosing the owner PIN");
@@ -302,6 +318,8 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
     check(files.length > 0 && !files.some((f) => fs.readFileSync(f).includes("iVBORw0KGgo")), "signatures are stored encrypted (no signature picture readable in the server's storage files)", `${files.length} files searched`);
     const otherLic = { key: other.ownerLink.split("k=")[1], device: "c".repeat(32) };
     await post(PAY, "/api/activate", otherLic);
+    check((await post(PAY, "/api/terms/agree", otherLic)).status === 200, "(the other store's owner accepts its terms)");
+    check((await post(PAY, "/api/terms/agree", { key: pLic.key, device: pLic.device })).status === 403, "the pay device can't accept the terms for the store (the owner does, on the boss link)");
     const otherSync = await (await post(PAY, "/api/sync", { ...otherLic, cursor: 0, suppliers: [], payouts: [], notes: [] })).json();
     const otherSig = await (await post(PAY, "/api/signatures", { ...otherLic, ids: [first.id] })).json();
     check(otherSync.changes.suppliers.length === 0 && otherSync.changes.payouts.length === 0 && Object.keys(otherSig.signatures).length === 0, "each store's data is private: another store sees none of its suppliers, records or signatures");
@@ -320,6 +338,7 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
     check(await card().locator(".pay-boss-link .con-link").inputValue() === ownerLink && await card().locator(".pay-device-link .con-link").inputValue() === payLink
       && await card().locator(".pay-boss-link .con-copy").count() === 1 && await card().locator(".pay-device-link .con-copy").count() === 1, "each store card shows both links, the boss link and the store pay link, each with Copy");
     check(/Boss link/.test(cardText) && /Store pay link/.test(cardText) && /In use on/.test(cardText) && !/staff/i.test(cardText), "…saying what each link opens and which device it's on (no staff anywhere)");
+    check(/Marlon Pay terms: ?agreed \d{1,2} [A-Z][a-z]{2} \d{4}/.test(cardText), "the console shows the date the store agreed to the Marlon Pay terms", (cardText.match(/Marlon Pay terms[^·]{0,40}/) || [""])[0]);
     check(/Paid/.test(cardText) && /Suppliers ?5/.test(cardText) && /Payments signed ?2 in all · 2 in 30 days/.test(cardText) && /2 devices in use/.test(cardText), "the console lists the store with its counts (active suppliers, payments, devices)", cardText.slice(0, 160));
     await card().locator(".con-pay-problems summary").click();
     const probs = await card().locator(".con-pay-problems").textContent();
@@ -418,18 +437,24 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
     const two = (await (await post(MARLON, "/api/console/pay", { name: "Test Shop" }, token)).json()).store;
     await post(MARLON, "/api/console/pay/set", { id: two.id, paid: true }, token);
     const tctx = await browser.newContext({ ...PHONE });
+    const T2 = await tctx.newPage(); watch(T2, "same phone: boss tab");
+    await T2.goto(two.ownerLink);
+    await T2.waitForSelector("#terms-agree");
+    await T2.waitForFunction(() => !document.querySelector(".terms-loading"));
+    await T2.check("#terms-tick"); await T2.click("#terms-agree");
+    await T2.waitForSelector("#pin-title");
+    await pin(T2, "1357"); await T2.click("#pin-ok"); await T2.waitForFunction(() => /again/.test(document.getElementById("pin-title")?.textContent || "")); await pin(T2, "1357"); await T2.click("#pin-ok");
+    await T2.waitForSelector("#od-today");
     const T1 = await tctx.newPage(); watch(T1, "same phone: pay tab");
-    await T1.goto(two.payLink); await T1.waitForSelector("#sup-add");
+    await T1.goto(two.payLink);
+    await T1.waitForFunction(() => document.querySelector("#sup-add") || (document.querySelector(".gate h1") && !/Setting up|Marlon Pay$/.test(document.querySelector(".gate h1").textContent)));
+    check(await T1.locator("#sup-add").count() === 1, "on one phone, the store pay link opens in a new tab of the same browser as the boss link", await T1.locator(".gate").textContent().catch(() => ""));
     await T1.click("#sup-add"); await T1.fill("#sf-name", "MD Williams"); await T1.click("#sf-save"); await T1.waitForSelector(".sup-row");
     await pay(T1, "MD Williams", "MDW-1", "3000");
     await T1.evaluate(() => window.__paySync());
-    const T2 = await tctx.newPage(); watch(T2, "same phone: boss tab");
-    await T2.goto(two.ownerLink);
-    await T2.waitForFunction(() => document.querySelector("#pin-title") || (document.querySelector(".gate h1") && !/Setting up|Marlon Pay$/.test(document.querySelector(".gate h1").textContent)));
-    check(await T2.locator("#pin-title").count() === 1, "on one phone, after the store pay link, the boss link opens in a new tab of the same browser", await T2.locator(".gate").textContent().catch(() => ""));
-    await pin(T2, "1357"); await T2.click("#pin-ok"); await T2.waitForFunction(() => /again/.test(document.getElementById("pin-title")?.textContent || "")); await pin(T2, "1357"); await T2.click("#pin-ok");
-    await T2.waitForSelector("#od-today");
-    await T2.evaluate(() => window.__paySync()); await T2.click("#nav-owner"); await T2.waitForSelector("#od-today");
+    for (let i = 0; i < 6 && (await T2.textContent("#od-today strong")) !== "$3,000.00"; i++) {
+      await T2.evaluate(() => window.__paySync()); await T2.click("#nav-owner"); await T2.waitForSelector("#od-today"); await T2.waitForTimeout(300);
+    }
     check(await T2.textContent("#od-today strong") === "$3,000.00", "…and the boss tab's dashboard shows the $3,000 paid to MD Williams in the pay tab", await T2.textContent("#od-today strong"));
     await T1.goto(`${PAY}/#/`); await T1.reload(); await T1.waitForSelector("#sup-add, #pin-title, .gate h1");
     check(await T1.locator("#sup-add").count() === 1 && await T1.locator("nav").count() === 0, "the pay tab stays the Pay screen after the boss link was opened (the two links don't mix)");
@@ -439,7 +464,7 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
     check(t1Lic.role === "pay" && t2Lic.role === "owner" && t1Lic.device !== t2Lic.device, "each link keeps its own storage on the phone");
     const T3 = await tctx.newPage(); watch(T3, "same phone: fresh tab");
     await T3.goto(`${PAY}/`); await T3.waitForSelector("#pin-title, #od-today, #sup-add");
-    check(await T3.locator("#pin-title, #od-today").count() >= 1, "a fresh tab with no link opens the link used last (the boss's)");
+    check(await T3.locator("#pin-title, #od-today").count() >= 1, "a fresh tab with no link opens the link used last (the boss's, reloaded last)");
     await tctx.close();
 
     // ── 3,500 suppliers: still fast ───────────────────────────────────────────────────────────────────────────

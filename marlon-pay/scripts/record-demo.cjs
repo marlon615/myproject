@@ -94,6 +94,19 @@ const CAPTION_JS = ([t, pos]) => {
     await pause(1400);
     const store = (await (await fetch(`${MARLON}/api/console/pay`, { headers: { Authorization: `Bearer ${token}` } })).json()).stores.find((s) => s.name === SAMPLE.store);
 
+    // The store owner accepts the Marlon Pay terms once, on the boss link (nothing opens before that).
+    await cap("The store owner opens the boss link and accepts the Marlon Pay terms, once.", 0);
+    await page.goto(local(store.ownerLink));
+    await page.waitForSelector("#terms-agree");
+    await page.waitForFunction(() => !document.querySelector(".terms-loading"));
+    await cap("The store owner opens the boss link and accepts the Marlon Pay terms, once.", 1800, "top");
+    await page.evaluate(() => document.querySelector(".terms-box")?.scrollBy({ top: 260, behavior: "smooth" })); await pause(1100);
+    await page.evaluate(() => document.getElementById("terms-tick")?.scrollIntoView({ behavior: "smooth", block: "center" })); await pause(700);
+    await page.check("#terms-tick"); await pause(500);
+    await page.click("#terms-agree");
+    await page.waitForSelector("#pin-title");
+    await pause(500);
+
     // The store's pay device: the Pay screen only.
     await cap("On the store's pay device: tablet, company phone or laptop.", 0);
     await page.goto(local(store.payLink));

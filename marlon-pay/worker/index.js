@@ -19,6 +19,10 @@
  *        ("locked") and logged as a problem. There is no way to edit or delete a payout. Notes (owner only) are
  *        dated corrections added to a payout, never changed or removed.
  *   POST /api/signatures   { key, device, ids } (owner) → { signatures: { id: dataURL } }   (decrypted on demand)
+ *   POST /api/terms        { key, device } → { termsAt }   has the store agreed to the Marlon Pay terms (/terms)?
+ *   POST /api/terms/agree  { key, device, at } (owner) → { termsAt }   the store owner agrees, on the boss link
+ *        Neither link opens Marlon Pay until the store has agreed: the boss link shows the terms first, and the pay
+ *        device waits for the boss. (activate and sync also answer { termsAt }.)
  *
  * Signatures are kept encrypted (AES-256-GCM) with the ENCRYPTION_KEY secret; without it, sync refuses (records stay
  * safely on the devices) instead of storing signatures in the clear.
@@ -83,7 +87,7 @@ export class PayHub extends DurableObject {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS stores (id TEXT PRIMARY KEY, name TEXT NOT NULL, places INTEGER NOT NULL, owner_key TEXT NOT NULL UNIQUE,
       paid INTEGER NOT NULL DEFAULT 0, off INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, seq INTEGER NOT NULL DEFAULT 0)`);
     // Each store's pay link (added after the first version: existing stores get one here, once).
-    for (const col of ["pay_key TEXT", "pay_off INTEGER NOT NULL DEFAULT 0"]) { try { this.sql.exec(`ALTER TABLE stores ADD COLUMN ${col}`); } catch { /* already there */ } }
+    for (const col of ["pay_key TEXT", "pay_off INTEGER NOT NULL DEFAULT 0", "terms_at TEXT", "terms_version TEXT"]) { try { this.sql.exec(`ALTER TABLE stores ADD COLUMN ${col}`); } catch { /* already there */ } }
     for (const r of this.sql.exec("SELECT id FROM stores WHERE pay_key IS NULL").toArray()) this.sql.exec("UPDATE stores SET pay_key = ? WHERE id = ?", randomHex(16), r.id);
     this.sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS stores_pay_key ON stores (pay_key)");
     this.sql.exec(`CREATE TABLE IF NOT EXISTS devices (key TEXT PRIMARY KEY, store TEXT NOT NULL, device TEXT NOT NULL, label TEXT NOT NULL, first_at TEXT NOT NULL, last_at TEXT NOT NULL)`);
@@ -136,7 +140,22 @@ export class PayHub extends DurableObject {
   activate(key, device, label) {
     const w = this.#who(key, device, label, { claim: true });
     if (w.error) return { ok: false, reason: w.error };
-    return { ok: true, role: w.role, store: { name: w.store.name }, paidBy: w.role === "owner" ? "Owner" : "Store pay device" };
+    return { ok: true, role: w.role, store: { name: w.store.name }, paidBy: w.role === "owner" ? "Owner" : "Store pay device", termsAt: w.store.terms_at || null };
+  }
+
+  /** Has the store agreed to the Marlon Pay terms? (Any of its devices may ask; the pay device waits for this.) */
+  termsStatus(key, device) {
+    const w = this.#who(key, device);
+    if (w.error) return { error: w.error };
+    return { ok: true, termsAt: w.store.terms_at || null };
+  }
+  /** The store owner (the boss link) agrees to the Marlon Pay terms for the store. The first agreement to a version stays. */
+  agreeTerms(key, device, at) {
+    const w = this.#who(key, device);
+    if (w.error) return { error: w.error };
+    if (w.role !== "owner") return { error: "owner" };
+    if (!w.store.terms_at || w.store.terms_version !== TERMS_VERSION) this.sql.exec("UPDATE stores SET terms_at = ?, terms_version = ? WHERE id = ?", at, TERMS_VERSION, w.store.id);
+    return { ok: true, termsAt: this.#store(w.store.id).terms_at };
   }
 
   async sync(key, device, body, sealed) {
@@ -186,7 +205,7 @@ export class PayHub extends DurableObject {
       notes: w.role === "owner" ? this.sql.exec("SELECT id, payout, text, created FROM notes WHERE store = ? AND seq > ? ORDER BY seq", store, since).toArray()
         .map((r) => ({ id: r.id, payoutId: r.payout, text: r.text, createdAt: r.created })) : [],
     };
-    return { ok: true, stored, rejected, cursor: this.#store(store).seq, changes, role: w.role, store: { name: w.store.name } };
+    return { ok: true, stored, rejected, cursor: this.#store(store).seq, changes, role: w.role, store: { name: w.store.name }, termsAt: this.#store(store).terms_at || null };
   }
 
   /** Owner only: signatures of the store's own records (still encrypted; the Worker decrypts them). */
@@ -236,7 +255,7 @@ export class PayHub extends DurableObject {
     const n = (sql, ...a) => this.sql.exec(sql, ...a).toArray()[0].n;
     const dev = (key) => { const d = this.sql.exec("SELECT label, last_at FROM devices WHERE key = ?", key).toArray()[0]; return d ? { label: d.label, lastSeen: d.last_at } : null; };
     const stores = this.sql.exec("SELECT * FROM stores ORDER BY created DESC").toArray().map((s) => ({
-      id: s.id, name: s.name, created: s.created, paid: Boolean(s.paid), off: Boolean(s.off), payOff: Boolean(s.pay_off), ownerKey: s.owner_key, payKey: s.pay_key,
+      id: s.id, name: s.name, created: s.created, termsAt: s.terms_at || null, paid: Boolean(s.paid), off: Boolean(s.off), payOff: Boolean(s.pay_off), ownerKey: s.owner_key, payKey: s.pay_key,
       ownerDevice: dev(s.owner_key), payDevice: dev(s.pay_key),
       devices: n("SELECT COUNT(*) AS n FROM devices WHERE store = ?", s.id),
       suppliers: n("SELECT COUNT(*) AS n FROM suppliers WHERE store = ? AND archived = 0", s.id),
@@ -251,6 +270,8 @@ export class PayHub extends DurableObject {
 }
 
 const hub = (env) => env.HUB.get(env.HUB.idFromName("hub"));
+// The version of the Marlon Pay terms a store agrees to (the "Last updated" date on marlon-pay-terms.html, served at /terms).
+const TERMS_VERSION = "2026-11-22";
 
 /** The maker's console (marlon-app) calls these through a service binding; they aren't reachable from the internet. */
 export class PayAdmin extends WorkerEntrypoint {
@@ -312,6 +333,17 @@ async function api(request, env, path) {
     const r = await h.sync(key, device, { cursor: body.cursor, suppliers, notes }, sealed);
     if (r.error) return fail(r);
     for (const id of bad) r.rejected.payouts.push({ id, reason: "invalid" });
+    return json(r);
+  }
+  if (path === "/api/terms" || path === "/api/terms/agree") {
+    let r;
+    if (path === "/api/terms") r = await h.termsStatus(key, device);
+    else {
+      const now = Date.now(), t = Date.parse(typeof body.at === "string" ? body.at : "");
+      const at = Number.isFinite(t) && t <= now + 5 * 60000 && t >= now - 30 * 864e5 ? new Date(Math.min(t, now)).toISOString() : new Date(now).toISOString();
+      r = await h.agreeTerms(key, device, at);
+    }
+    if (r.error) return fail(r);
     return json(r);
   }
   if (path === "/api/signatures") {

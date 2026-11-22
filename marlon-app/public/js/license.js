@@ -204,10 +204,14 @@ export async function agreeTerms(which, at) {
   try { await postAgree(next, which, at); } catch { /* offline: sent with the next check */ }
   document.dispatchEvent(new CustomEvent("license:terms", { detail: await lic() }));
 }
-/** A solo business: the Marlon terms, agreed once, before Marlon opens (a team's reps never see this: their boss agrees). */
+/**
+ * The Marlon terms, before Marlon opens. A solo business agrees here, once. A team's rep doesn't agree (the company's
+ * boss does, in the boss dashboard): the rep's phone waits until the boss has, checking by itself.
+ */
 export async function ensureTerms(container) {
-  const l = await lic();
-  if (!l || l.team || termsAgreed(l, "marlon")) return;
+  let l = await lic();
+  if (!l || termsAgreed(l, "marlon")) return;
+  if (l.team) return waitForBoss(container, l);
   await new Promise((resolve) => {
     const done = () => { document.removeEventListener("license:terms", onChange); container.hidden = true; container.replaceChildren(); resolve(); };
     const onChange = (e) => { if (termsAgreed(e.detail, "marlon")) done(); };
@@ -216,6 +220,38 @@ export async function ensureTerms(container) {
       onAgree: async (at) => { await agreeTerms("marlon", at); done(); } }));
     container.hidden = false;
     window.scrollTo(0, 0);
+  });
+}
+
+/** A team rep's phone: Marlon opens once the company's boss has accepted the Marlon terms. */
+async function recheckTerms(l) {
+  try { const r = await call("/api/check", { key: l.key, device: l.device }); if (r.ok) await mergeTerms(r); } catch { /* offline */ }
+  return lic();
+}
+async function waitForBoss(container, l) {
+  // A rep phone set up before terms existed, with no signal right now: it can't know yet, so it keeps working and checks
+  // as soon as it's online (a phone the server has answered, or any newly activated one, knows and waits).
+  if (l.termsAt === undefined && navigator.onLine === false) return;
+  l = await recheckTerms(l);
+  if (termsAgreed(l, "marlon")) return;
+  await new Promise((resolve) => {
+    let timer = null;
+    const done = () => { clearInterval(timer); document.removeEventListener("license:terms", onChange); container.hidden = true; container.replaceChildren(); resolve(); };
+    const onChange = (e) => { if (termsAgreed(e.detail, "marlon")) done(); };
+    document.addEventListener("license:terms", onChange);
+    const again = h("button", { type: "button", class: "btn btn-primary btn-block", id: "terms-wait-check", onclick: async () => {
+      again.disabled = true; again.textContent = "Checking…";
+      if (termsAgreed(await recheckTerms(await lic()), "marlon")) return done();
+      again.disabled = false; again.textContent = "Check again";
+    } }, "Check again");
+    container.replaceChildren(h("div", { class: "gate card", dataset: { reason: "terms-wait" } },
+      h("p", { class: "gate-kicker" }, "Marlon"),
+      h("h1", { class: "gate-title" }, "Waiting for your boss"),
+      h("p", { class: "gate-lead", id: "terms-wait" }, `Before Marlon opens, ${l.company || "your company"}'s boss needs to accept the Marlon terms and conditions in the boss dashboard. This phone opens Marlon by itself once they have.`),
+      again,
+      h("a", { class: "link-btn", href: "/terms", target: "_blank", rel: "noopener" }, "Read the Marlon terms")));
+    container.hidden = false;
+    timer = setInterval(async () => { if (navigator.onLine !== false && termsAgreed(await recheckTerms(await lic()), "marlon")) done(); }, 15000);
   });
 }
 

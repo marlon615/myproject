@@ -652,6 +652,8 @@ function paySection() {
           el("dt", {}, "Suppliers"), el("dd", {}, String(st.suppliers)),
           el("dt", {}, "Payments signed"), el("dd", {}, `${st.payouts} in all · ${st.payouts30} in 30 days`),
           el("dt", {}, "Problems"), el("dd", { class: st.problems30 ? "con-pay-has-problems" : "" }, st.problems30 ? `${st.problems30} in 30 days` : "None")),
+        el("p", { class: "con-terms-line pay-terms-line" }, el("span", { class: `con-terms-item${st.termsAt ? " is-agreed" : " is-missing"}` }, "Marlon Pay terms: ",
+          el("strong", {}, st.termsAt ? `agreed ${dateText(st.termsAt)}` : "not agreed yet (the store opens once its owner agrees on the boss link)"))),
         st.problems.length ? el("details", { class: "con-pay-problems" }, el("summary", {}, "Latest problems"),
           el("ul", {}, st.problems.map((p) => el("li", {}, el("strong", {}, `${dayText(p.at.slice(0, 10), false)}: `), PAY_PROBLEMS[p.kind] || p.kind, p.detail ? ` (${p.detail})` : "")))) : null,
         el("div", { class: "con-pay-link pay-boss-link" },

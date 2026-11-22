@@ -133,6 +133,20 @@ const markPaid = (page, store) => page.evaluate(async (s) => {
     await con.screenshot({ path: path.join(OUT, "team-2-links.png") });
     const teamId = (await (await fetch(`${BASE}/api/console/buyers`, { headers: { Authorization: `Bearer ${token}` } })).json()).buyers.find((b) => b.name === "Island Fresh Distributors").id;
 
+    // ── The boss signs in first and accepts the Marlon terms for the company (reps' phones wait for that) ─────────
+    const ctxBoss = await browser.newContext({ ...PHONE });
+    const boss = await ctxBoss.newPage();
+    watch(boss, "boss");
+    await boss.goto(bossLink);
+    await boss.waitForSelector("#boss-pass2");
+    check(/Island Fresh Distributors/.test(await boss.textContent("#boss")), "the boss link opens the boss dashboard on his phone, asking him to set his passcode");
+    check(/\/boss\?b=[0-9a-f]{32}$/.test(boss.url()), "the boss link stays in the address (a Home Screen icon made from it opens the same dashboard)", boss.url());
+    await boss.fill("#boss-pass", "boss-secret-1");
+    await boss.fill("#boss-pass2", "boss-secret-1");
+    await boss.click("button[type=submit]");
+    await acceptBossTerms(boss);
+    await boss.waitForSelector("#boss-reps");
+
     // ── Rep A: name at setup, works offline, sends when online ──────────────────────────────────────────────────
     const ctxA = await browser.newContext({ ...PHONE });
     const A = await ctxA.newPage();
@@ -183,18 +197,8 @@ const markPaid = (page, store) => page.evaluate(async (s) => {
     for (let i = 0; i < 40 && (n = await countOf()) < 3; i++) await A.waitForTimeout(500);
     check(n === 3, "every invoice from both reps reaches the server (no doubles)", `${n} invoices`);
 
-    // ── The boss ────────────────────────────────────────────────────────────────────────────────────────────────
-    const ctxBoss = await browser.newContext({ ...PHONE });
-    const boss = await ctxBoss.newPage();
-    watch(boss, "boss");
-    await boss.goto(bossLink);
-    await boss.waitForSelector("#boss-pass2");
-    check(/Island Fresh Distributors/.test(await boss.textContent("#boss")), "the boss link opens the boss dashboard on his phone, asking him to set his passcode");
-    check(/\/boss\?b=[0-9a-f]{32}$/.test(boss.url()), "the boss link stays in the address (a Home Screen icon made from it opens the same dashboard)", boss.url());
-    await boss.fill("#boss-pass", "boss-secret-1");
-    await boss.fill("#boss-pass2", "boss-secret-1");
-    await boss.click("button[type=submit]");
-    await acceptBossTerms(boss);
+    // ── The boss (signed in and agreed to the terms at the start; now the reps' invoices are in) ─────────────────────
+    await boss.reload();
     await boss.waitForSelector("#boss-reps");
     await boss.waitForTimeout(300);
     const today = localISO();
@@ -309,6 +313,13 @@ const markPaid = (page, store) => page.evaluate(async (s) => {
     const sw = (await S.textContent(".gate")).replace(/\s+/g, " ");
     check(/set up for Test Company/.test(sw) && /Big Team Ltd \(rep 2\)/.test(sw), "a phone already set up as Test Company that opens Rep 2's link: it says so and asks (no longer silently opens Test Company)", sw.slice(0, 160));
     await S.screenshot({ path: path.join(OUT, "team-6-switch.png") });
+    // (Big Team Ltd's boss accepts the Marlon terms for the company first: its reps' phones wait for that.)
+    {
+      const bossKey = new URL(big.bossLink).searchParams.get("b"), bossDev = "b".repeat(32);
+      await post("/api/boss/activate", { boss: bossKey, device: bossDev });
+      const bt = (await (await post("/api/boss/claim", { boss: bossKey, device: bossDev, passcode: "boss-secret-2" })).json()).token;
+      check((await post("/api/boss/terms-agree", { which: "marlon" }, bt)).status === 200, "(Big Team Ltd's boss accepts the Marlon terms)");
+    }
     S.once("dialog", (d) => d.accept());
     await S.click(".gate-switch");
     await S.waitForSelector("#setup-rep", { timeout: 10000 });
