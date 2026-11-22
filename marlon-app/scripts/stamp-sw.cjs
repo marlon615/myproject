@@ -9,7 +9,8 @@ const crypto = require("crypto");
 
 const PUBLIC = path.join(__dirname, "..", "public");
 const SW = path.join(PUBLIC, "sw.js");
-const fileFor = (url) => path.join(PUBLIC, url === "/" ? "index.html" : url === "/v" ? "v.html" : url === "/boss" ? "boss.html" : url === "/terms" ? "terms.html" : url.slice(1));
+// "/" is index.html; any other address without an extension ("/v", "/boss", "/terms", "/pro-terms"…) is that name + ".html".
+const fileFor = (url) => path.join(PUBLIC, url === "/" ? "index.html" : path.extname(url) ? url.slice(1) : `${url.slice(1)}.html`);
 
 const sw = fs.readFileSync(SW, "utf8");
 const list = /const PRECACHE = \[([\s\S]*?)\];/.exec(sw);
