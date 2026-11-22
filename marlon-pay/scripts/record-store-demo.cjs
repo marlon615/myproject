@@ -75,6 +75,7 @@ const CAPTION_JS = ([t, pos]) => {
     await page.waitForSelector("#pf-invoice");
     await cap("Type the invoice number and the cash paid.", 500);
     await page.type("#pf-invoice", PAYMENT.invoice, { delay: 90 });
+    await page.click("#pf-method-cash");
     await page.type("#pf-amount", PAYMENT.amount, { delay: 120 });
     await pause(900);
     await page.click("#pf-next");

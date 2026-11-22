@@ -127,6 +127,7 @@ const CAPTION_JS = ([t, pos]) => {
     await page.waitForSelector("#pf-invoice");
     await cap("Today's date is filled in. Type the invoice number and the cash paid.", 800);
     await page.type("#pf-invoice", SAMPLE.invoice, { delay: 70 });
+    await page.click("#pf-method-cash");
     await page.type("#pf-amount", SAMPLE.amount, { delay: 90 });
     await pause(900);
     await page.click("#pf-next");

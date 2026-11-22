@@ -42,3 +42,6 @@ export const nameKey = (s) => tidy(s).toLowerCase();
 export function loadImage(src) {
   return new Promise((resolve, reject) => { const img = new Image(); img.onload = () => resolve(img); img.onerror = () => reject(new Error("Could not load image")); img.src = src; });
 }
+/** How a payout was paid: records from before the Cash/Cheque choice are cash. */
+export const isCheque = (p) => p?.method === "cheque";
+export const methodText = (p) => (isCheque(p) ? `Cheque no. ${p.chequeNo || "—"}` : "Cash");

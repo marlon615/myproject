@@ -47,14 +47,17 @@ async function choose(page, supplier) {
   await page.locator(".sup-row", { hasText: supplier }).first().click();
   await page.waitForSelector(".sup-row.is-on");
 }
-async function pay(page, supplier, invoice, amount) {
+async function pay(page, supplier, invoice, amount, method = "cash", chequeNo = "") {
   await choose(page, supplier);
   await page.click("#sup-pay");
   await page.waitForSelector("#pf-invoice");
   await page.fill("#pf-invoice", invoice);
+  await page.click(`#pf-method-${method}`);
+  if (method === "cheque") await page.fill("#pf-cheque", chequeNo);
   await page.fill("#pf-amount", amount);
   await page.click("#pf-next");
   await page.waitForSelector("#sign-canvas");
+  if (method === "cheque") check(new RegExp(`received this payment by cheque no\\. ${chequeNo} for invoice ${invoice}`).test(await page.textContent(".sign-what")), `the supplier signs for a payment by cheque no. ${chequeNo}`, await page.textContent(".sign-what"));
   await sign(page);
   await page.waitForFunction(() => !document.getElementById("sign-done").disabled);
   await page.click("#sign-done");
@@ -188,7 +191,18 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
     check(await P.inputValue("#pf-date") === today, "the date starts as today");
     await P.click("#pf-next");
     check(/invoice number/.test(await P.textContent(".pf-error")), "it asks for the invoice number");
-    await P.fill("#pf-invoice", "INV-101"); await P.fill("#pf-amount", "abc"); await P.click("#pf-next");
+    await P.fill("#pf-invoice", "INV-101"); await P.click("#pf-next");
+    check(/Tap Cash or Cheque/.test(await P.textContent(".pf-error")) && await P.getAttribute("#pf-method-cash", "aria-checked") === "false" && await P.getAttribute("#pf-method-cheque", "aria-checked") === "false",
+      "nothing is pre-chosen: it asks the store to tap Cash or Cheque");
+    check(await P.locator("#pf-cheque").isHidden(), "the cheque number box only shows for cheques");
+    await P.click("#pf-method-cheque");
+    check(await P.locator("#pf-cheque").isVisible() && /Amount of the cheque/.test(await P.textContent("form")), "tapping Cheque shows the cheque number box");
+    await P.screenshot({ path: path.join(OUT, "pay-2b-cheque.png") });
+    await P.click("#pf-next");
+    check(/cheque number/.test(await P.textContent(".pf-error")), "a cheque needs its cheque number, like the invoice number");
+    await P.click("#pf-method-cash");
+    check(await P.locator("#pf-cheque").isHidden() && await P.getAttribute("#pf-method-cash", "aria-checked") === "true" && /Amount paid in cash/.test(await P.textContent("form")), "tapping Cash hides the cheque box");
+    await P.fill("#pf-amount", "abc"); await P.click("#pf-next");
     check(/amount paid/.test(await P.textContent(".pf-error")), "and a real amount");
     await grab(P);
     await P.fill("#pf-amount", "1,250.50"); await P.click("#pf-next");
@@ -200,8 +214,8 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
     await P.screenshot({ path: path.join(OUT, "pay-3-signing.png") });
     await P.click("#sign-done");
     await P.waitForSelector(".rec-card");
-    check(/Saved and locked/.test(await P.textContent("main h1")) && await P.locator(".rec-sig img").count() === 1 && /Locked/.test(await P.textContent(".rec-lock")) && /Store pay device/.test(await P.textContent(".rec-card")),
-      "Done saves a locked record with the signature (paid on the store pay device)");
+    check(/Saved and locked/.test(await P.textContent("main h1")) && await P.locator(".rec-sig img").count() === 1 && /Locked/.test(await P.textContent(".rec-lock")) && /Store pay device/.test(await P.textContent(".rec-card")) && await P.textContent(".rec-method") === "Cash",
+      "Done saves a locked record with the signature (paid on the store pay device, paid with cash)");
     check(await P.locator(".rec-card button, main button:has-text('Delete'), main button:has-text('Edit')").count() === 0, "a record has no Edit or Delete button");
     await grab(P);
     await P.screenshot({ path: path.join(OUT, "pay-4-saved.png") });
@@ -211,8 +225,10 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
 
     // ── Offline: saved on the device, sent when the signal is back ─────────────────────────────────────────────
     await pctx.setOffline(true);
-    await pay(P, "Bay Foods", "B-77", "300");
+    await pay(P, "Bay Foods", "B-77", "300", "cheque", "004512");
     check(/Saved on this device/.test(await P.textContent("main")), "offline: Done still saves the payment on the device");
+    check(await P.textContent(".rec-method") === "Cheque no. 004512", "a cheque payment's receipt shows “Cheque no. 004512”");
+    await P.screenshot({ path: path.join(OUT, "pay-4b-cheque-receipt.png"), fullPage: true });
     await P.reload();
     await P.waitForSelector("#sync-pill");
     check(/1 waiting to send/.test(await P.textContent("#sync-pill")), "offline: after reloading the app, it's still there, waiting to send", await P.textContent("#sync-pill"));
@@ -221,6 +237,8 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
     await P.evaluate(() => window.__paySync());
     pRecs = await dbAll(P, "payouts");
     check(pRecs.length === 2 && pRecs.every((p) => p.synced), "back online: it sends itself, nothing lost");
+    check(pRecs.find((p) => p.invoiceNo === "B-77")?.method === "cheque" && pRecs.find((p) => p.invoiceNo === "B-77")?.chequeNo === "004512" && pRecs.find((p) => p.invoiceNo === "INV-101")?.method === "cash",
+      "each record keeps how it was paid (cash, or cheque with its number)");
 
     // ── Locked: no way to change or delete a signed record ─────────────────────────────────────────────────────
     const first = pRecs.find((p) => p.invoiceNo === "INV-101");
@@ -232,6 +250,12 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
     check(forged.rejected.payouts[0]?.reason === "locked" && forged.stored.payouts.length === 0, "the server refuses a changed copy of a signed record ($1,250.50 → $10)");
     check(forged.changes.payouts.length === 0 && forged.changes.suppliers.length === 6, "the pay device gets the suppliers back, never the store's records");
     check((await post(PAY, "/api/payouts/delete", { key: pLic.key, device: pLic.device, id: first.id })).status === 404, "and the server has no way to delete one");
+    const chequeRec = pRecs.find((p) => p.invoiceNo === "B-77");
+    const swapped = await (await post(PAY, "/api/sync", { key: pLic.key, device: pLic.device, cursor: 0, suppliers: [], notes: [], payouts: [{ ...chequeRec, chequeNo: "999999", synced: undefined }] })).json();
+    const toCash = await (await post(PAY, "/api/sync", { key: pLic.key, device: pLic.device, cursor: 0, suppliers: [], notes: [], payouts: [{ ...chequeRec, method: "cash", chequeNo: "", synced: undefined }] })).json();
+    check(swapped.rejected.payouts[0]?.reason === "locked" && toCash.rejected.payouts[0]?.reason === "locked", "the server refuses a signed cheque record with a changed cheque number, or switched to cash");
+    const noNumber = await (await post(PAY, "/api/sync", { key: pLic.key, device: pLic.device, cursor: 0, suppliers: [], notes: [], payouts: [{ ...chequeRec, id: "po_nonumber1", chequeNo: "", synced: undefined }] })).json();
+    check(noNumber.rejected.payouts[0]?.reason === "invalid", "and refuses a cheque record without a cheque number");
 
     // ── The boss link: Dashboard and Records only, behind the PIN ─────────────────────────────────────────────
     await O.goto(ownerLink);
@@ -276,6 +300,9 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
     await O.screenshot({ path: path.join(OUT, "pay-5-dashboard.png"), fullPage: true });
     await O.fill("#od-search", "INV-101");
     check(await O.locator("#od-results .rec-row").count() === 1, "search by invoice number");
+    await O.fill("#od-search", "004512");
+    check(await O.locator("#od-results .rec-row").count() === 1 && /Cheque no\. 004512/.test(await O.textContent("#od-results")), "search by cheque number; the list shows how each payment was made");
+    check(/\$1,250\.50 cash · \$300\.00 by cheque/.test(await O.textContent("#od-range-total")), "the date range total splits cash and cheque", await O.textContent("#od-range-total"));
     await O.fill("#od-search", "bay");
     check(await O.locator("#od-results .rec-row").count() === 1, "search by supplier");
     await O.fill("#od-search", today);
@@ -299,7 +326,7 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
     await O.click("#nav-owner"); await O.waitForSelector("#od-csv");
     const [csvDl] = await Promise.all([O.waitForEvent("download"), O.click("#od-csv")]);
     const csv = fs.readFileSync(await csvDl.path(), "utf8");
-    check(/Hill Top Grocery — cash paid out/.test(csv) && /,Island Fresh Distributors,INV-101,1250\.50,Store pay device,/.test(csv) && /INV-110/.test(csv) && /Total,,,,1550\.50/.test(csv), "Download CSV: every payment with supplier, invoice, amount, correction notes and the total", csvDl.suggestedFilename());
+    check(/Hill Top Grocery — paid out \(cash and cheque\)/.test(csv) && /Invoice number,Amount paid,Paid with,Cheque number,Paid by/.test(csv) && /,Island Fresh Distributors,INV-101,1250\.50,Cash,,Store pay device,/.test(csv) && /,B-77,300\.00,Cheque,004512,/.test(csv) && /INV-110/.test(csv) && /Total,,,,1550\.50/.test(csv), "Download CSV: every payment with supplier, invoice, amount, correction notes and the total", csvDl.suggestedFilename());
     const [pdfDl] = await Promise.all([O.waitForEvent("download"), O.click("#od-pdf")]);
     const pdf = fs.readFileSync(await pdfDl.path());
     check(pdf.subarray(0, 5).toString() === "%PDF-" && /\/Count 1/.test(pdf.toString("latin1")) && pdf.length > 50000, "Download PDF: a PDF of the payments with their signatures", `${pdf.length} bytes`);
@@ -327,6 +354,18 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
     const otherSig = await (await post(PAY, "/api/signatures", { ...otherLic, ids: [first.id] })).json();
     check(otherSync.changes.suppliers.length === 0 && otherSync.changes.payouts.length === 0 && Object.keys(otherSig.signatures).length === 0, "each store's data is private: another store sees none of its suppliers, records or signatures");
     check((await post(PAY, "/api/signatures", { key: pLic.key, device: pLic.device, ids: [first.id] })).status === 403, "the pay device can't download signatures (boss only)");
+    // Records from an older app version (no Cash/Cheque choice) are cash and keep matching their locked copy (on a separate test store, so Hill Top's totals stay as they are).
+    const legacyStore = (await (await post(MARLON, "/api/console/pay", { name: "Legacy Check" }, token)).json()).store;
+    await post(MARLON, "/api/console/pay/set", { id: legacyStore.id, paid: true }, token);
+    const legacyOwner = { key: legacyStore.ownerLink.split("k=")[1], device: "e".repeat(32) };
+    await post(PAY, "/api/activate", legacyOwner); await post(PAY, "/api/terms/agree", legacyOwner);
+    const otherPay = { key: legacyStore.payLink.split("k=")[1], device: "d".repeat(32) };
+    await post(PAY, "/api/activate", otherPay);
+    const { method: _m, chequeNo: _c, synced: _s, ...oldStyle } = { ...first, id: "po_oldstyle1" };
+    const old1 = await (await post(PAY, "/api/sync", { ...otherPay, cursor: 0, suppliers: [], notes: [], payouts: [oldStyle] })).json();
+    const old2 = await (await post(PAY, "/api/sync", { ...otherPay, cursor: 0, suppliers: [], notes: [], payouts: [{ ...oldStyle, method: "cash", chequeNo: "" }] })).json();
+    check(old1.stored?.payouts[0] === "po_oldstyle1" && old2.stored?.payouts[0] === "po_oldstyle1" && !old2.rejected.payouts.length,
+      "a record from an older app version (no payment method) is kept as cash and still matches its cash copy (old records keep syncing)", JSON.stringify([old1, old2]).slice(0, 300));
 
     // ── The maker's console: both links, pay link off, new pay link, paid/unpaid, counts, problems ──────────────
     const cctx = await browser.newContext({ ...PHONE });
@@ -420,7 +459,7 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
     check(await V.inputValue("#pf-invoice") === "0042" && await V.getAttribute("#pf-invoice", "readonly") !== null && await V.inputValue("#pf-amount") === "84.00" && /From Marlon/.test(await V.textContent(".from-marlon")) && /Pay Coastline Foods/.test(await V.textContent("main h1")),
       "on the store pay device it opens with the supplier (added automatically), invoice number and total ($84.00) filled in");
     await V.screenshot({ path: path.join(OUT, "pay-9-from-marlon.png") });
-    await V.click("#pf-next"); await V.waitForSelector("#sign-canvas"); await sign(V);
+    await V.click("#pf-method-cash"); await V.click("#pf-next"); await V.waitForSelector("#sign-canvas"); await sign(V);
     await V.waitForFunction(() => !document.getElementById("sign-done").disabled);
     await V.click("#sign-done"); await V.waitForSelector(".rec-card");
     const fm = (await dbAll(V, "payouts")).find((p) => p.invoiceNo === "0042");

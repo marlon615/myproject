@@ -1,11 +1,11 @@
 /**
- * Marlon Pay · the boss's dashboard (the boss link): cash paid out today, this week, this month and any date range,
+ * Marlon Pay · the boss's dashboard (the boss link): money paid out (cash and cheque) today, this week, this month and any date range,
  * by supplier, search, every record with its signature, CSV and PDF for the accountant. Every payment made on the
  * store's pay device arrives here.
  */
 import { meta, notes, payouts } from "./db.js";
 import { syncNow } from "./sync.js";
-import { h, money, nameKey, periods, prettyDate, put, timeText } from "./util.js";
+import { h, isCheque, methodText, money, nameKey, periods, prettyDate, put, timeText } from "./util.js";
 import { pagesToPdfBlob } from "./pdf.js";
 
 const sum = (list) => list.reduce((t, p) => t + p.amountCents, 0);
@@ -40,14 +40,14 @@ export async function ownerDashboard({ openRecord, lock, demo = false }) {
     const today = all.filter((p) => p.date === pr.today), week = all.filter(inRange(pr.week, pr.today)), month = all.filter(inRange(pr.month, pr.today));
     const from = h("input", { type: "date", id: "od-from", value: view.from }), to = h("input", { type: "date", id: "od-to", value: view.to });
     const ranged = all.filter(inRange(view.from, view.to));
-    const search = h("input", { type: "search", id: "od-search", class: "big-input", placeholder: "Supplier, invoice number or date", value: view.q, autocomplete: "off", "aria-label": "Search records" });
+    const search = h("input", { type: "search", id: "od-search", class: "big-input", placeholder: "Supplier, invoice, cheque number or date", value: view.q, autocomplete: "off", "aria-label": "Search records" });
     const results = h("ul", { class: "rec-list", id: "od-results" });
     const drawResults = () => {
       view.q = search.value;
       const t = nameKey(view.q);
-      const shown = t ? all.filter((p) => nameKey(p.supplierName).includes(t) || nameKey(p.invoiceNo).includes(t) || p.date.includes(t) || nameKey(prettyDate(p.date)).includes(t)) : ranged;
+      const shown = t ? all.filter((p) => nameKey(p.supplierName).includes(t) || nameKey(p.invoiceNo).includes(t) || (isCheque(p) && nameKey(p.chequeNo).includes(t)) || p.date.includes(t) || nameKey(prettyDate(p.date)).includes(t)) : ranged;
       put(results, shown.length ? shown.slice(0, 200).map((p) => h("li", {}, h("button", { type: "button", class: "rec-row", dataset: { id: p.id }, onclick: () => openRecord(p.id) },
-        h("span", {}, h("strong", {}, p.supplierName), h("small", {}, `${prettyDate(p.date)} · Inv. ${p.invoiceNo || "—"} · ${p.staffName || "—"}${ns.some((n) => n.payoutId === p.id) ? " · has a correction note" : ""}`)),
+        h("span", {}, h("strong", {}, p.supplierName), h("small", {}, `${prettyDate(p.date)} · Inv. ${p.invoiceNo || "—"} · ${methodText(p)} · ${p.staffName || "—"}${ns.some((n) => n.payoutId === p.id) ? " · has a correction note" : ""}`)),
         h("strong", { class: "num" }, money(p.amountCents))))) : h("li", { class: "empty" }, "No records match."));
     };
     search.addEventListener("input", drawResults);
@@ -55,7 +55,7 @@ export async function ownerDashboard({ openRecord, lock, demo = false }) {
       h("tbody", {}, rows.length ? rows.map((g) => h("tr", {}, h("td", {}, g.name), h("td", { class: "num" }, String(g.count)), h("td", { class: "num" }, money(g.cents)))) : h("tr", {}, h("td", { colspan: "3", class: "muted" }, "Nothing in these dates."))));
     const lastSync = await meta.get("lastSync");
     put(box,
-      h("div", { class: "owner-head" }, h("h1", { class: "title" }, "Cash paid out"),
+      h("div", { class: "owner-head" }, h("h1", { class: "title" }, "Paid out"),
         h("div", { class: "row" },
           h("button", { type: "button", class: "btn btn-small", id: "od-refresh", onclick: async (e) => { e.currentTarget.disabled = true; await syncNow(); render(); } }, "Refresh"),
           demo ? null : h("button", { type: "button", class: "btn btn-small", id: "od-lock", onclick: () => lock() }, "🔒 Lock"))),
@@ -65,7 +65,8 @@ export async function ownerDashboard({ openRecord, lock, demo = false }) {
       h("section", { class: "card" },
         h("h2", {}, "Any dates"),
         h("div", { class: "range" }, h("label", {}, h("span", {}, "From"), from), h("label", {}, h("span", {}, "To"), to)),
-        h("p", { class: "range-total", id: "od-range-total" }, h("strong", { class: "num" }, money(sum(ranged))), ` paid in ${ranged.length} payment${ranged.length === 1 ? "" : "s"}, ${prettyDate(view.from)} – ${prettyDate(view.to)}`),
+        h("p", { class: "range-total", id: "od-range-total" }, h("strong", { class: "num" }, money(sum(ranged))), ` paid in ${ranged.length} payment${ranged.length === 1 ? "" : "s"}, ${prettyDate(view.from)} – ${prettyDate(view.to)}`,
+          ranged.some(isCheque) ? h("small", { id: "od-split" }, ` (${money(sum(ranged.filter((p) => !isCheque(p))))} cash · ${money(sum(ranged.filter(isCheque)))} by cheque)`) : null),
         h("h3", {}, "By supplier"), table("od-by-supplier", ["Supplier", "Payments", "Paid"], groupBy(ranged, (p) => p.supplierName)),
         h("div", { class: "row" },
           h("button", { type: "button", class: "btn btn-primary", id: "od-csv", onclick: () => exportCsv(lic, ranged, ns, view) }, "Download CSV"),
@@ -81,13 +82,13 @@ export async function ownerDashboard({ openRecord, lock, demo = false }) {
 }
 
 function exportCsv(lic, list, ns, view) {
-  const rows = [["Date", "Signed at", "Supplier", "Invoice number", "Amount paid", "Paid by", "From Marlon", "Correction notes", "Record id"]];
+  const rows = [["Date", "Signed at", "Supplier", "Invoice number", "Amount paid", "Paid with", "Cheque number", "Paid by", "From Marlon", "Correction notes", "Record id"]];
   for (const p of [...list].sort((a, b) => a.date.localeCompare(b.date) || a.signedAt.localeCompare(b.signedAt))) {
-    rows.push([p.date, p.signedAt, p.supplierName, p.invoiceNo, (p.amountCents / 100).toFixed(2), p.staffName, p.fromMarlon ? `${p.fromMarlon.seller} (invoice total ${(p.fromMarlon.totalCents / 100).toFixed(2)})` : "",
+    rows.push([p.date, p.signedAt, p.supplierName, p.invoiceNo, (p.amountCents / 100).toFixed(2), isCheque(p) ? "Cheque" : "Cash", isCheque(p) ? p.chequeNo : "", p.staffName, p.fromMarlon ? `${p.fromMarlon.seller} (invoice total ${(p.fromMarlon.totalCents / 100).toFixed(2)})` : "",
       ns.filter((n) => n.payoutId === p.id).map((n) => `${n.createdAt.slice(0, 10)}: ${n.text}`).join(" | "), p.id]);
   }
   rows.push([], ["Total", "", "", "", (sum(list) / 100).toFixed(2)]);
-  const csv = "﻿" + `${lic.storeName} — cash paid out, ${view.from} to ${view.to}\n` + rows.map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
+  const csv = "﻿" + `${lic.storeName} — paid out (cash and cheque), ${view.from} to ${view.to}\n` + rows.map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
   return deliver(new Blob([csv], { type: "text/csv" }), `marlon-pay-${view.from}-to-${view.to}.csv`);
 }
 
@@ -116,7 +117,7 @@ async function exportPdf(lic, list, ns, view, button) {
       x.fillStyle = "#fff"; x.fillRect(0, 0, W, H);
       const t = (s, size, px, py, { weight = 400, align = "left", color = "#111" } = {}) => { x.font = `${weight} ${size}px ${SANS}`; x.fillStyle = color; x.textAlign = align; x.fillText(String(s), px, py); };
       t(lic.storeName, 36, m, m + 20, { weight: 800 });
-      t(`Cash paid out · ${prettyDate(view.from)} – ${prettyDate(view.to)}`, 24, m, m + 58, { color: "#444" });
+      t(`Paid out · ${prettyDate(view.from)} – ${prettyDate(view.to)}`, 24, m, m + 58, { color: "#444" });
       t(`Page ${pg + 1} of ${count}`, 20, W - m, m + 20, { align: "right", color: "#666" });
       if (pg === 0) t(`Total ${money(sum(sorted))} · ${sorted.length} payment${sorted.length === 1 ? "" : "s"}`, 26, W - m, m + 58, { align: "right", weight: 700 });
       let y = m + 100;
@@ -130,8 +131,9 @@ async function exportPdf(lic, list, ns, view, button) {
         t(prettyDate(p.date), 20, col.date, y + 40); t(cut(p.supplierName, 24), 20, col.sup, y + 40, { weight: 700 }); t(cut(p.invoiceNo, 12), 20, col.inv, y + 40);
         t(cut(p.staffName, 18), 20, col.by, y + 40); t(money(p.amountCents), 20, col.amt, y + 40, { align: "right", weight: 700 });
         t(`Signed ${timeText(p.signedAt)}`, 15, col.date, y + 68, { color: "#777" });
+        t(cut(isCheque(p) ? `Cheque ${p.chequeNo}` : "Cash", 16), 15, col.inv, y + 68, { color: "#333", weight: 600 });
         const nn = ns.filter((n) => n.payoutId === p.id);
-        if (nn.length) t(cut(`Correction ${nn[nn.length - 1].createdAt.slice(0, 10)}: ${nn[nn.length - 1].text}`, 70), 15, col.sup, y + 68, { color: "#9a3412" });
+        if (nn.length) t(cut(`Correction ${nn[nn.length - 1].createdAt.slice(0, 10)}: ${nn[nn.length - 1].text}`, 36), 15, col.sup, y + 68, { color: "#9a3412" });
         const img = imgs.get(p.id);
         if (img) x.drawImage(img, col.sig, y + 8, 210, 70); else t("(signature not available offline)", 14, col.sig, y + 50, { color: "#999" });
         y += rowH; x.fillStyle = "#ddd"; x.fillRect(m, y - 8, W - 2 * m, 1);
@@ -139,6 +141,6 @@ async function exportPdf(lic, list, ns, view, button) {
       t("Made with Marlon Pay. Each payment was signed by the supplier on the store's device; signed records can't be changed.", 15, m, H - m + 30, { color: "#777" });
       pages.push(c);
     }
-    await deliver(await pagesToPdfBlob(pages, { title: `${lic.storeName} cash paid out` }), `marlon-pay-${view.from}-to-${view.to}.pdf`);
+    await deliver(await pagesToPdfBlob(pages, { title: `${lic.storeName} paid out` }), `marlon-pay-${view.from}-to-${view.to}.pdf`);
   } finally { button.disabled = false; button.textContent = "Download PDF"; }
 }

@@ -213,3 +213,10 @@ body.fill .top { position: static; flex: none; }
 .rec-row > span { min-width: 0; overflow-wrap: anywhere; }
 .range label, .range input { min-width: 0; }
 .range input { width: 100%; font-size: 17px; padding-left: 10px; padding-right: 8px; }
+/* Cash or Cheque: two big buttons; nothing is chosen until the store taps one. */
+.method-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.method-btn { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 60px; padding: 10px 12px; border-radius: 14px; border: 1.5px solid var(--line-strong);
+  background: var(--paper); color: var(--ink); font: inherit; font-size: 19px; font-weight: 800; cursor: pointer; -webkit-tap-highlight-color: transparent; min-width: 0; }
+.method-btn .method-ico { font-size: 22px; line-height: 1; }
+.method-btn.on { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); box-shadow: 0 0 0 2px var(--brand) inset; }
+.method-btn:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }

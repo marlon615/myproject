@@ -87,7 +87,7 @@ const settle = (page, sel) => page.waitForFunction((s) => document.querySelector
     await I.fill("#sup-search", "bread man");
     await I.locator(".sup-row").first().click(); await I.click("#sup-pay");
     await I.waitForSelector("#pf-invoice");
-    await I.fill("#pf-invoice", "BRD-77777"); await I.fill("#pf-amount", "4,500"); await I.click("#pf-next");
+    await I.fill("#pf-invoice", "BRD-77777"); await I.click("#pf-method-cash"); await I.fill("#pf-amount", "4,500"); await I.click("#pf-next");
     await I.waitForSelector("#sign-canvas"); await sign(I);
     await I.waitForFunction(() => !document.getElementById("sign-done").disabled);
     await I.click("#sign-done"); await I.waitForSelector(".rec-card");

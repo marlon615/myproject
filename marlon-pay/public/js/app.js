@@ -13,7 +13,7 @@
 import { dbNameFor, keepData, LEGACY_DB, meta, notes, payouts, suppliers, useDb } from "./db.js";
 import { onSync, startSync, syncNow, waitingCount } from "./sync.js";
 import { SignaturePad } from "./signature.js";
-import { centsText, h, money, nameKey, prettyDate, put, timeText, tidy, toCents, todayISO, uid } from "./util.js";
+import { centsText, h, isCheque, methodText, money, nameKey, prettyDate, put, timeText, tidy, toCents, todayISO, uid } from "./util.js";
 import { ownerDashboard } from "./owner.js";
 import { lockPin, pinScreen, pinUnlocked } from "./pin.js";
 
@@ -356,7 +356,7 @@ async function home() {
 
 function recRow(p) {
   return h("li", {}, h("a", { class: "rec-row", href: `#/record/${p.id}`, dataset: { id: p.id } },
-    h("span", {}, h("strong", {}, p.supplierName), h("small", {}, `${prettyDate(p.date)}${p.invoiceNo ? ` · Inv. ${p.invoiceNo}` : ""} · ${p.staffName || ""}${p.synced ? "" : p.rejected ? " · refused by the server" : " · waiting to send"}`)),
+    h("span", {}, h("strong", {}, p.supplierName), h("small", {}, `${prettyDate(p.date)}${p.invoiceNo ? ` · Inv. ${p.invoiceNo}` : ""} · ${methodText(p)} · ${p.staffName || ""}${p.synced ? "" : p.rejected ? " · refused by the server" : " · waiting to send"}`)),
     h("strong", { class: "num" }, money(p.amountCents))));
 }
 
@@ -400,6 +400,22 @@ async function payForm(supplierId, preset = null) {
   const date = h("input", { type: "date", id: "pf-date", class: "big-input", value: preset?.date || todayISO(), max: todayISO() });
   const inv = h("input", { type: "text", id: "pf-invoice", class: "big-input", maxlength: "60", autocomplete: "off", inputmode: "text", value: preset?.invoiceNo || "", readOnly: Boolean(fromMarlon) || null });
   const amount = h("input", { type: "text", id: "pf-amount", class: "big-input amount", inputmode: "decimal", autocomplete: "off", placeholder: "0.00", value: preset?.amountCents ? centsText(preset.amountCents) : "" });
+  // How the store is paying: nothing is chosen until the store taps Cash or Cheque (a signed record can't be fixed later).
+  let method = preset?.method || null;
+  const chq = h("input", { type: "text", id: "pf-cheque", class: "big-input", maxlength: "40", autocomplete: "off", inputmode: "text", value: preset?.chequeNo || "" });
+  const chqField = field("Cheque number", chq);
+  const pick = (m) => h("button", { type: "button", class: "method-btn", id: `pf-method-${m}`, role: "radio", "aria-checked": "false", onclick: () => choose(m) },
+    h("span", { class: "method-ico", "aria-hidden": "true" }, m === "cash" ? "💵" : "🧾"), m === "cash" ? "Cash" : "Cheque");
+  const cashBtn = pick("cash"), chequeBtn = pick("cheque");
+  const amountLabel = h("span", { class: "field-label" }, "Amount paid");
+  const choose = (m) => {
+    method = m;
+    for (const [b, k] of [[cashBtn, "cash"], [chequeBtn, "cheque"]]) { b.classList.toggle("on", m === k); b.setAttribute("aria-checked", String(m === k)); }
+    chqField.hidden = m !== "cheque";
+    amountLabel.textContent = m === "cheque" ? "Amount of the cheque" : m === "cash" ? "Amount paid in cash" : "Amount paid";
+    err.hidden = true;
+    if (m === "cheque" && !tidy(chq.value)) chq.focus();
+  };
   const err = h("p", { class: "error pf-error", role: "alert", hidden: true });
   const next = () => {
     const cents = toCents(amount.value);
@@ -407,8 +423,11 @@ async function payForm(supplierId, preset = null) {
     if (!date.value) return fail("Choose the date.", date);
     if (date.value > todayISO()) return fail("The date can't be in the future.", date);
     if (!tidy(inv.value)) return fail("Type the invoice number.", inv);
+    if (!method) return fail("Tap Cash or Cheque: how are you paying?", cashBtn);
+    if (method === "cheque" && !tidy(chq.value)) return fail("Type the cheque number.", chq);
     if (!cents) return fail("Type the amount paid, like 250 or 1,250.50.", amount);
-    state.draft = { supplierId: s.id, supplierName: s.name, date: date.value, invoiceNo: tidy(inv.value), amountCents: cents, fromMarlon };
+    state.draft = { supplierId: s.id, supplierName: s.name, date: date.value, invoiceNo: tidy(inv.value), amountCents: cents, fromMarlon,
+      method, chequeNo: method === "cheque" ? tidy(chq.value) : "" };
     go("#/sign");
   };
   screen(header(), h("main", { class: "wrap" },
@@ -416,8 +435,13 @@ async function payForm(supplierId, preset = null) {
     h("h1", { class: "title" }, `Pay ${s.name}`),
     fromMarlon ? h("p", { class: "note from-marlon" }, h("strong", {}, "From Marlon: "), `invoice ${preset.invoiceNo} from ${fromMarlon.seller}, total ${money(fromMarlon.totalCents)}. Check the amount you're paying, then hand over to sign.`) : null,
     h("form", { class: "card form", onsubmit: (e) => { e.preventDefault(); next(); } },
-      field("Date", date), field("Invoice number", inv), field("Amount paid in cash", amount), err,
+      field("Date", date), field("Invoice number", inv),
+      h("div", { class: "field" }, h("span", { class: "field-label", id: "pf-method-label" }, "Paying with"),
+        h("div", { class: "method-pick", role: "radiogroup", "aria-labelledby": "pf-method-label" }, cashBtn, chequeBtn)),
+      chqField, h("label", { class: "field" }, amountLabel, amount), err,
       h("button", { type: "submit", class: "btn btn-primary btn-xl", id: "pf-next" }, "Next: supplier signs ›"))));
+  chqField.hidden = true;
+  if (method) choose(method);
   (fromMarlon ? amount : inv).focus();
 }
 
@@ -429,7 +453,7 @@ function signScreen() {
   screen(h("main", { class: "sign-screen" },
     h("p", { class: "sign-kicker" }, "Please read and sign"),
     h("h1", {}, money(d.amountCents)),
-    h("p", { class: "sign-what" }, `I, ${d.supplierName}, received this cash payment for invoice ${d.invoiceNo}, dated ${prettyDate(d.date)}, from ${state.lic.storeName}.`),
+    h("p", { class: "sign-what" }, `I, ${d.supplierName}, received this ${d.method === "cheque" ? `payment by cheque no. ${d.chequeNo}` : "cash payment"} for invoice ${d.invoiceNo}, dated ${prettyDate(d.date)}, from ${state.lic.storeName}.`),
     h("div", { class: "sign-pad" }, canvas, h("span", { class: "sign-x", "aria-hidden": "true" }, "×  Sign here")),
     h("div", { class: "row" },
       h("button", { type: "button", class: "btn", id: "sign-clear", onclick: () => { pad.clear(); doneBtn.disabled = true; } }, "Clear"),
@@ -441,7 +465,7 @@ function signScreen() {
     if (pad.isEmpty()) return;
     doneBtn.disabled = true;
     try {
-      const rec = await payouts.create({ id: uid("po_"), supplierId: d.supplierId, supplierName: d.supplierName, date: d.date, invoiceNo: d.invoiceNo, amountCents: d.amountCents,
+      const rec = await payouts.create({ id: uid("po_"), supplierId: d.supplierId, supplierName: d.supplierName, date: d.date, invoiceNo: d.invoiceNo, amountCents: d.amountCents, method: d.method, chequeNo: d.chequeNo,
         staffName: state.lic.paidBy || "Store pay device", signedAt: new Date().toISOString(), signature: pad.toDataURL(), fromMarlon: d.fromMarlon });
       state.draft = null;
       if (navigator.vibrate) navigator.vibrate(30);
@@ -471,6 +495,7 @@ function recordCard(p, ns = []) {
     h("div", { class: "rec-top" }, h("strong", {}, p.supplierName), h("strong", { class: "num rec-amt" }, money(p.amountCents))),
     h("dl", { class: "rec-dl" },
       h("dt", {}, "Invoice"), h("dd", {}, p.invoiceNo || "—"),
+      h("dt", {}, "Paid with"), h("dd", { class: "rec-method" }, methodText(p)),
       h("dt", {}, "Date"), h("dd", {}, prettyDate(p.date)),
       h("dt", {}, "Signed"), h("dd", {}, `${prettyDate(p.signedAt.slice(0, 10))}, ${timeText(p.signedAt)}`),
       h("dt", {}, "Paid by"), h("dd", {}, p.staffName || "—"),
@@ -484,11 +509,11 @@ function recordCard(p, ns = []) {
 
 async function recordsScreen() {
   const all = await payouts.all();
-  const q = h("input", { type: "search", id: "rec-search", class: "big-input", placeholder: "Supplier, invoice number or date", autocomplete: "off", "aria-label": "Search records" });
+  const q = h("input", { type: "search", id: "rec-search", class: "big-input", placeholder: "Supplier, invoice, cheque number or date", autocomplete: "off", "aria-label": "Search records" });
   const list = h("ul", { class: "rec-list", id: "rec-list" });
   const draw = () => {
     const t = nameKey(q.value);
-    const shown = all.filter((p) => !t || nameKey(p.supplierName).includes(t) || nameKey(p.invoiceNo).includes(t) || p.date.includes(t) || nameKey(prettyDate(p.date)).includes(t));
+    const shown = all.filter((p) => !t || nameKey(p.supplierName).includes(t) || nameKey(p.invoiceNo).includes(t) || (isCheque(p) && nameKey(p.chequeNo).includes(t)) || p.date.includes(t) || nameKey(prettyDate(p.date)).includes(t));
     put(list, shown.length ? shown.map(recRow) : h("li", { class: "empty" }, all.length ? "No records match." : "No records yet."));
   };
   q.addEventListener("input", draw);

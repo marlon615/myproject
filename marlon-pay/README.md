@@ -1,6 +1,6 @@
 # Marlon Pay
 
-The store's signed cash-payout book: the store-side partner to Marlon. A separate app (its own Cloudflare Worker,
+The store's signed payout book (cash or cheque): the store-side partner to Marlon. A separate app (its own Cloudflare Worker,
 `marlon-pay`) that works on phone, tablet and laptop in the browser and can be added to the home screen.
 
 - **Two links per store:** the **boss link** opens only the Dashboard and Records, behind the owner's PIN; the

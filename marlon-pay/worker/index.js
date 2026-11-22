@@ -75,11 +75,16 @@ function cleanPayout(p) {
   if (!id || !supplierId || !sig || !DAY.test(p.date || "") || !Number.isInteger(cents) || cents <= 0 || cents > 1e10) return null;
   if (!/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(p.signedAt || "")) return null;
   const m = p.fromMarlon && typeof p.fromMarlon === "object" ? { seller: txt(p.fromMarlon.seller, 120), totalCents: Number.isInteger(Number(p.fromMarlon.totalCents)) ? Number(p.fromMarlon.totalCents) : null } : null;
+  // How it was paid: "cash" or "cheque" (with its cheque number). Records from before this choice existed are cash.
+  const method = p.method === "cheque" ? "cheque" : "cash", chequeNo = method === "cheque" ? txt(p.chequeNo, 40) : "";
+  if (method === "cheque" && !chequeNo) return null;
   return { id, supplierId, supplierName: txt(p.supplierName, 120), date: p.date, invoiceNo: txt(p.invoiceNo, 60), amountCents: cents, staffName: txt(p.staffName, 80),
-    signedAt: p.signedAt, fromMarlon: m, signature: sig };
+    signedAt: p.signedAt, fromMarlon: m, method, chequeNo, signature: sig };
 }
-/** The record's fingerprint: every field that was signed, including the signature itself. */
-const fingerprint = (p) => sha256Hex(JSON.stringify([p.id, p.supplierId, p.supplierName, p.date, p.invoiceNo, p.amountCents, p.staffName, p.signedAt, p.fromMarlon, p.signature]));
+/** The record's fingerprint: every field that was signed, including the signature itself. Cash records keep the original
+ *  fingerprint (so records signed before the Cash/Cheque choice still match); cheque records add the method and number. */
+const fingerprint = (p) => sha256Hex(JSON.stringify([p.id, p.supplierId, p.supplierName, p.date, p.invoiceNo, p.amountCents, p.staffName, p.signedAt, p.fromMarlon, p.signature,
+  ...(p.method === "cheque" ? ["cheque", p.chequeNo] : [])]));
 
 export class PayHub extends DurableObject {
   constructor(ctx, env) {

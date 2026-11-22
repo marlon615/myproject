@@ -2,7 +2,7 @@
  * Marlon Pay's storage on this device (IndexedDB). Everything is saved here first, so it works with no signal.
  *
  *   suppliers { id, name, phone, notes, archived, updatedAt, dirty }       (dirty: not sent to the server yet)
- *   payouts   { id, supplierId, supplierName, date, invoiceNo, amountCents, staffName, signedAt, signature, fromMarlon,
+ *   payouts   { id, supplierId, supplierName, date, invoiceNo, amountCents, method ("cash"|"cheque"), chequeNo, staffName, signedAt, signature, fromMarlon,
  *               synced, rejected, receivedAt }
  *             A payout is a SIGNED record: it can only be created, never changed or deleted. The only thing that ever
  *             changes afterwards is whether the server has it (synced) or refused it (rejected, kept and flagged).
