@@ -28,7 +28,7 @@ const csvCell = (v) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"
 
 import { pinResetAt } from "./pin.js";
 
-export async function ownerDashboard({ openRecord, lock }) {
+export async function ownerDashboard({ openRecord, lock, demo = false }) {
   const lic = await meta.get("license");
   const view = { from: periods().month, to: periods().today, q: "" };
   const box = h("main", { class: "wrap owner", id: "owner" });
@@ -58,7 +58,8 @@ export async function ownerDashboard({ openRecord, lock }) {
       h("div", { class: "owner-head" }, h("h1", { class: "title" }, "Cash paid out"),
         h("div", { class: "row" },
           h("button", { type: "button", class: "btn btn-small", id: "od-refresh", onclick: async (e) => { e.currentTarget.disabled = true; await syncNow(); render(); } }, "Refresh"),
-          h("button", { type: "button", class: "btn btn-small", id: "od-lock", onclick: () => lock() }, "🔒 Lock"))),
+          demo ? null : h("button", { type: "button", class: "btn btn-small", id: "od-lock", onclick: () => lock() }, "🔒 Lock"))),
+      demo ? h("p", { class: "muted small", id: "od-demo-pin" }, "In a real store, this dashboard is locked with the owner's PIN.") : null,
       h("p", { class: "muted" }, lastSync ? `Up to date as of ${prettyDate(lastSync.slice(0, 10))}, ${timeText(lastSync)}. Payments from the store's pay device arrive as soon as it has signal.` : "Payments from the store's pay device arrive as soon as it has signal."),
       h("div", { class: "tiles" }, tile("Today", today, "od-today"), tile("This week", week, "od-week"), tile("This month", month, "od-month")),
       h("section", { class: "card" },

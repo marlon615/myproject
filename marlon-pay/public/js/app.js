@@ -20,6 +20,11 @@ import { lockPin, pinScreen, pinUnlocked } from "./pin.js";
 const app = document.getElementById("app");
 const state = { lic: null, draft: null, waiting: 0, showArchived: false, query: "", letter: "", selected: null };
 const isBoss = () => state.lic?.role === "owner";
+const isDemo = () => Boolean(state.lic?.demo);
+// The public demo: a gold banner at the top, and an invitation at the bottom of each screen.
+const DEMO_WHATSAPP = "https://wa.me/18762974636?text=" + encodeURIComponent("YES, I want Marlon Pay for my store.");
+const demoBanner = () => h("div", { class: "demo-banner", id: "demo-banner", role: "note" }, "Demo — try it out. Data resets every night.");
+const demoCta = () => h("a", { class: "btn demo-cta", id: "demo-cta", href: DEMO_WHATSAPP, target: "_blank", rel: "noopener" }, "Want Marlon Pay for your store? Reply YES on WhatsApp");
 const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
 
 // ── Small UI helpers ────────────────────────────────────────────────────────────────────────────────────────────
@@ -42,13 +47,17 @@ export function confirmSheet(title, text, yes = "Yes", danger = false) {
   });
 }
 const field = (label, input, hint) => h("label", { class: "field" }, h("span", { class: "field-label" }, label, hint ? h("small", {}, ` ${hint}`) : null), input);
-const screen = (...nodes) => { document.body.classList.remove("fill"); put(app, ...nodes); window.scrollTo(0, 0); };
+const screen = (...nodes) => {
+  document.body.classList.remove("fill");
+  put(app, ...nodes, isDemo() && !nodes.some((n) => n?.classList?.contains("pay-home")) ? h("div", { class: "demo-foot" }, demoCta()) : null);
+  window.scrollTo(0, 0);
+};
 
 function header() {
   const lic = state.lic;
   const here = location.hash.split("/")[1] || "";
   const tab = (id, label, hash, active) => h("a", { href: hash, id, class: active ? "nav-btn is-on" : "nav-btn", "aria-current": active ? "page" : null }, label);
-  return h("header", { class: "top" },
+  return h("header", { class: "top" }, isDemo() ? demoBanner() : null,
     h("div", { class: "top-row" },
       h("div", { class: "brand" }, h("span", { class: "brand-mark", "aria-hidden": "true" }, "M"), h("span", {}, h("strong", {}, "Marlon Pay"), h("small", {}, lic?.storeName || ""))),
       h("button", { type: "button", id: "sync-pill", class: `pill ${state.waiting ? "is-waiting" : "is-ok"}`, onclick: () => syncNow().then(() => refreshPill()) },
@@ -110,7 +119,8 @@ async function start() {
     catch { gate("No connection", "Connect to the internet and open your link again."); return; }
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) { gate("This link can't be used here", data.error || "Ask the store owner."); return; }
-    state.lic = await meta.set("license", { key: k, device, role: data.role, storeName: data.store.name, paidBy: data.paidBy, termsAt: data.termsAt || null, at: new Date().toISOString() });
+    state.lic = await meta.set("license", { key: k, device, role: data.role, storeName: data.store.name, paidBy: data.paidBy, termsAt: data.termsAt || null, demo: Boolean(data.demo), at: new Date().toISOString() });
+    if (data.demo) { await meta.set("demoEpoch", data.demoEpoch || null); await meta.set("cursor", 0); }
     history.replaceState(null, "", "/" + location.hash);
     keepData();
   }
@@ -124,6 +134,14 @@ async function start() {
     else if (["off", "storeoff", "taken", "unknown"].includes(e.detail.reason)) gate("This device has been switched off", `${e.detail.error || "Ask the store owner."} Payments already on this device are kept.`);
   });
   window.addEventListener("hashchange", () => route());
+  // New data from the store (a device's first suppliers, the boss's new payments): redraw the list or dashboard, unless
+  // someone is typing or in the middle of paying.
+  document.addEventListener("pay:changed", () => {
+    const here = (location.hash || "#/").slice(2).split(/[/?]/)[0];
+    const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+    if (!typing && ["", "owner", "records"].includes(here) && !document.querySelector("dialog[open], #pin-title")) route();
+  });
+  document.addEventListener("pay:demo-reset", () => { Object.assign(state, { selected: null, query: "", letter: "", draft: null }); route(); toast("The demo was reset to its sample data."); });
   window.addEventListener("online", refreshPill); window.addEventListener("offline", refreshPill);
   state.waiting = await waitingCount();
   // Nothing opens until the store has agreed to the Marlon Pay terms (the boss link agrees; the pay device waits).
@@ -223,13 +241,13 @@ async function route() {
   if (isBoss()) {
     // The boss link: the Dashboard and Records only, behind the owner's PIN (like Marlon's owner dashboard).
     if (parts[0] === "marlon") { toast("Cash payments are recorded on the store's pay device."); history.replaceState(null, "", "#/owner"); return route(); }
-    if (!pinUnlocked()) {
+    if (!pinUnlocked() && !isDemo()) { // (the public demo opens without a PIN)
       screen(header()); const box = h("div"); app.append(box);
       return pinScreen(box, () => route());
     }
     if (parts[0] === "records") return recordsScreen();
     if (parts[0] === "record") return recordScreen(parts[1]);
-    return screen(header(), await ownerDashboard({ openRecord: (id) => go(`#/record/${id}`), lock: () => { lockPin(); route(); } }));
+    return screen(header(), await ownerDashboard({ openRecord: (id) => go(`#/record/${id}`), lock: () => { lockPin(); route(); }, demo: isDemo() }));
   }
   // The store pay link: the Pay screen only.
   if (parts[0] === "marlon") return fromMarlon(new URLSearchParams(query || ""));
@@ -325,7 +343,7 @@ async function home() {
     h("div", { class: "ph-top" }, h("h1", { class: "ph-title" }, "Pay a supplier"), add),
     search, az,
     h("div", { class: "ph-meta" }, count, archivedBtn),
-    scroller, bar));
+    scroller, bar, isDemo() ? demoCta() : null));
   document.body.classList.add("fill");
   const resize = () => { if (!scroller.isConnected) return removeEventListener("resize", resize); paint(); };
   addEventListener("resize", resize);

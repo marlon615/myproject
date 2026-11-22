@@ -148,6 +148,13 @@ body.fill .top { position: static; flex: none; }
 .tile span { font-size: 13px; color: var(--muted); font-weight: 700; }
 .tile strong { font-size: clamp(17px, 5vw, 24px); overflow-wrap: anywhere; }
 .tile small { color: var(--muted); font-size: 12.5px; }
+/* Phones: one tile per line (label, then the amount on the right), so big totals like $838,750.00 never break. */
+@media (max-width: 560px) {
+  .tiles { grid-template-columns: 1fr; gap: 8px; }
+  .tile { grid-template-columns: 1fr auto; align-items: baseline; column-gap: 12px; padding: 10px 14px; }
+  .tile strong { white-space: nowrap; overflow-wrap: normal; font-size: 22px; }
+  .tile small { grid-column: 1 / -1; }
+}
 .range { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .range label { display: grid; gap: 4px; font-weight: 700; font-size: 14px; color: var(--ink-2); }
 .range input { min-height: 50px; font-size: 16px; }
@@ -194,3 +201,9 @@ body.fill .top { position: static; flex: none; }
 .terms-check { display: flex; gap: 10px; align-items: flex-start; font-weight: 700; cursor: pointer; padding: 4px 0; }
 .terms-check input { width: 24px; height: 24px; flex: none; margin-top: 1px; accent-color: var(--brand); }
 .gate-actions { display: grid; gap: 10px; margin-top: 8px; }
+
+/* The public demo: a gold banner at the top, and the WhatsApp invitation at the bottom */
+.demo-banner { margin: calc(-10px - var(--safe-top)) -16px 10px; padding: calc(8px + var(--safe-top)) 16px 8px; background: #e6b422; color: #2a1f00; font-weight: 800; font-size: 14px; text-align: center; letter-spacing: .01em; }
+.demo-cta { display: block; width: 100%; min-height: 48px; padding: 12px 14px; border-radius: 14px; background: #25d366; border-color: #25d366; color: #06290f; font-size: 15px; font-weight: 800; text-align: center; white-space: normal; line-height: 1.3; }
+.demo-foot { max-width: 920px; margin: 0 auto; padding: 4px 16px calc(24px + var(--safe-bottom)); }
+.pay-home .demo-cta { flex: none; min-height: 44px; padding: 10px 12px; font-size: 14px; }

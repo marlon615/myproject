@@ -52,6 +52,12 @@ async function run(names, mode, fn) {
 }
 const nowISO = () => new Date().toISOString();
 
+/** The public demo, after its nightly reset: this device's copy of the demo store is cleared (the link, device and
+ *  settings stay), then loaded again from the server. Only ever called for the demo store. */
+export async function clearStoreCopy() {
+  await run(["suppliers", "payouts", "notes"], "readwrite", (s) => Promise.all(["suppliers", "payouts", "notes"].map((n) => done(s[n].clear()))));
+}
+
 export const meta = {
   async get(key, fallback = null) { const r = await run("meta", "readonly", (s) => done(s.meta.get(key))); return r ? r.value : fallback; },
   async set(key, value) { await run("meta", "readwrite", (s) => done(s.meta.put({ key, value }))); return value; },
