@@ -13,6 +13,10 @@ preview_urls = false
 name = "HUB"
 class_name = "PayHub"
 
+# The public demo goes back to its sample data every night at 2 AM Jamaica time (UTC−5 all year = 07:00 UTC).
+[triggers]
+crons = ["0 7 * * *"]
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["PayHub"]

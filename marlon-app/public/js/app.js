@@ -88,8 +88,8 @@ async function start() {
   if (!access.ok) { blockApp(); signalReady(); return; }
   document.addEventListener("app:blocked", blockApp); // switched off by the maker while open
   isRep = Boolean(access.team);
-  // A solo business agrees to the Marlon terms once, before Marlon opens (a team's boss agrees in the boss dashboard).
-  if (!access.team) { el.main.hidden = true; signalReady(); await ensureTerms(el.gate); el.main.hidden = false; }
+  // The Marlon terms before Marlon opens: a solo business agrees here, once; a team's rep waits for the boss to agree.
+  el.main.hidden = true; signalReady(); await ensureTerms(el.gate); el.main.hidden = false;
   if (isRep) document.getElementById("owner-link").hidden = true; // reps don't get the dashboard button
   // A new phone: the business sets itself up first (company, address, phone, products and prices).
   let me = await profile.get();

@@ -29,6 +29,19 @@ The store's signed cash-payout book: the store-side partner to Marlon. A separat
   asked to contact us) and a store switch-off. It reaches
   this Worker through the `PayAdmin` entrypoint (service binding `PAY` in marlon-app; not on the internet).
 
+## Public demo (for store owners to try)
+
+- **Demo Owner link:** `/demo/owner` (the boss dashboard, no PIN). **Demo Store Pay link:** `/demo/pay` (the Pay
+  screen). No sign-up, no payment, any phone (demo links aren't locked to one device; iPhone opens in Safari).
+- "Demo Store" with 40 sample Jamaican suppliers and 30 signed payments from the last two weeks (`worker/demo.js`;
+  sample signatures drawn by `scripts/make-demo-signatures.cjs`). Visitors can pay and sign; it shows on the Demo
+  Owner dashboard, and the PDF works. A gold banner on top, and a WhatsApp button ("Reply YES") at the bottom.
+- Fully separate: its own Durable Object ("demo-store"), never the real stores' one, so it can't touch real data and
+  never appears in the maker's console. Limits: 300 visitor payments a day, 150 suppliers in all.
+- Reset every night at 2 AM Jamaica time (cron `0 7 * * *` = 07:00 UTC; Jamaica has no daylight saving). If a reset
+  was missed, the first demo request after 2 AM does it. Demo phones clear their own copy when the reset stamp changes.
+- `node tests/demo.test.cjs` tests it end to end on iPhone- and Android-sized phones (Chromium).
+
 ## Develop and deploy
 
 ```bash

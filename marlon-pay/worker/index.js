@@ -19,6 +19,10 @@
  *        ("locked") and logged as a problem. There is no way to edit or delete a payout. Notes (owner only) are
  *        dated corrections added to a payout, never changed or removed.
  *   POST /api/signatures   { key, device, ids } (owner) → { signatures: { id: dataURL } }   (decrypted on demand)
+ *   POST /api/terms        { key, device } → { termsAt }   has the store agreed to the Marlon Pay terms (/terms)?
+ *   POST /api/terms/agree  { key, device, at } (owner) → { termsAt }   the store owner agrees, on the boss link
+ *        Neither link opens Marlon Pay until the store has agreed: the boss link shows the terms first, and the pay
+ *        device waits for the boss. (activate and sync also answer { termsAt }.)
  *
  * Signatures are kept encrypted (AES-256-GCM) with the ENCRYPTION_KEY secret; without it, sync refuses (records stay
  * safely on the devices) instead of storing signatures in the clear.
@@ -28,6 +32,7 @@
  */
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { FILES, RULES } from "./assets.generated.js";
+import { DEMO_DAILY_PAYMENTS, DEMO_MAX_SUPPLIERS, DEMO_OWNER_KEY, DEMO_PAY_KEY, DEMO_STORE_ID, demoSeed, lastReset } from "./demo.js";
 
 const hex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
 const randomHex = (n) => hex(crypto.getRandomValues(new Uint8Array(n)));
@@ -83,7 +88,7 @@ export class PayHub extends DurableObject {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS stores (id TEXT PRIMARY KEY, name TEXT NOT NULL, places INTEGER NOT NULL, owner_key TEXT NOT NULL UNIQUE,
       paid INTEGER NOT NULL DEFAULT 0, off INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, seq INTEGER NOT NULL DEFAULT 0)`);
     // Each store's pay link (added after the first version: existing stores get one here, once).
-    for (const col of ["pay_key TEXT", "pay_off INTEGER NOT NULL DEFAULT 0"]) { try { this.sql.exec(`ALTER TABLE stores ADD COLUMN ${col}`); } catch { /* already there */ } }
+    for (const col of ["pay_key TEXT", "pay_off INTEGER NOT NULL DEFAULT 0", "terms_at TEXT", "terms_version TEXT", "demo INTEGER NOT NULL DEFAULT 0"]) { try { this.sql.exec(`ALTER TABLE stores ADD COLUMN ${col}`); } catch { /* already there */ } }
     for (const r of this.sql.exec("SELECT id FROM stores WHERE pay_key IS NULL").toArray()) this.sql.exec("UPDATE stores SET pay_key = ? WHERE id = ?", randomHex(16), r.id);
     this.sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS stores_pay_key ON stores (pay_key)");
     this.sql.exec(`CREATE TABLE IF NOT EXISTS devices (key TEXT PRIMARY KEY, store TEXT NOT NULL, device TEXT NOT NULL, label TEXT NOT NULL, first_at TEXT NOT NULL, last_at TEXT NOT NULL)`);
@@ -94,6 +99,7 @@ export class PayHub extends DurableObject {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS notes (store TEXT NOT NULL, id TEXT NOT NULL, payout TEXT NOT NULL, text TEXT NOT NULL, created TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (store, id))`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS problems (store TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS usage (store TEXT NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (store, day, kind))`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)`);
   }
   #store(id) { return this.sql.exec("SELECT * FROM stores WHERE id = ?", id).toArray()[0] || null; }
   #problem(store, kind, detail = "") {
@@ -116,6 +122,8 @@ export class PayHub extends DurableObject {
   #who(key, device, label = "", { claim = false } = {}) {
     const r = key && this.#resolve(key);
     if (!r || !r.store) return { error: "unknown" };
+    // The public demo store: its two links work on any device (no device lock, nothing to switch off, no problems).
+    if (r.store.demo) return { ...r, key };
     const link = r.role === "owner" ? "boss link" : "pay link";
     if (r.store.off) { this.#problem(r.store.id, "store-off", link); return { error: "storeoff" }; }
     // A store the maker hasn't marked paid can't be used yet (records already on its devices are kept there).
@@ -136,7 +144,47 @@ export class PayHub extends DurableObject {
   activate(key, device, label) {
     const w = this.#who(key, device, label, { claim: true });
     if (w.error) return { ok: false, reason: w.error };
-    return { ok: true, role: w.role, store: { name: w.store.name }, paidBy: w.role === "owner" ? "Owner" : "Store pay device" };
+    return { ok: true, role: w.role, store: { name: w.store.name }, paidBy: w.role === "owner" ? "Owner" : "Store pay device", termsAt: w.store.terms_at || null,
+      ...(w.store.demo ? { demo: true, demoEpoch: this.#kv("demo_epoch") } : {}) };
+  }
+
+  // ── The public demo (only ever in its own Durable Object, "demo-store": never the real stores' one) ─────────────
+  #kv(k) { return this.sql.exec("SELECT v FROM kv WHERE k = ?", k).toArray()[0]?.v || null; }
+  /** Puts the demo back to its sample data if it hasn't been since the last 2 AM Jamaica time (the nightly reset). */
+  async demoEnsure(now = Date.now()) {
+    const epoch = this.#kv("demo_epoch");
+    if (!epoch || Date.parse(epoch) < lastReset(now)) await this.demoReset(now);
+  }
+  async demoReset(now = Date.now()) {
+    if (this.sql.exec("SELECT COUNT(*) AS n FROM stores WHERE demo = 0").toArray()[0].n) throw new Error("not the demo store"); // never in a real one
+    const resetAt = lastReset(now), { suppliers, payouts } = demoSeed(resetAt), at = new Date(resetAt).toISOString();
+    for (const t of ["stores", "devices", "suppliers", "payouts", "notes", "problems", "usage"]) this.sql.exec(`DELETE FROM ${t}`);
+    this.sql.exec("INSERT INTO stores (id, name, places, owner_key, pay_key, paid, off, created, seq, terms_at, terms_version, demo) VALUES (?, 'Demo Store', 0, ?, ?, 1, 0, ?, 0, ?, ?, 1)",
+      DEMO_STORE_ID, DEMO_OWNER_KEY, DEMO_PAY_KEY, at, at, TERMS_VERSION);
+    for (const sp of suppliers) this.sql.exec("INSERT INTO suppliers (store, id, name, phone, notes, archived, updated, seq) VALUES (?, ?, ?, ?, ?, 0, ?, ?)", DEMO_STORE_ID, sp.id, sp.name, sp.phone, sp.notes, sp.updatedAt, this.#nextSeq(DEMO_STORE_ID));
+    for (const p of payouts) {
+      const { signature, ...data } = p;
+      this.sql.exec("INSERT INTO payouts (store, id, data, sig, hash, device_key, received, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        DEMO_STORE_ID, p.id, JSON.stringify(data), await seal(this.env, signature), await fingerprint(p), DEMO_PAY_KEY, p.signedAt, this.#nextSeq(DEMO_STORE_ID));
+    }
+    // A new stamp each reset (demo devices clear their own copy when it changes).
+    this.sql.exec("INSERT INTO kv (k, v) VALUES ('demo_epoch', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", new Date(now).toISOString());
+    return { ok: true, suppliers: suppliers.length, payouts: payouts.length };
+  }
+
+  /** Has the store agreed to the Marlon Pay terms? (Any of its devices may ask; the pay device waits for this.) */
+  termsStatus(key, device) {
+    const w = this.#who(key, device);
+    if (w.error) return { error: w.error };
+    return { ok: true, termsAt: w.store.terms_at || null };
+  }
+  /** The store owner (the boss link) agrees to the Marlon Pay terms for the store. The first agreement to a version stays. */
+  agreeTerms(key, device, at) {
+    const w = this.#who(key, device);
+    if (w.error) return { error: w.error };
+    if (w.role !== "owner") return { error: "owner" };
+    if (!w.store.terms_at || w.store.terms_version !== TERMS_VERSION) this.sql.exec("UPDATE stores SET terms_at = ?, terms_version = ? WHERE id = ?", at, TERMS_VERSION, w.store.id);
+    return { ok: true, termsAt: this.#store(w.store.id).terms_at };
   }
 
   async sync(key, device, body, sealed) {
@@ -144,8 +192,12 @@ export class PayHub extends DurableObject {
     if (w.error) return { error: w.error };
     const store = w.store.id;
     const stored = { suppliers: [], payouts: [], notes: [] }, rejected = { payouts: [], notes: [] };
+    const demo = Boolean(w.store.demo);
+    const demoToday = demo ? this.sql.exec("SELECT COUNT(*) AS n FROM payouts WHERE store = ? AND received >= ?", store, new Date(lastReset()).toISOString()).toArray()[0].n : 0;
     // Suppliers: anyone in the store can add, edit or archive; the newest edit wins.
     for (const s of body.suppliers) {
+      if (demo && !this.sql.exec("SELECT 1 FROM suppliers WHERE store = ? AND id = ?", store, s.id).toArray().length
+        && this.sql.exec("SELECT COUNT(*) AS n FROM suppliers WHERE store = ?", store).toArray()[0].n >= DEMO_MAX_SUPPLIERS) { stored.suppliers.push(s.id); continue; } // (the demo is full of suppliers)
       const cur = this.sql.exec("SELECT updated FROM suppliers WHERE store = ? AND id = ?", store, s.id).toArray()[0];
       if (!cur || cur.updated < s.updatedAt) {
         this.sql.exec(`INSERT INTO suppliers (store, id, name, phone, notes, archived, updated, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -162,6 +214,7 @@ export class PayHub extends DurableObject {
         else { rejected.payouts.push({ id: p.id, reason: "locked" }); this.#problem(store, "changed-record", "a device sent a different copy of a signed record (refused)"); }
         continue;
       }
+      if (demo && demoToday + stored.payouts.length >= DEMO_DAILY_PAYMENTS) { rejected.payouts.push({ id: p.id, reason: "demo-full" }); continue; }
       this.sql.exec("INSERT INTO payouts (store, id, data, sig, hash, device_key, received, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         store, p.id, JSON.stringify(p.data), p.sig, p.hash, key, new Date().toISOString(), this.#nextSeq(store));
       this.#count(store, "payouts");
@@ -186,7 +239,8 @@ export class PayHub extends DurableObject {
       notes: w.role === "owner" ? this.sql.exec("SELECT id, payout, text, created FROM notes WHERE store = ? AND seq > ? ORDER BY seq", store, since).toArray()
         .map((r) => ({ id: r.id, payoutId: r.payout, text: r.text, createdAt: r.created })) : [],
     };
-    return { ok: true, stored, rejected, cursor: this.#store(store).seq, changes, role: w.role, store: { name: w.store.name } };
+    return { ok: true, stored, rejected, cursor: this.#store(store).seq, changes, role: w.role, store: { name: w.store.name }, termsAt: this.#store(store).terms_at || null,
+      ...(demo ? { demo: true, demoEpoch: this.#kv("demo_epoch") } : {}) };
   }
 
   /** Owner only: signatures of the store's own records (still encrypted; the Worker decrypts them). */
@@ -236,7 +290,7 @@ export class PayHub extends DurableObject {
     const n = (sql, ...a) => this.sql.exec(sql, ...a).toArray()[0].n;
     const dev = (key) => { const d = this.sql.exec("SELECT label, last_at FROM devices WHERE key = ?", key).toArray()[0]; return d ? { label: d.label, lastSeen: d.last_at } : null; };
     const stores = this.sql.exec("SELECT * FROM stores ORDER BY created DESC").toArray().map((s) => ({
-      id: s.id, name: s.name, created: s.created, paid: Boolean(s.paid), off: Boolean(s.off), payOff: Boolean(s.pay_off), ownerKey: s.owner_key, payKey: s.pay_key,
+      id: s.id, name: s.name, created: s.created, termsAt: s.terms_at || null, paid: Boolean(s.paid), off: Boolean(s.off), payOff: Boolean(s.pay_off), ownerKey: s.owner_key, payKey: s.pay_key,
       ownerDevice: dev(s.owner_key), payDevice: dev(s.pay_key),
       devices: n("SELECT COUNT(*) AS n FROM devices WHERE store = ?", s.id),
       suppliers: n("SELECT COUNT(*) AS n FROM suppliers WHERE store = ? AND archived = 0", s.id),
@@ -251,6 +305,11 @@ export class PayHub extends DurableObject {
 }
 
 const hub = (env) => env.HUB.get(env.HUB.idFromName("hub"));
+// The public demo has its own Durable Object, so it can never read or change a real store.
+const demoHub = (env) => env.HUB.get(env.HUB.idFromName("demo-store"));
+const isDemoKey = (k) => k === DEMO_OWNER_KEY || k === DEMO_PAY_KEY;
+// The version of the Marlon Pay terms a store agrees to (the "Last updated" date on marlon-pay-terms.html, served at /terms).
+const TERMS_VERSION = "2026-11-22";
 
 /** The maker's console (marlon-app) calls these through a service binding; they aren't reachable from the internet. */
 export class PayAdmin extends WorkerEntrypoint {
@@ -288,7 +347,9 @@ async function api(request, env, path) {
   try { body = await readJson(request, path === "/api/sync" ? 3_000_000 : 20000); } catch { return json({ error: "That was too big or not readable." }, 400); }
   const key = hex32(body.key), device = hex32(body.device);
   if (!key || !device) return json({ ok: false, reason: "unknown", error: REASON.unknown }, 403);
-  const h = hub(env);
+  const demo = isDemoKey(key);
+  const h = demo ? demoHub(env) : hub(env);
+  if (demo) await h.demoEnsure(); // (back to the sample data if the nightly reset hasn't run since 2 AM)
   const fail = (r) => json({ ok: false, reason: r.error, error: REASON[r.error] || "That didn't work." }, r.error === "owner" ? 403 : 403);
 
   if (path === "/api/activate") {
@@ -314,6 +375,17 @@ async function api(request, env, path) {
     for (const id of bad) r.rejected.payouts.push({ id, reason: "invalid" });
     return json(r);
   }
+  if (path === "/api/terms" || path === "/api/terms/agree") {
+    let r;
+    if (path === "/api/terms") r = await h.termsStatus(key, device);
+    else {
+      const now = Date.now(), t = Date.parse(typeof body.at === "string" ? body.at : "");
+      const at = Number.isFinite(t) && t <= now + 5 * 60000 && t >= now - 30 * 864e5 ? new Date(Math.min(t, now)).toISOString() : new Date(now).toISOString();
+      r = await h.agreeTerms(key, device, at);
+    }
+    if (r.error) return fail(r);
+    return json(r);
+  }
   if (path === "/api/signatures") {
     const ids = (Array.isArray(body.ids) ? body.ids : []).slice(0, 200).map(oid).filter(Boolean);
     const r = await h.signatures(key, device, ids);
@@ -336,8 +408,14 @@ function respond(request, path, f, status = 200) {
 }
 
 export default {
+  // Every night at 2 AM Jamaica time (07:00 UTC, see wrangler.toml): the demo goes back to its sample data.
+  async scheduled(event, env, ctx) { ctx.waitUntil(demoHub(env).demoReset()); },
   async fetch(request, env) {
     const url = new URL(request.url);
+    // The two public demo links: anyone can open them, on any phone (iPhone: in Safari, no Home Screen step).
+    if (url.pathname === "/demo/owner" || url.pathname === "/demo" || url.pathname === "/demo/pay") {
+      return Response.redirect(`${url.origin}/?k=${url.pathname === "/demo/pay" ? DEMO_PAY_KEY : DEMO_OWNER_KEY}&here=1`, 302);
+    }
     if (url.pathname.startsWith("/api/")) {
       try { return await api(request, env, url.pathname); } catch { return json({ error: "Something went wrong. Your records are safe on this device." }, 500); }
     }

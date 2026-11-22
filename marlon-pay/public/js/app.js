@@ -20,6 +20,11 @@ import { lockPin, pinScreen, pinUnlocked } from "./pin.js";
 const app = document.getElementById("app");
 const state = { lic: null, draft: null, waiting: 0, showArchived: false, query: "", letter: "", selected: null };
 const isBoss = () => state.lic?.role === "owner";
+const isDemo = () => Boolean(state.lic?.demo);
+// The public demo: a gold banner at the top, and an invitation at the bottom of each screen.
+const DEMO_WHATSAPP = "https://wa.me/18762974636?text=" + encodeURIComponent("YES, I want Marlon Pay for my store.");
+const demoBanner = () => h("div", { class: "demo-banner", id: "demo-banner", role: "note" }, "Demo — try it out. Data resets every night.");
+const demoCta = () => h("a", { class: "btn demo-cta", id: "demo-cta", href: DEMO_WHATSAPP, target: "_blank", rel: "noopener" }, "Want Marlon Pay for your store? Reply YES on WhatsApp");
 const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
 
 // ── Small UI helpers ────────────────────────────────────────────────────────────────────────────────────────────
@@ -42,13 +47,17 @@ export function confirmSheet(title, text, yes = "Yes", danger = false) {
   });
 }
 const field = (label, input, hint) => h("label", { class: "field" }, h("span", { class: "field-label" }, label, hint ? h("small", {}, ` ${hint}`) : null), input);
-const screen = (...nodes) => { document.body.classList.remove("fill"); put(app, ...nodes); window.scrollTo(0, 0); };
+const screen = (...nodes) => {
+  document.body.classList.remove("fill");
+  put(app, ...nodes, isDemo() && !nodes.some((n) => n?.classList?.contains("pay-home")) ? h("div", { class: "demo-foot" }, demoCta()) : null);
+  window.scrollTo(0, 0);
+};
 
 function header() {
   const lic = state.lic;
   const here = location.hash.split("/")[1] || "";
   const tab = (id, label, hash, active) => h("a", { href: hash, id, class: active ? "nav-btn is-on" : "nav-btn", "aria-current": active ? "page" : null }, label);
-  return h("header", { class: "top" },
+  return h("header", { class: "top" }, isDemo() ? demoBanner() : null,
     h("div", { class: "top-row" },
       h("div", { class: "brand" }, h("span", { class: "brand-mark", "aria-hidden": "true" }, "M"), h("span", {}, h("strong", {}, "Marlon Pay"), h("small", {}, lic?.storeName || ""))),
       h("button", { type: "button", id: "sync-pill", class: `pill ${state.waiting ? "is-waiting" : "is-ok"}`, onclick: () => syncNow().then(() => refreshPill()) },
@@ -110,10 +119,12 @@ async function start() {
     catch { gate("No connection", "Connect to the internet and open your link again."); return; }
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) { gate("This link can't be used here", data.error || "Ask the store owner."); return; }
-    state.lic = await meta.set("license", { key: k, device, role: data.role, storeName: data.store.name, paidBy: data.paidBy, at: new Date().toISOString() });
+    state.lic = await meta.set("license", { key: k, device, role: data.role, storeName: data.store.name, paidBy: data.paidBy, termsAt: data.termsAt || null, demo: Boolean(data.demo), at: new Date().toISOString() });
+    if (data.demo) { await meta.set("demoEpoch", data.demoEpoch || null); await meta.set("cursor", 0); }
     history.replaceState(null, "", "/" + location.hash);
     keepData();
   }
+  if (k && k === state.lic?.key) history.replaceState(null, "", "/" + location.hash); // (already set up here: the link leaves the address bar)
   if (!state.lic) { gate("Open your Marlon Pay link", "Marlon Pay opens from the store's own link. Each link works on one device."); return; }
   remember(() => sessionStorage.setItem("marlon.pay.tab", state.lic.key));
   remember(() => localStorage.setItem("marlon.pay.last", state.lic.key));
@@ -123,11 +134,103 @@ async function start() {
     else if (["off", "storeoff", "taken", "unknown"].includes(e.detail.reason)) gate("This device has been switched off", `${e.detail.error || "Ask the store owner."} Payments already on this device are kept.`);
   });
   window.addEventListener("hashchange", () => route());
+  // New data from the store (a device's first suppliers, the boss's new payments): redraw the list or dashboard, unless
+  // someone is typing or in the middle of paying.
+  document.addEventListener("pay:changed", () => {
+    const here = (location.hash || "#/").slice(2).split(/[/?]/)[0];
+    const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+    if (!typing && ["", "owner", "records"].includes(here) && !document.querySelector("dialog[open], #pin-title")) route();
+  });
+  document.addEventListener("pay:demo-reset", () => { Object.assign(state, { selected: null, query: "", letter: "", draft: null }); route(); toast("The demo was reset to its sample data."); });
   window.addEventListener("online", refreshPill); window.addEventListener("offline", refreshPill);
   state.waiting = await waitingCount();
+  // Nothing opens until the store has agreed to the Marlon Pay terms (the boss link agrees; the pay device waits).
+  if (!(await ensureStoreTerms())) return;
   route();
   startSync();
   window.__payReady = true;
+}
+
+// ── The Marlon Pay terms: agreed once by the store owner (the boss link), before either link opens ──────────────
+const TERMS_PAGE = "https://marlon-app.marlon615.workers.dev/marlon-pay-terms";
+async function termsCall(path, extra = {}) {
+  const res = await fetch(path, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: state.lic.key, device: state.lic.device, ...extra }) });
+  return { ok: res.ok, data: await res.json().catch(() => ({})) };
+}
+const saveTermsAt = async (at) => { state.lic = await meta.set("license", { ...state.lic, termsAt: at }); };
+/** → true once the store has agreed (now, or before); false if the link is blocked (that screen is showing). */
+async function ensureStoreTerms() {
+  if (state.lic.termsAt) return true;
+  for (;;) {
+    let r = null;
+    try { r = await termsCall("/api/terms"); } catch { r = null; }
+    if (r?.ok && r.data.termsAt) { await saveTermsAt(r.data.termsAt); return true; }
+    if (r && !r.ok) { document.dispatchEvent(new CustomEvent("pay:blocked", { detail: { reason: r.data.reason, error: r.data.error } })); if (r.data.reason) return false; }
+    if (r?.ok) return isBoss() ? ownerTerms() : waitForOwner();
+    // No connection: the terms need the internet once.
+    await new Promise((resolve) => {
+      gate("Connect to the internet once", "Before Marlon Pay opens, the store's agreement to the Marlon Pay terms needs to be checked online.",
+        h("button", { type: "button", class: "btn btn-primary", id: "terms-retry", onclick: resolve }, "Try again"));
+      window.addEventListener("online", resolve, { once: true });
+    });
+  }
+}
+async function termsNodes() {
+  const res = await fetch("/terms", { cache: "no-cache" });
+  const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+  const main = doc.querySelector("main.terms");
+  if (!res.ok || !main) throw new Error("terms");
+  main.querySelector("h1")?.remove(); main.querySelector(".contact")?.remove();
+  for (const e of main.querySelectorAll("[id]")) e.removeAttribute("id");
+  for (const e of main.querySelectorAll("[aria-labelledby]")) e.removeAttribute("aria-labelledby");
+  for (const a of main.querySelectorAll("a")) { a.target = "_blank"; a.rel = "noopener"; }
+  return [...main.childNodes].map((n) => document.importNode(n, true));
+}
+/** The boss link: read the Marlon Pay terms and agree for the store. */
+function ownerTerms() {
+  return new Promise((resolve) => {
+    const box = h("div", { class: "terms-box", tabindex: "0", role: "region", "aria-label": "Marlon Pay terms" }, h("p", { class: "terms-loading" }, "Loading the terms…"));
+    const tick = h("input", { type: "checkbox", id: "terms-tick", class: "terms-tick" });
+    const agree = h("button", { type: "button", class: "btn btn-primary btn-xl", id: "terms-agree", disabled: true }, "I agree");
+    const err = h("p", { class: "error", role: "alert", hidden: true });
+    tick.addEventListener("change", () => { agree.disabled = !tick.checked; });
+    agree.addEventListener("click", async () => {
+      agree.disabled = true; agree.textContent = "Saving…"; err.hidden = true;
+      let r = null;
+      try { r = await termsCall("/api/terms/agree", { at: new Date().toISOString() }); } catch { r = null; }
+      if (r?.ok && r.data.termsAt) { await saveTermsAt(r.data.termsAt); resolve(true); return; }
+      err.textContent = r?.data?.error || "Couldn't save: check the internet connection and try again."; err.hidden = false;
+      agree.disabled = !tick.checked; agree.textContent = "I agree";
+    });
+    screen(h("main", { class: "wrap terms-gate", id: "terms-gate" },
+      h("p", { class: "terms-kicker" }, "Marlon Pay"),
+      h("h1", { class: "title" }, "Marlon Pay terms"),
+      h("p", { class: "muted" }, `Before ${state.lic.storeName || "your store"} starts using Marlon Pay, please read the Marlon Pay terms. You agree once, for your store; then the store's pay device opens too.`),
+      box,
+      h("p", { class: "small" }, h("a", { href: TERMS_PAGE, target: "_blank", rel: "noopener" }, "Open the terms in a new tab")),
+      h("label", { class: "terms-check", for: "terms-tick" }, tick, h("span", {}, "I have read and agree to the Marlon Pay terms for my store.")),
+      err, agree));
+    termsNodes().then((nodes) => box.replaceChildren(...nodes), () => box.replaceChildren(h("p", {}, "The terms couldn't be loaded here. ", h("a", { href: TERMS_PAGE, target: "_blank", rel: "noopener" }, "Read them on this page"), ", then come back to agree.")));
+  });
+}
+/** The store pay link: waits until the store owner has agreed on the boss link (checks every 15 seconds). */
+function waitForOwner() {
+  return new Promise((resolve) => {
+    let timer = null;
+    const check = async (btn) => {
+      if (btn) { btn.disabled = true; btn.textContent = "Checking…"; }
+      let r = null;
+      try { r = await termsCall("/api/terms"); } catch { r = null; }
+      if (r?.ok && r.data.termsAt) { clearInterval(timer); await saveTermsAt(r.data.termsAt); resolve(true); return; }
+      if (r && !r.ok && r.data.reason) { clearInterval(timer); document.dispatchEvent(new CustomEvent("pay:blocked", { detail: { reason: r.data.reason, error: r.data.error } })); resolve(false); return; }
+      if (btn) { btn.disabled = false; btn.textContent = "Check again"; }
+    };
+    gate("Waiting for the store owner", "Before Marlon Pay opens on this device, the store owner needs to accept the Marlon Pay terms on the boss link. This screen opens Marlon Pay by itself once they have.",
+      h("div", { class: "gate-actions" },
+        h("button", { type: "button", class: "btn btn-primary", id: "terms-check", onclick: (e) => check(e.currentTarget) }, "Check again"),
+        h("a", { class: "btn btn-ghost", href: TERMS_PAGE, target: "_blank", rel: "noopener" }, "Read the Marlon Pay terms")));
+    timer = setInterval(() => check(null), 15000);
+  });
 }
 
 // ── Routing ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -138,13 +241,13 @@ async function route() {
   if (isBoss()) {
     // The boss link: the Dashboard and Records only, behind the owner's PIN (like Marlon's owner dashboard).
     if (parts[0] === "marlon") { toast("Cash payments are recorded on the store's pay device."); history.replaceState(null, "", "#/owner"); return route(); }
-    if (!pinUnlocked()) {
+    if (!pinUnlocked() && !isDemo()) { // (the public demo opens without a PIN)
       screen(header()); const box = h("div"); app.append(box);
       return pinScreen(box, () => route());
     }
     if (parts[0] === "records") return recordsScreen();
     if (parts[0] === "record") return recordScreen(parts[1]);
-    return screen(header(), await ownerDashboard({ openRecord: (id) => go(`#/record/${id}`), lock: () => { lockPin(); route(); } }));
+    return screen(header(), await ownerDashboard({ openRecord: (id) => go(`#/record/${id}`), lock: () => { lockPin(); route(); }, demo: isDemo() }));
   }
   // The store pay link: the Pay screen only.
   if (parts[0] === "marlon") return fromMarlon(new URLSearchParams(query || ""));
@@ -240,7 +343,7 @@ async function home() {
     h("div", { class: "ph-top" }, h("h1", { class: "ph-title" }, "Pay a supplier"), add),
     search, az,
     h("div", { class: "ph-meta" }, count, archivedBtn),
-    scroller, bar));
+    scroller, bar, isDemo() ? demoCta() : null));
   document.body.classList.add("fill");
   const resize = () => { if (!scroller.isConnected) return removeEventListener("resize", resize); paint(); };
   addEventListener("resize", resize);

@@ -5,8 +5,8 @@
  *   - a solo business agrees to the Marlon terms before Marlon opens (also offline: sent when back online);
  *   - Marlon Pro: the Pro terms appear only once Pro is on, before any Pro feature opens (the phone's Pro bar, the solo
  *     dashboard's Pro tab, the boss dashboard), and the server refuses shelf photos until they're agreed;
- *   - a team: the boss agrees for the company (Marlon terms before the dashboard, Pro terms before Pro); reps are never
- *     asked, and their Pro waits for the boss;
+ *   - a team: the boss agrees for the company (Marlon terms before the dashboard, Pro terms before Pro); a rep's phone is
+ *     blocked until the boss has agreed, and its Pro waits for the boss; an offline boss can't skip the terms;
  *   - the date each customer agreed is saved and shown in the maker's console;
  *   - pull down to refresh in the console shows a change without reopening it.
  */
@@ -152,14 +152,17 @@ const recheck = async (page) => { await page.reload(); await page.waitForFunctio
     for (let i = 0; i < 20 && !sent; i++) { await OF.waitForTimeout(300); sent = (await buyers()).find((x) => x.id === solo3.buyer.id).termsAt; }
     check(Boolean(sent) && !(await lic(OF)).termsPending, "back online, the agreement is sent and saved on the server", sent || "");
 
-    // ── A team: the boss agrees for the company; reps are never asked ───────────────────────────────────────────
+    // ── A team: the boss agrees for the company; reps wait for that ───────────────────────────────────────────
     const team = (await (await post("/api/console/buyers", { name: "Sample Team (test)", devices: 2, amount: 158, kind: "team" }, token)).json());
     const R = await (await browser.newContext({ ...PHONE })).newPage(); watch(R, "rep");
     await R.goto(team.repLinks[0]);
-    await R.waitForSelector("#setup-name, #terms-agree-marlon");
-    check(await R.locator("#terms-agree-marlon").count() === 0, "a team rep's phone isn't asked to agree (the boss agrees for the company)");
-    await R.fill("#setup-rep", "Sample Rep");
-    await setUp(R, { ...BUSINESS, name: "Sample Team (test)" });
+    await R.waitForSelector("#terms-wait, #setup-name");
+    check(await R.locator("#terms-wait").count() === 1 && await R.locator("#setup-name").isVisible().catch(() => false) === false && /boss needs to accept the Marlon terms/.test(await R.textContent("#terms-wait")),
+      "a team rep's phone is blocked, “Waiting for your boss”, until the company's boss accepts the Marlon terms");
+    await R.click("#terms-wait-check");
+    await R.waitForTimeout(800);
+    check(await R.locator("#terms-wait").count() === 1, "…“Check again” keeps it blocked while the boss hasn't agreed");
+    await R.screenshot({ path: path.join(OUT, "terms-4-rep-waits.png") });
     const B = await (await browser.newContext({ ...PHONE })).newPage(); watch(B, "boss");
     await B.goto(team.bossLink);
     await B.waitForSelector("#boss-pass2");
@@ -170,6 +173,18 @@ const recheck = async (page) => { await page.reload(); await page.waitForFunctio
     await agree(B, "marlon");
     await B.waitForSelector("#boss-reps");
     check(Boolean((await buyers()).find((x) => x.id === team.buyer.id).termsAt), "the boss agreeing saves the company's date");
+    await R.click("#terms-wait-check");
+    await R.waitForSelector("#setup-rep", { timeout: 8000 });
+    check(true, "once the boss has agreed, the rep's phone opens (setup)");
+    await R.fill("#setup-rep", "Sample Rep");
+    await setUp(R, { ...BUSINESS, name: "Sample Team (test)" });
+    // A boss dashboard whose saved copy is from before the agreement, opened offline, stays closed (it can't check).
+    await B.evaluate(() => { const d = JSON.parse(localStorage.getItem("marlon.boss.data")); delete d.termsAt; localStorage.setItem("marlon.boss.data", JSON.stringify(d)); });
+    await B.context().setOffline(true);
+    await B.reload(); await B.waitForSelector("#boss-terms-offline, #boss-reps", { timeout: 10000 });
+    check(await B.locator("#boss-terms-offline").count() === 1 && await B.locator("#boss-reps").count() === 0, "offline, a boss phone whose saved copy has no agreement shows “connect to accept the terms”, not the dashboard");
+    await B.context().setOffline(false);
+    await B.reload(); await B.waitForSelector("#boss-reps");
     await post("/api/console/pro", { id: team.buyer.id, pro: true, reps: 2, discountPct: 0 }, token);
     await recheck(R);
     await R.waitForSelector("#pro-wait");

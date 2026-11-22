@@ -4,7 +4,7 @@
  * after that either: nothing is lost if the signal drops or the app closes. Runs when the app opens, every 15 seconds
  * while it's open and online, when the signal comes back, and right after anything is saved.
  */
-import { meta, notes, payouts, suppliers } from "./db.js";
+import { clearStoreCopy, meta, notes, payouts, suppliers } from "./db.js";
 
 let running = null, timer = null, listener = () => {};
 export const onSync = (fn) => { listener = fn; };
@@ -19,7 +19,7 @@ export function syncNow() {
   running = (async () => {
     const lic = await meta.get("license");
     if (!lic || navigator.onLine === false) return { ok: false, offline: true };
-    let rounds = 0, last = { ok: true };
+    let rounds = 0, last = { ok: true }, demoReset = false, brought = 0;
     while (rounds++ < 30) {
       const [allP, allS, allN] = await Promise.all([payouts.all(), suppliers.all(), notes.all()]);
       const sendP = allP.filter((p) => !p.synced && !p.rejected && p.signature).slice(0, 15);
@@ -34,9 +34,16 @@ export function syncNow() {
       } catch { return { ok: false, offline: true }; }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { last = { ok: false, status: res.status, reason: data.reason, error: data.error }; break; }
+      // The public demo was reset to its sample data (every night): clear this device's copy and load it again.
+      if (data.demo && data.demoEpoch && data.demoEpoch !== (await meta.get("demoEpoch"))) {
+        await clearStoreCopy(); await meta.set("cursor", 0); await meta.set("demoEpoch", data.demoEpoch);
+        demoReset = true; // (the screen is redrawn once the sample data is back, below)
+        continue;
+      }
       await payouts.markSync([...data.stored.payouts.map((id) => ({ id, synced: true })), ...data.rejected.payouts.map((r) => ({ id: r.id, synced: false, rejected: r.reason }))]);
       await suppliers.markSent(data.stored.suppliers);
       await notes.markSent(data.stored.notes);
+      brought += data.changes.suppliers.length + data.changes.payouts.length + data.changes.notes.length;
       await suppliers.merge(data.changes.suppliers);
       await payouts.merge(data.changes.payouts);
       await notes.merge(data.changes.notes);
@@ -46,6 +53,8 @@ export function syncNow() {
       last = { ok: true };
       if (sendP.length < 15 && sendS.length < 200 && sendN.length < 50) break; // nothing more waiting
     }
+    if (demoReset) document.dispatchEvent(new Event("pay:demo-reset"));
+    else if (brought) document.dispatchEvent(new CustomEvent("pay:changed", { detail: { brought } })); // (the screen shows what just arrived)
     // Blocked (unpaid, switched off, link taken): the app shows why. Records on the device are kept.
     if (last.reason) document.dispatchEvent(new CustomEvent("pay:blocked", { detail: last }));
     return last;
