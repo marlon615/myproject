@@ -309,6 +309,9 @@ const hub = (env) => env.HUB.get(env.HUB.idFromName("hub"));
 // The public demo has its own Durable Object, so it can never read or change a real store.
 const demoHub = (env) => env.HUB.get(env.HUB.idFromName("demo-store"));
 const isDemoKey = (k) => k === DEMO_OWNER_KEY || k === DEMO_PAY_KEY;
+// The public demo is OFF unless the Worker has DEMO_ENABLED = "1" (the live Worker doesn't): its links lead nowhere,
+// its keys are unknown links, and nothing resets it. The code stays here, ready to switch on.
+const demoOn = (env) => env?.DEMO_ENABLED === "1";
 // The version of the Marlon Pay terms a store agrees to (the "Last updated" date on marlon-pay-terms.html, served at /terms).
 const TERMS_VERSION = "2026-11-22";
 
@@ -348,7 +351,7 @@ async function api(request, env, path) {
   try { body = await readJson(request, path === "/api/sync" ? 3_000_000 : 20000); } catch { return json({ error: "That was too big or not readable." }, 400); }
   const key = hex32(body.key), device = hex32(body.device);
   if (!key || !device) return json({ ok: false, reason: "unknown", error: REASON.unknown }, 403);
-  const demo = isDemoKey(key);
+  const demo = demoOn(env) && isDemoKey(key);
   const h = demo ? demoHub(env) : hub(env);
   if (demo) await h.demoEnsure(); // (back to the sample data if the nightly reset hasn't run since 2 AM)
   const fail = (r) => json({ ok: false, reason: r.error, error: REASON[r.error] || "That didn't work." }, r.error === "owner" ? 403 : 403);
@@ -410,11 +413,11 @@ function respond(request, path, f, status = 200) {
 
 export default {
   // Every night at 2 AM Jamaica time (07:00 UTC, see wrangler.toml): the demo goes back to its sample data.
-  async scheduled(event, env, ctx) { ctx.waitUntil(demoHub(env).demoReset()); },
+  async scheduled(event, env, ctx) { if (demoOn(env)) ctx.waitUntil(demoHub(env).demoReset()); },
   async fetch(request, env) {
     const url = new URL(request.url);
     // The two public demo links: anyone can open them, on any phone (iPhone: in Safari, no Home Screen step).
-    if (url.pathname === "/demo/owner" || url.pathname === "/demo" || url.pathname === "/demo/pay") {
+    if (demoOn(env) && (url.pathname === "/demo/owner" || url.pathname === "/demo" || url.pathname === "/demo/pay")) {
       return Response.redirect(`${url.origin}/?k=${url.pathname === "/demo/pay" ? DEMO_PAY_KEY : DEMO_OWNER_KEY}&here=1`, 302);
     }
     if (url.pathname.startsWith("/api/")) {
