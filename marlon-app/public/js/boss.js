@@ -16,6 +16,7 @@
  */
 import { accountantSummary, reportYears, returnsBreakdown, summaryCsv } from "./pro-report.js";
 import { myProductsSection } from "./myproducts.js";
+import { termsScreen } from "./terms.js";
 const root = document.getElementById("boss");
 const KEY = /^[0-9a-f]{32}$/;
 const STORE = "marlon.boss";        // { boss, device } on this phone
@@ -339,7 +340,24 @@ function periods(now = new Date()) {
   return { today, week: iso(monday), month: today.slice(0, 8) + "01" };
 }
 
+// The boss agrees to the terms for the company: the Marlon terms before the dashboard opens, and the Marlon Pro terms
+// (once Pro is on) before any Pro section opens. Kept between the 30-second refreshes, so a ticked box isn't reset.
+const termsBoxes = {};
+function bossTerms(which) {
+  return (termsBoxes[which] ||= termsScreen({ which,
+    lead: which === "pro" ? "Marlon Pro is switched on for your company. Please read and accept the Marlon Pro terms to start using it: until then, Pro stays closed here and on your reps' phones."
+      : "Before you open the boss dashboard, please read the Marlon terms and conditions. You agree once, for your company.",
+    onAgree: async (at) => {
+      const r = await call("/api/boss/terms-agree", { method: "POST", auth: true, body: { which, at } });
+      if (!r.ok) throw new Error(r.data?.error || "Couldn't save. Check the connection and try again.");
+      delete termsBoxes[which];
+      await load();
+    } }));
+}
+
 function render(data, offline) {
+  if (!data.termsAt && !offline) { show(bossTerms("marlon")); return; }
+  const proOk = Boolean(data.proTermsAt);
   const p = periods();
   const repName = new Map(data.reps.map((r) => [r.device, r.name]));
   const isPaid = (inv) => inv.payment?.status === "paid";
@@ -369,10 +387,11 @@ function render(data, offline) {
       el("div", { class: "card boss-tile" }, el("p", { class: "boss-tile-label" }, "This month"), el("p", { class: "boss-tile-value num", "data-total": "month" }, money(sum(all.filter(inRange(p.month))))))),
     el("p", { class: "boss-note" }, `Not paid: ${money(sum(unpaid))} on ${unpaid.length} invoice${unpaid.length === 1 ? "" : "s"}. Weeks run Monday to Sunday.`),
     repsSection(data),
-    data.pro ? productsSection() : null,
-    data.pro ? accountantSection(data, repName, offline) : null,
-    data.pro ? returnsSection(data, repName) : null,
-    data.pro ? ordersSection(data, repName, offline) : null,
+    data.pro && !proOk && !offline ? bossTerms("pro") : null,
+    data.pro && proOk ? productsSection() : null,
+    data.pro && proOk ? accountantSection(data, repName, offline) : null,
+    data.pro && proOk ? returnsSection(data, repName) : null,
+    data.pro && proOk ? ordersSection(data, repName, offline) : null,
     el("section", { class: "card boss-card" }, el("h2", {}, "By rep"),
       el("table", { class: "boss-table", id: "boss-reps" },
         el("thead", {}, el("tr", {}, el("th", {}, "Rep"), el("th", {}, "Today"), el("th", {}, "This week"), el("th", {}, "This month"))),
@@ -390,7 +409,8 @@ function render(data, offline) {
           isPaid(inv) ? null : el("button", { type: "button", class: "btn boss-mark-paid", onclick: (e) => markPaid(inv, repName.get(inv.rep), e.currentTarget, data) }, "Mark paid"))))) :
         el("p", { class: "boss-note" }, all.length ? "No invoices match." : "No invoices yet. They appear here as soon as your reps' phones are online.")),
     el("p", { class: "boss-note" }, `Updated ${new Date(data.loadedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. New invoices appear within about a minute of a rep's phone being online.`),
-    el("p", { class: "boss-note boss-no-print" }, el("a", { href: "/terms", target: "_blank", rel: "noopener" }, "Terms and conditions (including Marlon Pro)")),
+    el("p", { class: "boss-note boss-no-print" }, el("a", { href: "/terms", target: "_blank", rel: "noopener" }, "Terms and conditions"),
+      data.pro ? [" · ", el("a", { href: "/pro-terms", target: "_blank", rel: "noopener", class: "boss-pro-terms" }, "Marlon Pro terms")] : null),
     el("div", { class: "boss-actions" },
       el("button", { type: "button", class: "btn", onclick: () => load() }, "Refresh"),
       el("button", { type: "button", class: "btn btn-ghost", onclick: async () => { await call("/api/boss/logout", { method: "POST", auth: true }).catch(() => {}); put(TOKEN, null, sessionStorage); put(CACHE, null); productsBox = null; start(); } }, "Lock")));

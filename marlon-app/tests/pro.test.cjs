@@ -18,7 +18,7 @@
 const { spawn, spawnSync } = require("child_process");
 const fs = require("fs"), os = require("os"), path = require("path"), http = require("http"), crypto = require("crypto");
 const { chromium } = require("playwright");
-const { setUp, BUSINESS } = require("./fixture.cjs");
+const { setUp, BUSINESS, agreeTo, acceptBossTerms } = require("./fixture.cjs");
 
 const PORT = 8811, BASE = `http://localhost:${PORT}`, GPORT = 8812;
 const APP = path.join(__dirname, ".."), OUT = path.join(__dirname, "output");
@@ -246,7 +246,7 @@ async function shelfJpeg(page) {
     check(/only you see this/i.test(await con.textContent(".con-notice-kicker")) && /Nothing is sent until you tap a button/.test(await con.textContent("dialog.con-notice")), "the pop-up says only the maker sees it, and nothing is sent until a button is tapped");
     const waHref = await con.getAttribute(".con-send-wa", "href");
     const waText = decodeURIComponent(waHref.replace(/^https:\/\/wa\.me\/\d*\?text=/, ""));
-    check(waHref.startsWith("https://wa.me/18765550199?text=") && waText.startsWith("No Pro Shop: your monthly payment for Marlon Pro (owner dashboard plus 7 reps) is $157.50.") && /Team discount 10% \(5–9 reps\): −\$17\.50/.test(waText) && /\/terms$/.test(waText),
+    check(waHref.startsWith("https://wa.me/18765550199?text=") && waText.startsWith("No Pro Shop: your monthly payment for Marlon Pro (owner dashboard plus 7 reps) is $157.50.") && /Team discount 10% \(5–9 reps\): −\$17\.50/.test(waText) && /\/pro-terms$/.test(waText),
       "Send by WhatsApp opens WhatsApp to the number just saved with the whole message ready", waText.split("\n")[0]);
     const mailUrl = new URL(await con.getAttribute(".con-send-email", "href"));
     check(mailUrl.protocol === "mailto:" && mailUrl.pathname === "owner@noproshop.example" && /Marlon Pro: your monthly payment \(No Pro Shop\)/.test(mailUrl.searchParams.get("subject") || "") && /Monthly total: \$157\.50/.test(mailUrl.searchParams.get("body") || ""),
@@ -366,6 +366,11 @@ async function shelfJpeg(page) {
     watch(S, "solo phone");
     await S.goto(`${BASE}/?k=${solo.buyer.id}`);
     await setUp(S);
+    // Pro is on: the Marlon Pro terms come first, before any Pro feature opens.
+    await S.waitForSelector("#pro-terms");
+    check(await S.locator("#pro-return").count() === 0, "Pro on: the phone asks to accept the Marlon Pro terms before Return or Shelf photo open");
+    await S.click("#pro-terms");
+    await agreeTo(S, "pro");
     await S.waitForSelector("#pro-return");
     // My Products: a solo business's own list becomes its company list (once), and the phone then uses that list.
     await S.evaluate(() => window.__catalogSync());
@@ -668,6 +673,14 @@ async function shelfJpeg(page) {
 
     // ── Team Pro: a rep's return reaches the boss ─────────────────────────────────────────────────────────────────
     const ctxR = await browser.newContext({ ...PHONE });
+    // The team's boss accepts the Marlon terms and the Marlon Pro terms for the company (signed in through the API here;
+    // the boss dashboard's own screens for this are covered in terms.test.cjs), so the reps' Pro opens.
+    {
+      const bossKey = team.bossLink.split("b=")[1], bossDev = "e".repeat(32);
+      await post("/api/boss/activate", { boss: bossKey, device: bossDev });
+      const bt = (await (await post("/api/boss/claim", { boss: bossKey, device: bossDev, passcode: "boss-secret-1" })).json()).token;
+      for (const which of ["marlon", "pro"]) await post("/api/boss/terms-agree", { which }, bt);
+    }
     const R = await ctxR.newPage();
     watch(R, "rep");
     await R.goto(team.repLinks[0]);
@@ -686,10 +699,11 @@ async function shelfJpeg(page) {
     const B = await bctx.newPage();
     watch(B, "boss");
     await B.goto(team.bossLink);
-    await B.waitForSelector("#boss-pass2");
+    await B.waitForSelector("#boss-pass");
     await B.fill("#boss-pass", "boss-secret-1");
-    await B.fill("#boss-pass2", "boss-secret-1");
+    if (await B.locator("#boss-pass2").count()) await B.fill("#boss-pass2", "boss-secret-1");
     await B.click("button[type=submit]");
+    await acceptBossTerms(B, { pro: true });
     await B.waitForSelector("#boss-accountant");
     check(/Pro/.test(await B.textContent(".boss-pro-tag")), "the boss dashboard shows Pro");
     // ── My Products for a team: the boss manages them; every rep phone gets them (and can't change them) ─────────
@@ -822,7 +836,7 @@ async function shelfJpeg(page) {
 
     // ── Terms ───────────────────────────────────────────────────────────────────────────────────────────────────
     const T = await (await browser.newContext({ ...PHONE })).newPage();
-    await T.goto(`${BASE}/terms`);
+    await T.goto(`${BASE}/pro-terms`);
     const terms = (await T.textContent("#marlon-pro")).replace(/\s+/g, " ");
     check(/\$25 \(US dollars\) per rep, per month/.test(terms) && /same automatic team discount as regular Marlon/.test(terms) && /5–9 reps ?10% off/.test(terms) && /100\+ reps ?30% off/.test(terms) && /special deal .* on top of the team discount/.test(terms) && /billed monthly, in advance, for every rep place/.test(terms) && /cancel Marlon Pro at any time/.test(terms),
       "the Terms page has a Marlon Pro section: price with the team discount table, per-rep monthly billing and cancellation");

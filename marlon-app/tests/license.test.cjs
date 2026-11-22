@@ -12,7 +12,7 @@
 const { spawn, spawnSync } = require("child_process");
 const fs = require("fs"), os = require("os"), path = require("path");
 const { chromium, devices } = require("playwright");
-const { BUSINESS, setUp } = require("./fixture.cjs");
+const { BUSINESS, setUp, acceptTerms } = require("./fixture.cjs");
 
 const PORT = 8799, BASE = `http://localhost:${PORT}`;
 const APP = path.join(__dirname, ".."), OUT = path.join(__dirname, "output");
@@ -140,6 +140,7 @@ const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isM
     const B = await ctxB.newPage();
     watch(B, "phone B");
     await B.goto(link);
+    await acceptTerms(B);
     await B.waitForSelector("#setup-name");
     check(true, "phone 2 opens the link: activated (setup shows)");
     const ctxC = await browser.newContext({ ...PHONE });
@@ -188,6 +189,7 @@ const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isM
     await C.goto(link);
     await C.waitForSelector(".gate[data-reason='install']");
     await C.getByRole("button", { name: "Use it here in this browser instead" }).click();
+    await acceptTerms(C);
     await C.waitForSelector("#setup-name", { timeout: 8000 });
     check(true, "the freed place lets another phone in (phone 3 now activates)");
     const full = await post("/api/console/device-off", { id: key, device: ids.lic, off: false }, token);
@@ -204,6 +206,7 @@ const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isM
     await con.locator(".con-buyer", { hasText: "Island Fresh Distributors" }).getByRole("button", { name: "Switch buyer on again" }).click();
     await con.waitForSelector(".con-buyer:not(.is-off)");
     await B.reload();
+    await acceptTerms(B);
     await B.waitForSelector("#setup-name", { timeout: 8000 });
     check(true, "switching the buyer on again lets them back in");
     // Phone 1 back on (after freeing phone 3's place), with its data intact.
@@ -237,6 +240,7 @@ const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isM
     const H = await ctxH.newPage();
     watch(H, "iPhone Home Screen");
     await H.goto(BASE + manifest.start_url);
+    await acceptTerms(H);
     await H.waitForSelector("#setup-name");
     check(true, "opened from the Home Screen: activated, setup shows");
     await ctxH.close();

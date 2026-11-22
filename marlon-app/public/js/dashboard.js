@@ -15,6 +15,8 @@ import { creditNoteView, shareCreditNotePdf } from "./pro.js";
 import { STATUS_TEXT, openOrder, orderView, shareOrderPdf } from "./orders.js";
 import { cachedCatalog, catalogApi, syncCatalog } from "./catalog.js";
 import { myProductsSection } from "./myproducts.js";
+import { agreeTerms, termsAgreed } from "./license.js";
+import { termsScreen } from "./terms.js";
 import {
   UNITS, UNIT_NAMES, business, parseAmount, priceInputText, setBusiness, h, invoiceNo, money, monthLabel, normalizeUnit, parseISODate, prettyDate, qtyText, qtyWithUnit, storeKey, tidy, toCents, todayISO,
   weekStartISO, withTotals, signedByText,
@@ -458,7 +460,7 @@ async function loadData() {
   const [list, prods, paper, pinResetAt, lic, cns, ods, cat] = await Promise.all([
     invoices.all(), products.all({ includeHidden: true }), settings.get("paper", 58), settings.get("pinResetAt", null), settings.get("license", null), credits.all(), orders.all(), cachedCatalog(),
   ]);
-  data = { invoices: list.map(withTotals), products: prods, paper: Number(paper) === 80 ? 80 : 58, pinResetAt, pro: Boolean(lic?.pro), credits: cns, orders: ods,
+  data = { invoices: list.map(withTotals), products: prods, paper: Number(paper) === 80 ? 80 : 58, pinResetAt, pro: Boolean(lic?.pro), proOk: termsAgreed(lic, "pro"), credits: cns, orders: ods,
     catalogActive: Boolean(lic?.pro && cat?.products?.length), catalogEdit: Boolean(cat?.canEdit) };
   TABS = data.pro ? [BASE_TABS[0], BASE_TABS[1], ["pro", "Pro"], BASE_TABS[2]] : BASE_TABS;
   if (view.tab === "pro" && !data.pro) view.tab = "overview";
@@ -561,6 +563,9 @@ function renderPanel() {
 
 const cnNo = (n) => `CN-${String(n || 0).padStart(4, "0")}`;
 function proView() {
+  // Marlon Pro opens only once the Marlon Pro terms are agreed.
+  if (!data.proOk) return [termsScreen({ which: "pro", lead: "Marlon Pro is switched on for your business. Please read and accept the Marlon Pro terms to start using it.",
+    onAgree: async (at) => { await agreeTerms("pro", at); await loadData(); renderPanel(); toast("Marlon Pro is ready."); } })];
   const mine = myProductsSection({ load: async () => (await syncCatalog().catch(() => null)) || cachedCatalog(), api: catalogApi,
     onChanged: async () => { await syncCatalog().catch(() => {}); await loadData(); } });
   mine.classList.add("dash-section");
@@ -1199,7 +1204,8 @@ async function deleteInvoice(inv) {
 
 function settingsView() {
   return [businessSection(), productsSection(), printerSection(), backupSection(), storageSection(), usageSection(), pinSection(), eraseSection(),
-    h("p", { class: "dash-terms" }, h("a", { href: "/terms", target: "_blank", rel: "noopener" }, "Terms and conditions (including Marlon Pro)"))];
+    h("p", { class: "dash-terms" }, h("a", { href: "/terms", target: "_blank", rel: "noopener" }, "Terms and conditions"),
+      data.pro ? [" · ", h("a", { href: "/pro-terms", target: "_blank", rel: "noopener", class: "dash-pro-terms" }, "Marlon Pro terms")] : null)];
 }
 
 /** The business's own details (from the setup screen): on the invoice screen, receipts, PDFs and QR pages. */

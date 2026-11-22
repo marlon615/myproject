@@ -9,6 +9,7 @@ import { canvasToPdfBlob } from "./pdf.js";
 const root = document.getElementById("console");
 const TOKEN = "marlon.console";
 const getToken = () => { try { return sessionStorage.getItem(TOKEN) || ""; } catch { return ""; } };
+let consoleDirty = false; // something typed on screen since it was last drawn (pull-to-refresh asks before losing it)
 const setToken = (t) => { try { if (t) sessionStorage.setItem(TOKEN, t); else sessionStorage.removeItem(TOKEN); } catch { /* fine */ } };
 const NS = "http://www.w3.org/2000/svg";
 const fmt = (n) => Number(n || 0).toLocaleString("en-US");
@@ -297,7 +298,7 @@ function phoneList(b, list, refresh, { boss = false } = {}) {
 // ── Pro payment notices: shown to the maker only; sent to the customer only by tapping WhatsApp, PDF or email ──
 
 const localToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
-const withTerms = (n) => ({ ...n, termsUrl: `${location.origin}/terms` });
+const withTerms = (n) => ({ ...n, termsUrl: `${location.origin}/pro-terms` });
 const subjectFor = (n) => `Marlon Pro: your monthly payment (${n.company})`;
 
 /** The company's saved payment notices, newest first, each with "Send again"; and a new one at today's price. */
@@ -507,6 +508,13 @@ function tiersCard(tiers) {
     el("table", { class: "con-tier-table" }, el("tbody", {}, (tiers || TIER_LABELS).map((t) => el("tr", {}, el("td", {}, t.label), el("td", { class: "num" }, t.pct ? `${t.pct}% off` : "No discount"))))));
 }
 
+/** When the customer agreed to the Marlon terms, and to the Marlon Pro terms (shown once Pro is or was on). */
+function termsLine(b) {
+  const part = (label, at, cls) => el("span", { class: `con-terms-item ${cls}${at ? " is-agreed" : " is-missing"}` }, `${label}: `, el("strong", {}, at ? `agreed ${dateText(at)}` : "not agreed yet"));
+  return el("p", { class: "con-terms-line" }, part("Marlon terms", b.termsAt, "con-terms-marlon"),
+    b.pro || b.proTermsAt ? [" · ", part("Pro terms", b.proTermsAt, "con-terms-pro")] : null);
+}
+
 function buyerCard(b, refresh) {
   if (b.kind === "team") return teamCard(b, refresh);
   const toggleBuyer = el("button", { type: "button", class: b.off ? "btn" : "btn btn-ghost con-danger", onclick: async () => {
@@ -528,6 +536,7 @@ function buyerCard(b, refresh) {
       el("h3", {}, b.name, b.pro ? el("span", { class: "con-badge con-badge-pro" }, "Pro") : null, b.off ? el("span", { class: "con-badge" }, "Switched off") : null),
       el("strong", { class: "num" }, money(b.amountCents))),
     el("p", { class: "con-buyer-meta" }, `${b.active} of ${b.devices} device${b.devices === 1 ? "" : "s"} in use · created ${dateText(b.created)}`),
+    termsLine(b),
     phones,
     cardSummary(b),
     el("details", { class: "con-buyer-link" }, el("summary", {}, "Their personal link"), linkBox(linkFor(b.id))),
@@ -546,6 +555,7 @@ function teamCard(b, refresh) {
       el("h3", {}, b.name, el("span", { class: "con-badge con-badge-team" }, "Team"), b.pro ? el("span", { class: "con-badge con-badge-pro" }, "Pro") : null, b.off ? el("span", { class: "con-badge" }, "Switched off") : null),
       el("strong", { class: "num" }, money(b.amountCents))),
     el("p", { class: "con-buyer-meta" }, `${b.active} of ${b.devices} rep phone${b.devices === 1 ? "" : "s"} in use · ${b.invoices} invoice${b.invoices === 1 ? "" : "s"} sent to the boss · created ${dateText(b.created)}`),
+    termsLine(b),
     el("h4", { class: "con-sub" }, "Boss phone"), phoneList(b, b.bossPhones, refresh, { boss: true }),
     el("h4", { class: "con-sub" }, "Reps"), b.slots.length ? slotList(b, refresh) : phoneList(b, b.phones, refresh),
     cardSummary(b),
@@ -596,7 +606,9 @@ function buyersSection(data, refresh) {
     tiersCard(data.teamTiers),
     paySection(),
     contactForm(data.contact, () => refresh()),
-    el("p", { class: "con-note con-terms" }, el("a", { href: "/terms", target: "_blank", rel: "noopener" }, "Marlon terms and conditions (with the Marlon Pro section)")),
+    el("p", { class: "con-note con-terms" }, el("a", { href: "/terms", target: "_blank", rel: "noopener" }, "Marlon terms and conditions"), " · ",
+      el("a", { href: "/pro-terms", target: "_blank", rel: "noopener" }, "Marlon Pro terms"), " · ",
+      el("a", { href: "/marlon-pay-terms", target: "_blank", rel: "noopener" }, "Marlon Pay terms")),
   ];
 }
 
@@ -688,7 +700,7 @@ const buyerFromHash = () => (/^#buyer\/([0-9a-f]{32})$/.exec(location.hash) || [
 window.addEventListener("hashchange", () => { if (lastStats && lastBuyers) render(lastStats, lastBuyers); });
 
 function render(st, buyers, notice = null) {
-  lastStats = st; lastBuyers = buyers;
+  lastStats = st; lastBuyers = buyers; consoleDirty = false;
   const editing = buyerFromHash() && buyers.buyers.find((x) => x.id === buyerFromHash());
   if (editing) {
     const back = async ({ stay = null, saved = false } = {}) => {
@@ -749,3 +761,44 @@ async function start() {
 
 start();
 window.__console = { ready: true };
+
+// ── Pull down to refresh, on every screen of the console ────────────────────────────────────────────────────
+// A Home Screen app has no pull-to-refresh of its own (and the browser's would reload the whole page), so the console
+// does it itself: pull down from the top and everything is loaded again from the server (customers, counts, Marlon
+// Pay stores), without closing the app. If you're part-way through editing, it asks first.
+document.addEventListener("input", (e) => { if (e.target.closest?.("form, .con-edit, .con-card")) consoleDirty = true; });
+async function refreshAll() {
+  if (consoleDirty && document.querySelector("input:not([readonly]):not([type=hidden]), textarea, select") && !confirm("Refresh and lose the changes you haven't saved?")) return;
+  consoleDirty = false;
+  if (getToken()) await load(); else await start();
+}
+window.__consoleRefresh = refreshAll;
+(function pullToRefresh() {
+  const TRIGGER = 70, MAX = 110;
+  const label = el("span", { class: "con-ptr-text" }, "Pull to refresh");
+  const bar = el("div", { class: "con-ptr", id: "con-ptr", "aria-hidden": "true" }, el("span", { class: "con-ptr-spin" }), label);
+  document.body.prepend(bar);
+  let startY = null, pull = 0, busy = false;
+  const set = (px) => { pull = px; bar.style.transform = `translateY(${Math.round(px - 56)}px)`; bar.style.opacity = px > 0 || busy ? "1" : "0"; bar.classList.toggle("is-ready", px >= TRIGGER); label.textContent = busy ? "Refreshing…" : px >= TRIGGER ? "Release to refresh" : "Pull to refresh"; };
+  const atTop = () => (document.scrollingElement || document.documentElement).scrollTop <= 0;
+  addEventListener("touchstart", (e) => {
+    startY = !busy && e.touches.length === 1 && atTop() && !document.querySelector("dialog[open]") ? e.touches[0].clientY : null;
+  }, { passive: true });
+  addEventListener("touchmove", (e) => {
+    if (startY === null) return;
+    const d = e.touches[0].clientY - startY;
+    if (d <= 0 || !atTop()) { if (pull) set(0); return; }
+    if (e.cancelable) e.preventDefault(); // our pull, not the page's bounce
+    bar.classList.add("is-pulling");
+    set(Math.min(MAX, d * 0.5));
+  }, { passive: false });
+  const end = async () => {
+    if (startY === null) return;
+    startY = null;
+    bar.classList.remove("is-pulling");
+    if (pull < TRIGGER) { set(0); return; }
+    busy = true; bar.classList.add("is-busy"); set(TRIGGER);
+    try { await refreshAll(); } finally { busy = false; bar.classList.remove("is-busy"); set(0); }
+  };
+  addEventListener("touchend", end); addEventListener("touchcancel", end);
+})();

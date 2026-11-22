@@ -72,6 +72,19 @@
     .con-buyer-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
     .con-buyer-head h3 { margin: 0; font-size: 1.05rem; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .con-buyer-meta { margin: 0; color: var(--ink-2); font-size: .9rem; }
+    html { overscroll-behavior-y: contain; }
+    .con-ptr { position: fixed; top: 0; left: 50%; z-index: 50; margin-left: -90px; width: 180px; height: 44px; display: flex; align-items: center; justify-content: center; gap: 8px;
+      border-radius: 0 0 16px 16px; background: var(--paper); border: 1px solid var(--line); box-shadow: var(--shadow); color: var(--ink-2); font-size: 14px; font-weight: 700;
+      transform: translateY(-56px); opacity: 0; transition: transform .2s ease, opacity .2s ease; pointer-events: none; }
+    .con-ptr.is-pulling { transition: none; }
+    .con-ptr-spin { width: 16px; height: 16px; border-radius: 50%; border: 2.5px solid var(--line-strong, #cfc8b8); border-top-color: var(--brand); }
+    .con-ptr.is-ready .con-ptr-spin { border-color: var(--brand); }
+    .con-ptr.is-busy .con-ptr-spin { animation: con-ptr-spin .8s linear infinite; border-color: var(--line-strong, #cfc8b8); border-top-color: var(--brand); }
+    @keyframes con-ptr-spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .con-ptr, .con-ptr.is-busy .con-ptr-spin { transition: none; animation: none; } }
+    .con-terms-line { margin: 2px 0 0; font-size: .88rem; color: var(--ink-2); }
+    .con-terms-item.is-missing strong { color: var(--danger); }
+    .con-terms-item.is-agreed strong { color: var(--brand); }
     .con-badge { font-size: 11.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; padding: 3px 8px; border-radius: 999px; background: var(--danger-bg, #fbe9e7); color: var(--danger); }
     .con-phones { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
     .con-phone { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--paper-2); }

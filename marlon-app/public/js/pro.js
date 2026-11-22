@@ -22,13 +22,17 @@ import { deliverFile } from "./share.js";
 import { LETTER_PT } from "./letter.js";
 import { openOrderForm, openOrders, setupOrders } from "./orders.js";
 import { orders } from "./db.js";
+import { agreeTerms, termsAgreed } from "./license.js";
+import { termsScreen } from "./terms.js";
 
 const SHELF_QUEUE = "shelfQueue";     // photos taken offline, waiting to be checked: [{ id, at, store, image, products }]
 const SHELF_HISTORY = "shelfChecks";  // the last checks on this phone: [{ id, at, store, found, unknown, missing, thumb }]
 const REASONS = [["expired", "Expired"], ["damaged", "Damaged"]];
 const reasonText = (r) => (r === "damaged" ? "Damaged" : "Expired");
 let opts = {};
-let isPro = false;
+let isPro = false;      // Pro is on for the company…
+let proOk = false;      // …and the company has agreed to the Marlon Pro terms (only then do Pro features open)
+let isTeamPhone = false;
 
 const icon = (d) => {
   const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
@@ -50,6 +54,12 @@ export function setupPro(o) {
     onOrderSaved: (order) => { document.dispatchEvent(new Event("pro:orders")); opts.onOrderSaved?.(order); } });
   document.addEventListener("pro:orders", () => { refreshOrderCount().catch(() => {}); });
   setPro(Boolean(o.pro));
+  settings.get("license", null).then((l) => { isTeamPhone = Boolean(l?.team); proOk = termsAgreed(l, "pro"); setPro(isPro); }, () => {});
+  // The Pro terms were agreed (here, or by a team's boss, learned at the phone's next check).
+  document.addEventListener("license:terms", (e) => {
+    const ok = termsAgreed(e.detail, "pro");
+    if (ok !== proOk) { proOk = ok; setPro(isPro); if (ok && isPro) { toast("Marlon Pro is ready."); processShelfQueue().catch(() => {}); } }
+  });
   document.addEventListener("license:pro", (e) => {
     setPro(Boolean(e.detail?.pro));
     toast(e.detail?.pro ? "Marlon Pro is on for your company." : "Marlon Pro was switched off for your company.");
@@ -64,6 +74,15 @@ function setPro(on) {
   isPro = on;
   const bar = opts.bar;
   if (!on) { bar.hidden = true; bar.replaceChildren(); return; }
+  // Pro is on, but the Marlon Pro terms haven't been agreed yet: no Pro feature opens until they are.
+  if (!proOk) {
+    bar.replaceChildren(h("span", { class: "pro-tag" }, "Pro"),
+      isTeamPhone
+        ? h("span", { class: "pro-wait", id: "pro-wait" }, "Marlon Pro opens once your boss accepts the Marlon Pro terms in the boss dashboard.")
+        : h("button", { type: "button", class: "btn pro-btn", id: "pro-terms", onclick: () => openProTerms() }, "Marlon Pro is on: read and accept the Pro terms"));
+    bar.hidden = false;
+    return;
+  }
   bar.replaceChildren(
     h("span", { class: "pro-tag" }, "Pro"),
     h("button", { type: "button", class: "btn pro-btn", id: "pro-return", onclick: () => openReturn() }, icon(ICON.ret), "Return"),
@@ -71,6 +90,13 @@ function setPro(on) {
     h("button", { type: "button", class: "btn pro-btn", id: "pro-orders", onclick: () => openOrders() }, icon(ICON.orders), "Orders", h("span", { class: "pro-count", id: "pro-order-count", hidden: true })));
   bar.hidden = false;
   refreshOrderCount().catch(() => {});
+}
+
+/** A solo business: the Marlon Pro terms, before any Pro feature opens. */
+function openProTerms() {
+  const s = sheet("Marlon Pro terms", null, "pro-terms-sheet");
+  s.body.append(termsScreen({ which: "pro", lead: "Marlon Pro is switched on for your business. Please read and accept the Marlon Pro terms to start using it.",
+    onAgree: async (at) => { await agreeTerms("pro", at); proOk = true; s.close(); setPro(isPro); toast("Marlon Pro is ready."); } }));
 }
 
 /** The number of pending orders, on the Orders button. */
@@ -344,7 +370,7 @@ const missingFrom = (found, list) => list.map((p) => (typeof p === "string" ? { 
 /** Photos taken offline: checked one by one once there's a connection. */
 let draining = false;
 export async function processShelfQueue() {
-  if (draining || !isPro || navigator.onLine === false) return;
+  if (draining || !isPro || !proOk || navigator.onLine === false) return;
   draining = true;
   try {
     let queue = (await settings.get(SHELF_QUEUE, [])) || [];

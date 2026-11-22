@@ -75,11 +75,20 @@ function apiStub(req, res, urlPath, pings, con, licenses, activations) {
       const l = licenses.get(body.key);
       activations.push({ path: urlPath, key: body.key, device: body.device });
       if (l.off) return reply(403, { ok: false, reason: "off", contact: con.contact });
-      if (l.phones.has(body.device)) return l.phones.get(body.device).off ? reply(403, { ok: false, reason: "off", contact: con.contact }) : reply(200, { ok: true });
+      const okReply = () => reply(200, { ok: true, termsAt: l.termsAt || null, proTermsAt: l.proTermsAt || null }); // (as the Worker: what the business agreed to)
+      if (l.phones.has(body.device)) return l.phones.get(body.device).off ? reply(403, { ok: false, reason: "off", contact: con.contact }) : okReply();
       if (urlPath === "/api/check") return reply(403, { ok: false, reason: "off", contact: con.contact });
       if ([...l.phones.values()].filter((d) => !d.off).length >= l.devices) return reply(403, { ok: false, reason: "full", contact: con.contact });
       l.phones.set(body.device, { off: false });
-      return reply(200, { ok: true });
+      return okReply();
+    }
+    // The customer agrees to the terms (the same as the Worker: kept per link, the first agreement stays).
+    if (urlPath === "/api/terms/agree" && req.method === "POST") {
+      const l = licenses.get(body.key);
+      if (!l || !l.phones.has(body.device)) return reply(403, { error: "off", reason: "off" });
+      const col = body.which === "pro" ? "proTermsAt" : "termsAt";
+      l[col] ||= typeof body.at === "string" ? body.at : new Date().toISOString();
+      return reply(200, { ok: true, termsAt: l.termsAt || null, proTermsAt: l.proTermsAt || null });
     }
     if (urlPath === "/api/contact") return reply(200, { contact: con.contact });
     if (urlPath === "/api/console/state") return reply(200, { claimed: Boolean(con.passcode) });

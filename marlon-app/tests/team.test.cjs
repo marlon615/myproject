@@ -13,7 +13,7 @@
 const { spawn, spawnSync, execFileSync } = require("child_process");
 const fs = require("fs"), os = require("os"), path = require("path");
 const { chromium, devices } = require("playwright");
-const { setUp } = require("./fixture.cjs");
+const { setUp, acceptBossTerms } = require("./fixture.cjs");
 
 const PORT = 8802, BASE = `http://localhost:${PORT}`;
 const APP = path.join(__dirname, ".."), OUT = path.join(__dirname, "output");
@@ -194,6 +194,7 @@ const markPaid = (page, store) => page.evaluate(async (s) => {
     await boss.fill("#boss-pass", "boss-secret-1");
     await boss.fill("#boss-pass2", "boss-secret-1");
     await boss.click("button[type=submit]");
+    await acceptBossTerms(boss);
     await boss.waitForSelector("#boss-reps");
     await boss.waitForTimeout(300);
     const today = localISO();

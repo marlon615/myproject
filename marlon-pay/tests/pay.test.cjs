@@ -379,10 +379,11 @@ const consoleStores = async (token) => (await (await fetch(`${MARLON}/api/consol
     const sunTry = await post(PAY, "/api/activate", { key: sun.payLink.split("k=")[1], device: "d".repeat(32) });
     check(sunTry.status === 403 && /switched off for this store/.test((await sunTry.json()).error), "a store switched off in the console can't be used");
 
-    const terms = await (await fetch(`${MARLON}/terms`)).text();
+    const terms = await (await fetch(`${MARLON}/marlon-pay-terms`)).text(), proTerms = await (await fetch(`${MARLON}/pro-terms`)).text(), marlonTerms = await (await fetch(`${MARLON}/terms`)).text();
     const paySec = terms.slice(terms.indexOf('id="marlon-pay"'), terms.indexOf("</section>", terms.indexOf('id="marlon-pay"')));
-    check(/id="marlon-pay"/.test(terms) && /one-time payment, with no monthly plan/.test(terms) && /the record is locked: nobody can change or delete it/.test(terms) && /Each store gets two links/.test(paySec) && !/staff/i.test(paySec) && /id="marlon-pro"/.test(terms) && /\$25<\/strong> \(US dollars\) per rep, per month/.test(terms),
-      "the terms page's Marlon Pay section describes the two links (no staff), and the Marlon Pro section is still there unchanged");
+    check(/id="marlon-pay"/.test(terms) && /one-time payment, with no monthly plan/.test(terms) && /the record is locked: nobody can change or delete it/.test(terms) && /Each store gets two links/.test(paySec) && !/staff/i.test(paySec)
+      && /id="marlon-pro"/.test(proTerms) && /\$25<\/strong> \(US dollars\) per rep, per month/.test(proTerms) && !/Marlon Pay/.test(marlonTerms),
+      "Marlon Pay's terms are on their own page and describe the two links (no staff); the Pro terms are on theirs; the Marlon terms don't include them");
 
     // ── From Marlon: the rep's invoice opens on the store pay device, filled in ────────────────────────────────
     const vUrl = await (async () => { const V0 = await nctx.newPage(); await V0.goto(`${MARLON}/v`); const u = await V0.evaluate(async () => (await import("/js/codec.js")).invoiceToUrl({ seller: "Coastline Foods", sellerPhone: "+1 876 555 0300", number: 42, date: new Date().toISOString().slice(0, 10), store: "Hill Top Grocery",

@@ -7,7 +7,7 @@ import { setupPro } from "./pro.js";
 import { startCatalogSync } from "./catalog.js";
 import { runSetup } from "./setup.js";
 import { track } from "./usage.js";
-import { ensureAccess } from "./license.js";
+import { ensureAccess, ensureTerms } from "./license.js";
 import { startTeamSync, syncNow } from "./team.js";
 import {
   business, setBusiness, UNITS, UNIT_NAMES, debounce, defaultUnitFor, fillUsualPrice, h, invoiceNo, itemsMissingPrice, lineTotal, money,
@@ -88,6 +88,8 @@ async function start() {
   if (!access.ok) { blockApp(); signalReady(); return; }
   document.addEventListener("app:blocked", blockApp); // switched off by the maker while open
   isRep = Boolean(access.team);
+  // A solo business agrees to the Marlon terms once, before Marlon opens (a team's boss agrees in the boss dashboard).
+  if (!access.team) { el.main.hidden = true; signalReady(); await ensureTerms(el.gate); el.main.hidden = false; }
   if (isRep) document.getElementById("owner-link").hidden = true; // reps don't get the dashboard button
   // A new phone: the business sets itself up first (company, address, phone, products and prices).
   let me = await profile.get();

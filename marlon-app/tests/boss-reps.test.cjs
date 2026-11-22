@@ -9,7 +9,7 @@
 const { spawn, spawnSync } = require("child_process");
 const fs = require("fs"), os = require("os"), path = require("path");
 const { chromium } = require("playwright");
-const { setUp } = require("./fixture.cjs");
+const { setUp, acceptBossTerms } = require("./fixture.cjs");
 
 const PORT = 8804, BASE = `http://localhost:${PORT}`;
 const APP = path.join(__dirname, ".."), OUT = path.join(__dirname, "output");
@@ -65,6 +65,7 @@ async function invoice(page, store, product, qty, price) {
     await boss.fill("#boss-pass", "boss-secret-1");
     await boss.fill("#boss-pass2", "boss-secret-1");
     await boss.click("button[type=submit]");
+    await acceptBossTerms(boss);
     await boss.waitForSelector("#boss-team");
     check(/0 of 2 rep places in use/.test(await boss.textContent("#boss-places")) && await boss.locator(".boss-add-rep").isEnabled(), "the boss dashboard has 'Add rep': 0 of the 2 places the company paid for in use");
     const addRep = async (name, sel = ".boss-add-rep") => {

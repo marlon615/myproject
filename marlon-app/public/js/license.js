@@ -12,6 +12,11 @@
  * Marlon Pro: the server's answer also says whether the company has Pro ({ pro }). It's remembered on the phone, so
  * Pro features keep working offline; when it changes (the maker switched Pro on or off) "license:pro" is dispatched.
  *
+ * Terms: a solo business agrees to the Marlon terms before Marlon opens (ensureTerms), and to the Marlon Pro terms
+ * once Pro is on, before any Pro feature opens (pro.js / dashboard.js call agreeTerms). A team's boss agrees for the
+ * company in the boss dashboard; its reps' phones learn it from the server ({ termsAt, proTermsAt }, kept here).
+ * Agreeing offline is kept on the phone and sent with the next check ("license:terms" is dispatched on any change).
+ *
  * Phones in the browser see an install page first (the personal link travels with the installed app):
  *   iPhone:  a home-screen app has its own storage, separate from Safari, so activating in Safari would use two
  *            places; the home-screen app activates (or "use it here" in Safari, which takes a place).
@@ -20,6 +25,7 @@
  */
 import { eraseEverything, exportBackup, settings } from "./db.js";
 import { h } from "./util.js";
+import { termsScreen } from "./terms.js";
 
 const KEY = /^[0-9a-f]{32}$/;
 const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -110,7 +116,8 @@ async function activate(key) {
     return show("offline", "", () => location.reload());
   }
   if (r.ok) {
-    await settings.set("license", { key, device, state: "on", team: Boolean(r.team), company: r.company || "", repName: r.repName || "", pro: Boolean(r.pro), at: new Date().toISOString() });
+    await settings.set("license", { key, device, state: "on", team: Boolean(r.team), company: r.company || "", repName: r.repName || "", pro: Boolean(r.pro),
+      termsAt: r.termsAt || null, proTermsAt: r.proTermsAt || null, at: new Date().toISOString() });
     cleanUrl();
     return { ok: true, activated: true, team: Boolean(r.team), company: r.company || "", repName: r.repName || "", pro: Boolean(r.pro) };
   }
@@ -123,7 +130,7 @@ async function recheckOff(saved) {
   try {
     const r = await call("/api/check", { key: saved.key, device: saved.device });
     if (r.ok) {
-      await settings.set("license", { ...saved, state: "on", team: Boolean(r.team), pro: Boolean(r.pro) });
+      await settings.set("license", { ...saved, state: "on", team: Boolean(r.team), pro: Boolean(r.pro), termsAt: r.termsAt || saved.termsAt || null, proTermsAt: r.proTermsAt || saved.proTermsAt || null });
       cleanUrl();
       return { ok: true, team: Boolean(r.team), pro: Boolean(r.pro) };
     }
@@ -141,6 +148,8 @@ function checkLater(saved) {
         const pro = Boolean(r.pro), proChanged = pro !== Boolean(saved.pro);
         if (Boolean(r.team) !== Boolean(saved.team) || proChanged) { saved = { ...saved, team: Boolean(r.team), pro }; await settings.set("license", saved); }
         if (proChanged) document.dispatchEvent(new CustomEvent("license:pro", { detail: { pro } }));
+        await mergeTerms(r);
+        await sendPendingTerms();
         return;
       }
       if (r.reason === undefined) return;
@@ -152,6 +161,62 @@ function checkLater(saved) {
   };
   run();
   window.addEventListener("online", run);
+}
+
+// ── Terms ─────────────────────────────────────────────────────────────────────────────────────────────────────
+const lic = () => settings.get("license", null);
+/** Has this phone's company agreed (or has this phone agreed and is waiting to send it)? which: "marlon" | "pro" */
+export function termsAgreed(l, which) {
+  if (!l) return false;
+  return which === "pro" ? Boolean(l.proTermsAt || l.proTermsPending) : Boolean(l.termsAt || l.termsPending);
+}
+/** What the server says the company agreed to: kept on the phone, and "license:terms" if that changed. */
+async function mergeTerms(r) {
+  const l = await lic();
+  if (!l) return;
+  const next = { ...l, termsAt: r.termsAt || l.termsAt || null, proTermsAt: r.proTermsAt || l.proTermsAt || null };
+  if (next.termsAt) next.termsPending = null;
+  if (next.proTermsAt) next.proTermsPending = null;
+  if (next.termsAt === l.termsAt && next.proTermsAt === l.proTermsAt && next.termsPending === l.termsPending && next.proTermsPending === l.proTermsPending) return;
+  await settings.set("license", next);
+  document.dispatchEvent(new CustomEvent("license:terms", { detail: next }));
+}
+async function postAgree(l, which, at) {
+  const r = await call("/api/terms/agree", { key: l.key, device: l.device, which, at });
+  if (r.termsAt !== undefined || r.proTermsAt !== undefined) await mergeTerms(r);
+  return r;
+}
+/** Agreements made offline, sent once there's a connection. */
+async function sendPendingTerms() {
+  const l = await lic();
+  if (!l) return;
+  for (const [which, at] of [["marlon", l.termsPending], ["pro", l.proTermsPending]]) if (at) { try { await postAgree(l, which, at); } catch { /* still offline */ } }
+}
+// Back online: send any agreement made offline (also on a phone activated in this session, before its first check).
+window.addEventListener("online", () => { sendPendingTerms().catch(() => {}); });
+
+/** The customer tapped "I agree": saved on the phone at once, and sent to the server (now, or when online). */
+export async function agreeTerms(which, at) {
+  const l = await lic();
+  if (!l) throw new Error("This phone isn't set up yet.");
+  const next = { ...l, [which === "pro" ? "proTermsPending" : "termsPending"]: at };
+  await settings.set("license", next);
+  try { await postAgree(next, which, at); } catch { /* offline: sent with the next check */ }
+  document.dispatchEvent(new CustomEvent("license:terms", { detail: await lic() }));
+}
+/** A solo business: the Marlon terms, agreed once, before Marlon opens (a team's reps never see this: their boss agrees). */
+export async function ensureTerms(container) {
+  const l = await lic();
+  if (!l || l.team || termsAgreed(l, "marlon")) return;
+  await new Promise((resolve) => {
+    const done = () => { document.removeEventListener("license:terms", onChange); container.hidden = true; container.replaceChildren(); resolve(); };
+    const onChange = (e) => { if (termsAgreed(e.detail, "marlon")) done(); };
+    document.addEventListener("license:terms", onChange);
+    container.replaceChildren(termsScreen({ which: "marlon", lead: "Before you start, please read the Marlon terms and conditions. You agree once, for your business.",
+      onAgree: async (at) => { await agreeTerms("marlon", at); done(); } }));
+    container.hidden = false;
+    window.scrollTo(0, 0);
+  });
 }
 
 const TEXT = {

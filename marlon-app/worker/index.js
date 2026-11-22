@@ -54,10 +54,15 @@
  *   POST /api/pro/products/photo  … + { productId, image (512 px JPEG, base64), thumb (small JPEG, base64) } → { photo }
  *   POST /api/pro/products/photo-delete … + { productId, photoId }
  *   POST /api/pro/products/photo-get    … + { photoId } → { image }
+ *   POST /api/terms/agree         { key, device, which: "marlon"|"pro", at } → { termsAt, proTermsAt }   a solo business agrees
+ *   POST /api/boss/terms-agree    (boss Bearer) { which, at } → the same   a team's boss agrees for the company
+ *                                (activate/check, boss data and the console's buyers all say { termsAt, proTermsAt })
  *   POST /api/pro/products/seed   { key, device, products: [{ name, price, unit }] }  a solo phone's own list, once, while
  *                                the company has no saved products yet
  */
 import { DurableObject } from "cloudflare:workers";
+// The versions of the terms a customer agrees to (the "Last updated" date on /terms and /pro-terms).
+const TERMS_VERSION = "2026-11-22", PRO_TERMS_VERSION = "2026-11-22";
 import { FILES, RULES } from "./assets.generated.js";
 import { withTotals, normalizeUnit } from "../public/js/util.js";
 import { newVapidKeys, pushEndpointOk, sendPush } from "./webpush.js";
@@ -256,6 +261,11 @@ export class Stats extends DurableObject {
     addColumn("buyers", "pro_reps", "INTEGER"); // how many reps Pro is billed for (asked when Pro is switched on)
     addColumn("buyers", "phone", "TEXT NOT NULL DEFAULT ''"); // the buyer's phone (with country code), for WhatsApp
     addColumn("buyers", "email", "TEXT NOT NULL DEFAULT ''");
+    // When the customer agreed to the Marlon terms and (once Pro was on) the Marlon Pro terms, and which version.
+    addColumn("buyers", "terms_at", "TEXT");
+    addColumn("buyers", "terms_version", "TEXT");
+    addColumn("buyers", "pro_terms_at", "TEXT");
+    addColumn("buyers", "pro_terms_version", "TEXT");
     // Pro payment notices the maker sent (or can send again): the exact price at that moment, kept for good.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS pro_notices (id TEXT PRIMARY KEY, buyer TEXT NOT NULL, created TEXT NOT NULL, start_date TEXT NOT NULL, data TEXT NOT NULL)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS team_credits (buyer TEXT NOT NULL, device TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL,
@@ -529,7 +539,7 @@ export class Stats extends DurableObject {
       .map((r) => ({ n: r.n, key: r.key, name: r.name || "", phone: all.find((d) => d.slotKey === r.key && !d.released) || null,
         used: all.some((d) => d.slotKey === r.key) }));
     const devices = all.filter((d) => d.role !== "boss"), bosses = all.filter((d) => d.role === "boss");
-    return { id: b.id, name: b.name, kind: b.kind || "solo", devices: b.devices, amountCents: b.amount_cents, created: b.created, off: Boolean(b.off), phone: b.phone || "", email: b.email || "",
+    return { id: b.id, name: b.name, kind: b.kind || "solo", devices: b.devices, termsAt: b.terms_at || null, proTermsAt: b.pro_terms_at || null, amountCents: b.amount_cents, created: b.created, off: Boolean(b.off), phone: b.phone || "", email: b.email || "",
       phones: devices, active: devices.filter((d) => !d.off).length, bossKey: b.boss_key || null, bossPhones: bosses, bossPlaces: BOSS_PLACES, slots,
       invoices: b.kind === "team" ? this.sql.exec("SELECT COUNT(*) AS n FROM team_invoices WHERE buyer = ?", id).toArray()[0].n : 0,
       productCount: this.sql.exec("SELECT COUNT(*) AS n FROM company_products WHERE buyer = ?", id).toArray()[0].n,
@@ -552,6 +562,32 @@ export class Stats extends DurableObject {
     // Switched on just now: a payment notice with the price agreed, kept in the company's record.
     const notice = pro && !b.pro ? this.proNotice(id, startDate) : null;
     return { buyer: this.#buyer(id), notice };
+  }
+
+  /** The customer agreed to the Marlon terms ("marlon") or the Marlon Pro terms ("pro"). The first agreement to a version
+   *  is kept (agreeing again changes nothing). `at` is when they tapped "I agree" (a phone may have been offline then). */
+  #agree(b, which, at) {
+    if (which === "pro" && !b.pro) return { error: "notpro" };
+    const col = which === "pro" ? "pro_terms" : "terms";
+    const version = which === "pro" ? PRO_TERMS_VERSION : TERMS_VERSION;
+    const cur = this.sql.exec(`SELECT ${col}_at AS at, ${col}_version AS v FROM buyers WHERE id = ?`, b.id).toArray()[0];
+    if (!cur.at || cur.v !== version) this.sql.exec(`UPDATE buyers SET ${col}_at = ?, ${col}_version = ? WHERE id = ?`, at, version, b.id);
+    const after = this.#buyer(b.id);
+    return { ok: true, termsAt: after.termsAt, proTermsAt: after.proTermsAt };
+  }
+  /** A solo business's phone agrees (a team's reps don't: their boss agrees for the company, in the boss dashboard). */
+  agreeTerms(key, device, which, at) {
+    const b = this.#activePhone(key, device);
+    if (!b) return { error: "off" };
+    if (b.kind === "team") return { error: "boss" };
+    return this.#agree(b, which, at);
+  }
+  bossAgreeTerms(token, which, at) {
+    const s = this.sql.exec("SELECT buyer, device FROM boss_sessions WHERE token = ? AND expires > ?", token, Date.now()).toArray()[0];
+    if (!s) return { error: "signin" };
+    const b = this.#buyer(s.buyer);
+    if (!this.#bossDeviceOk(b, s.device)) return { error: "off" };
+    return this.#agree(b, which, at);
   }
 
   /** The customer's name (already checked). */
@@ -584,6 +620,7 @@ export class Stats extends DurableObject {
     const b = this.#activePhone(key, device);
     if (!b) return { error: "off" };
     if (!b.pro) return { error: "notpro" };
+    if (!b.proTermsAt) return { error: "proterms", team: b.kind === "team" };
     const list = this.#products(b.id);
     if (!list.length) return { error: "noproducts", team: b.kind === "team" };
     // "Today" is the phone's own date (so the limit resets at the rep's midnight), if it's within a day of the server's.
@@ -773,7 +810,7 @@ export class Stats extends DurableObject {
     if (d) {
       if (d.off) return { ok: false, reason: "off" };
       this.sql.exec("UPDATE buyer_devices SET last_at = ? WHERE buyer = ? AND device = ?", now, id, device);
-      return { ok: true, team: b.kind === "team", company: b.kind === "team" ? b.name : "", pro: b.pro };
+      return { ok: true, team: b.kind === "team", company: b.kind === "team" ? b.name : "", pro: b.pro, termsAt: b.termsAt, proTermsAt: b.proTermsAt };
     }
     if (onlyKnown) return { ok: false, reason: "off" };
     // A rep's personal link belongs to the first phone that opened it: any other phone is turned away.
@@ -782,7 +819,7 @@ export class Stats extends DurableObject {
     if (b.active >= b.devices) return { ok: false, reason: "full" };
     const slotName = slot ? b.slots.find((x) => x.key === slot)?.name || "" : "";
     this.sql.exec("INSERT INTO buyer_devices (buyer, device, label, first_at, last_at, slot_key, boss_name) VALUES (?, ?, ?, ?, ?, ?, ?)", id, device, label, now, now, slot, slotName);
-    return { ok: true, team: b.kind === "team", company: b.kind === "team" ? b.name : "", repName: slotName, pro: b.pro };
+    return { ok: true, team: b.kind === "team", company: b.kind === "team" ? b.name : "", repName: slotName, pro: b.pro, termsAt: b.termsAt, proTermsAt: b.proTermsAt };
   }
 
   /** What a link is, without using it up (shown before switching a phone to it). */
@@ -936,7 +973,7 @@ export class Stats extends DurableObject {
       .map((r) => ({ ...JSON.parse(r.data), rep: r.device, receivedAt: r.updated }));
     const credits = b.pro ? this.sql.exec("SELECT device, data, updated FROM team_credits WHERE buyer = ?", b.id).toArray()
       .map((r) => ({ ...JSON.parse(r.data), rep: r.device, receivedAt: r.updated })) : [];
-    return { company: b.name, places: b.devices, slots: this.#bossSlots(b), pro: b.pro, credits, orders,
+    return { company: b.name, places: b.devices, slots: this.#bossSlots(b), pro: b.pro, termsAt: b.termsAt, proTermsAt: b.proTermsAt, credits, orders,
       reps: b.phones.map((d, i) => ({ device: d.device, name: d.repName || `Rep ${i + 1}`, label: d.label, off: d.off, lastSeen: d.lastAt })), invoices };
   }
 
@@ -1065,7 +1102,29 @@ async function api(request, env, path) {
     const device = typeof body.device === "string" && /^[0-9a-f]{32}$/.test(body.device) ? body.device : null;
     if (!key || !device) return json({ ok: false, reason: "unknown", contact: await stub.contact() }, 403);
     const r = await stub.activate(key, device, deviceLabel(request.headers.get("User-Agent") || ""), { onlyKnown: path === "/api/check" });
-    return r.ok ? json({ ok: true, team: Boolean(r.team), company: r.company || "", repName: r.repName || "", pro: Boolean(r.pro) }) : json({ ok: false, reason: r.reason, contact: await stub.contact() }, 403);
+    return r.ok ? json({ ok: true, team: Boolean(r.team), company: r.company || "", repName: r.repName || "", pro: Boolean(r.pro), termsAt: r.termsAt || null, proTermsAt: r.proTermsAt || null }) : json({ ok: false, reason: r.reason, contact: await stub.contact() }, 403);
+  }
+  // The customer agrees to the Marlon terms or the Marlon Pro terms (a solo phone here; a team's boss below).
+  if ((path === "/api/terms/agree" || path === "/api/boss/terms-agree") && request.method === "POST") {
+    let body;
+    try { body = await readJson(request, 1000); } catch { return json({ error: "bad request" }, 400); }
+    const which = body.which === "pro" ? "pro" : body.which === "marlon" ? "marlon" : null;
+    if (!which) return json({ error: "bad request" }, 400);
+    // When they tapped "I agree": the phone's time if it's within the last 30 days (it may have been offline), else now.
+    const now = Date.now(), t = Date.parse(typeof body.at === "string" ? body.at : "");
+    const at = Number.isFinite(t) && t <= now + 5 * 60000 && t >= now - 30 * 864e5 ? new Date(Math.min(t, now)).toISOString() : new Date(now).toISOString();
+    let r;
+    if (path === "/api/terms/agree") {
+      const key = typeof body.key === "string" && /^[0-9a-f]{32}$/.test(body.key) ? body.key : null;
+      const device = typeof body.device === "string" && /^[0-9a-f]{32}$/.test(body.device) ? body.device : null;
+      if (!key || !device) return json({ error: "bad request" }, 400);
+      r = await stub.agreeTerms(key, device, which, at);
+    } else r = await stub.bossAgreeTerms((request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, ""), which, at);
+    if (r.error === "signin") return json({ error: "Please enter your passcode again." }, 401);
+    if (r.error === "off") return json({ error: "This phone's access has been switched off.", reason: "off" }, 403);
+    if (r.error === "boss") return json({ error: "Your boss accepts the terms for your company, in the boss dashboard." }, 403);
+    if (r.error === "notpro") return json({ error: "Marlon Pro isn't on for your company." }, 409);
+    return json(r);
   }
   if (path === "/api/contact" && request.method === "GET") return json({ contact: await stub.contact() });
   if (path === "/api/link-info" && request.method === "POST") {
@@ -1183,6 +1242,7 @@ async function api(request, env, path) {
     const allow = await stub.shelfAllow(key, device, typeof body.today === "string" ? body.today : null);
     if (allow.error === "off") return json({ error: "This phone is switched off.", contact: await stub.contact() }, 403);
     if (allow.error === "notpro") return json({ error: "Shelf photo is part of Marlon Pro. Ask the seller to switch Pro on for your company." }, 403);
+    if (allow.error === "proterms") return json({ error: allow.team ? "Marlon Pro opens once your boss accepts the Marlon Pro terms in the boss dashboard." : "Accept the Marlon Pro terms first (tap Pro on the invoice screen)." }, 403);
     if (allow.error === "noproducts") return json({ error: allow.team ? "Your boss needs to add your company's products in My Products first." : "Add your products in My Products first (dashboard → Pro), so Marlon knows what to look for." }, 400);
     if (allow.error === "daily") return json({ error: `You've reached today's ${SHELF_REP_DAILY} shelf checks. More are available tomorrow.` }, 429);
     const r = await shelfCount(env, { image, mime, products: allow.products, refs: allow.refs });

@@ -9,7 +9,7 @@
 const { spawn, spawnSync } = require("child_process");
 const fs = require("fs"), os = require("os"), path = require("path");
 const { chromium } = require("playwright");
-const { setUp } = require("./fixture.cjs");
+const { setUp, acceptBossTerms } = require("./fixture.cjs");
 
 const PORT = 8805, BASE = `http://localhost:${PORT}`;
 const APP = path.join(__dirname, ".."), OUT = path.join(__dirname, "output");
@@ -62,6 +62,7 @@ function startWorker(stateDir) {
     const bctx = await browser.newContext({ ...PHONE }); const B = await bctx.newPage();
     await B.goto(team.bossLink);
     await B.fill("#boss-pass", "boss-secret-1"); await B.fill("#boss-pass2", "boss-secret-1"); await B.click("button[type=submit]");
+    await acceptBossTerms(B);
     await B.waitForSelector(".boss-inv");
     check(true, "the test team has a rep phone, an invoice on the server and a signed-in boss");
 

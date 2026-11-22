@@ -10,7 +10,7 @@
  */
 const { chromium } = require("playwright");
 const { start } = require("./serve.cjs");
-const { BUSINESS, setUp, appUrl } = require("./fixture.cjs");
+const { BUSINESS, setUp, appUrl, acceptTerms } = require("./fixture.cjs");
 const fs = require("fs"), path = require("path");
 
 const PORT = 8798, OUT = path.join(__dirname, "output"), PUBLIC = path.join(__dirname, "..", "public");
@@ -31,7 +31,11 @@ const dbCount = (page, store) => page.evaluate((s) => new Promise((ok) => {
   const OWNER = /delivery invoices|marlon williams|\bwilliams\b|beetroot|cucumber|pumpkin|green juice|bammy|juicify|callaloo|grapefruit|hot pepper|\bokra\b|\blimes?\b|\blemons?\b|sarah supermarket|wellington|rose hall|brownstone/i;
   const files = (function walk(d) { return fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]); })(PUBLIC)
     .filter((f) => /\.(html|js|css|json|webmanifest|svg|txt)$/.test(f) || path.basename(f) === "_headers");
-  const hits = files.flatMap((f) => (fs.readFileSync(f, "utf8").match(new RegExp(OWNER.source, "gi")) || []).map((m) => `${path.relative(PUBLIC, f)}: ${m}`));
+  // The terms pages name the provider, "M. D. Williams Enterprise" (a business name, also public on the website); only
+  // that exact name, only on those pages, is allowed. Everything else is checked as before.
+  const LEGAL = /M\. D\. Williams Enterprise/g, TERMS_PAGES = new Set(["terms.html", "pro-terms.html", "marlon-pay-terms.html"]);
+  const textOf = (f) => { const t = fs.readFileSync(f, "utf8"); return TERMS_PAGES.has(path.relative(PUBLIC, f)) ? t.replace(LEGAL, "") : t; };
+  const hits = files.flatMap((f) => (textOf(f).match(new RegExp(OWNER.source, "gi")) || []).map((m) => `${path.relative(PUBLIC, f)}: ${m}`));
   check(files.length > 20 && hits.length === 0, `no owner name, products, customers, addresses or 'Delivery Invoices' in any of the ${files.length} shipped files`, hits.slice(0, 8).join(" | "));
   const util = await import(path.join(PUBLIC, "js", "util.js"));
   check(Array.isArray(util.DEFAULT_PRODUCTS) && util.DEFAULT_PRODUCTS.length === 0 && util.business.name === "" && !("SELLER" in util), "no built-in products and no built-in business");
@@ -63,6 +67,7 @@ const dbCount = (page, store) => page.evaluate((s) => new Promise((ok) => {
     await page.waitForSelector("#splash", { state: "detached", timeout: 9000 });
     const gone = await page.evaluate(() => performance.now());
     check(gone <= 2200, "…and goes into the app quickly", `${gone.toFixed(0)}ms after opening`);
+    check(await acceptTerms(page), "a new solo phone shows the Marlon terms to agree to first");
     check(await page.locator("#setup-name").isVisible() && await page.locator("#invoice-screen").isHidden(), "…then the setup screen (not a blank page, not someone else's invoice)");
     check(await page.title() === "Marlon", "the page is just 'Marlon' until the business names itself", await page.title());
     check(await dbCount(page, "products") === 0 && await dbCount(page, "invoices") === 0, "starts completely blank: no products, no invoices");

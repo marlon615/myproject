@@ -51,6 +51,8 @@ const PRECACHE = [
   "/js/pro-report.js",
   "/js/pricing.js",
   "/terms",
+  "/pro-terms",
+  "/js/terms.js",
   "/boss",
   "/js/boss.js",
   "/js/ink-script.js",

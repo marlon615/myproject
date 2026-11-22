@@ -77,7 +77,7 @@ export function noticeText(n) {
     ...noticeLines(n).map(([a, v]) => `• ${a}: ${v}`),
     `Monthly total: ${usd(p.netCents)}`,
     "",
-    "Terms: " + (n.termsUrl || "/terms"),
+    "Marlon Pro terms: " + (n.termsUrl || "/pro-terms"),
   ].join("\n");
 }
 
