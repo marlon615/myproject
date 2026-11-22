@@ -10,6 +10,8 @@ import { SIGNATURES } from "./demo-signatures.js";
 export const DEMO_OWNER_KEY = "de30de30de30de30de30de30de30de30"; // the Demo Owner link
 export const DEMO_PAY_KEY = "de31de31de31de31de31de31de31de31";   // the Demo Store Pay link
 export const DEMO_STORE_ID = "demostore";
+// Change this whenever the sample data changes: the demo then reloads it at once (not only at the next nightly reset).
+export const DEMO_SEED_VERSION = "2026-11-22b";
 export const DEMO_DAILY_PAYMENTS = 300;   // visitors' payments a day, at most (then "the demo is full for today")
 export const DEMO_MAX_SUPPLIERS = 150;    // suppliers in all, at most (visitors can add a few)
 

@@ -32,7 +32,7 @@
  */
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { FILES, RULES } from "./assets.generated.js";
-import { DEMO_DAILY_PAYMENTS, DEMO_MAX_SUPPLIERS, DEMO_OWNER_KEY, DEMO_PAY_KEY, DEMO_STORE_ID, demoSeed, lastReset } from "./demo.js";
+import { DEMO_DAILY_PAYMENTS, DEMO_MAX_SUPPLIERS, DEMO_OWNER_KEY, DEMO_PAY_KEY, DEMO_SEED_VERSION, DEMO_STORE_ID, demoSeed, lastReset } from "./demo.js";
 
 const hex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
 const randomHex = (n) => hex(crypto.getRandomValues(new Uint8Array(n)));
@@ -153,7 +153,7 @@ export class PayHub extends DurableObject {
   /** Puts the demo back to its sample data if it hasn't been since the last 2 AM Jamaica time (the nightly reset). */
   async demoEnsure(now = Date.now()) {
     const epoch = this.#kv("demo_epoch");
-    if (!epoch || Date.parse(epoch) < lastReset(now)) await this.demoReset(now);
+    if (!epoch || Date.parse(epoch) < lastReset(now) || this.#kv("demo_seed") !== DEMO_SEED_VERSION) await this.demoReset(now);
   }
   async demoReset(now = Date.now()) {
     if (this.sql.exec("SELECT COUNT(*) AS n FROM stores WHERE demo = 0").toArray()[0].n) throw new Error("not the demo store"); // never in a real one
@@ -169,6 +169,7 @@ export class PayHub extends DurableObject {
     }
     // A new stamp each reset (demo devices clear their own copy when it changes).
     this.sql.exec("INSERT INTO kv (k, v) VALUES ('demo_epoch', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", new Date(now).toISOString());
+    this.sql.exec("INSERT INTO kv (k, v) VALUES ('demo_seed', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", DEMO_SEED_VERSION);
     return { ok: true, suppliers: suppliers.length, payouts: payouts.length };
   }
 
