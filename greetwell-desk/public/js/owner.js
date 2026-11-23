@@ -1,4 +1,4 @@
-// The owner's private console: every church, its calls, minutes, plan, payment status and an on/off switch.
+// The owner's private console: every church, its calls and extra calls, plan, PayPal payment status and an on/off switch.
 import { $, $$, api, esc, form, toast, ago, dur, money } from "./common.js";
 
 const ov = $("#ov");
@@ -18,19 +18,29 @@ async function start() {
 
 async function dashboard() {
   $("#out").hidden = false;
-  const { churches, services } = await api("/api/owner/churches");
+  const [{ churches, services, extraCallCents }, { overages }] = await Promise.all([api("/api/owner/churches"), api("/api/owner/overages")]);
   const paying = churches.filter((c) => c.status === "active"), trial = churches.filter((c) => c.status === "trialing");
-  const mrr = paying.reduce((s, c) => s + c.priceCents, 0), minutes = churches.reduce((s, c) => s + c.minutes, 0), calls = churches.reduce((s, c) => s + c.calls, 0);
-  const missing = Object.entries({ "Telnyx calls": services.telnyx, "Telnyx texting": services.texting, "Stripe": services.stripe, "Stripe prices": services.prices, "Email (Resend)": services.email, "AI (Anthropic)": services.ai }).filter(([, ok]) => !ok).map(([k]) => k);
+  const mrr = paying.reduce((s, c) => s + c.priceCents, 0), calls = churches.reduce((s, c) => s + c.calls, 0);
+  const extraCalls = churches.reduce((s, c) => s + c.extra, 0), extraCents = churches.reduce((s, c) => s + c.extraCents, 0);
+  const missing = Object.entries({ "Telnyx calls": services.telnyx, "Telnyx texting": services.texting, "PayPal keys": services.paypal, "Email (Resend)": services.email, "AI (Anthropic)": services.ai }).filter(([, ok]) => !ok).map(([k]) => k);
+  const EXTRA = { paid: ["Charged", "ok"], added: ["On next PayPal payment", "brand"], pending: ["Billing", "warn"], failed: ["Failed", "urgent"], waived: ["Waived", ""] };
   ov.innerHTML = `<div class="pagehead"><h1 style="font-size:2rem;margin:0">All churches</h1><button class="btn ghost small" id="refresh">Refresh</button></div>
-    ${missing.length ? `<div class="notice"><b>Not connected yet:</b> ${missing.map(esc).join(", ")}. Add these keys in Cloudflare so calls, texts, payments and email work.</div>` : `<div class="okbox">All services connected.</div>`}
+    ${missing.length ? `<div class="notice"><b>Not connected yet:</b> ${missing.map(esc).join(", ")}. Add these keys in Cloudflare so calls, texts, payments and email work.</div>` : services.paypalPlans ? `<div class="okbox">All services connected.</div>` : ""}
+    ${services.paypal && !services.paypalPlans ? `<div class="card" id="pp-setup" style="margin-bottom:14px"><h3>Connect PayPal</h3><p class="small muted">One tap creates the Church and Growing Church plans in your PayPal account (each with the 14-day free trial) and connects PayPal's payment notices to Greetwell Desk.</p>
+      <div class="error" hidden></div><button class="btn" id="pp-go">Connect PayPal</button></div>` : ""}
     <div class="grid stats" style="margin-bottom:18px">
       <div class="card wide"><div class="tiny">Churches</div><div class="stat">${churches.length}</div><div class="small muted">${paying.length} paying · ${trial.length} on trial</div></div>
-      <div class="card"><div class="tiny">Monthly revenue (paying)</div><div class="stat">${money(mrr)}</div><div class="small muted">Before Stripe fees</div></div>
-      <div class="card"><div class="tiny">Minutes this month</div><div class="stat">${minutes.toLocaleString()}</div><div class="small muted">${calls} calls</div></div>
+      <div class="card"><div class="tiny">Monthly plans (paying)</div><div class="stat">${money(mrr)}</div><div class="small muted">Before PayPal fees</div></div>
+      <div class="card"><div class="tiny">Calls this month</div><div class="stat">${calls.toLocaleString()}</div><div class="small muted">All churches</div></div>
+      <div class="card wide" id="od-extra"><div class="tiny">Extra calls this month</div><div class="stat">${extraCalls.toLocaleString()}</div><div class="small muted">${money(extraCents)} to bill at ${money(extraCallCents)} each (free-trial extra calls not charged)</div></div>
     </div>
     <input type="search" id="q" placeholder="Search churches" aria-label="Search churches" style="margin-bottom:12px">
-    <div class="list" id="cl">${churches.length ? churches.map(row).join("") : `<div class="empty"><p>No churches yet.</p></div>`}</div>`;
+    <div class="list" id="cl">${churches.length ? churches.map((c) => row(c, extraCallCents)).join("") : `<div class="empty"><p>No churches yet.</p></div>`}</div>
+    <h2 style="margin-top:26px;font-size:1.4rem">Extra-call billing</h2>
+    <p class="small muted">Extra calls are billed through PayPal after each month ends: added to the church's PayPal balance, then charged. If the charge doesn't go through right away, PayPal collects it with the next monthly payment.</p>
+    <div class="list" id="ol">${overages.length ? overages.map((o) => { const [l, t] = EXTRA[o.status] || [o.status, ""]; return `<div class="item"><div class="body"><div class="title">${esc(o.name)} · ${esc(o.month)}<span class="pill ${t}">${esc(l)}</span></div>
+      <div class="sub">${o.extra} extra call${o.extra === 1 ? "" : "s"} · ${money(o.cents)}${o.error ? ` · ${esc(o.error)}` : ""}</div>
+      ${o.status === "failed" ? `<div class="row small" style="margin-top:6px"><button class="link" data-extra="retry" data-church="${o.church}" data-month="${o.month}">Try again</button><button class="link" data-extra="waive" data-church="${o.church}" data-month="${o.month}">Waive</button></div>` : ""}</div></div>`; }).join("") : `<div class="empty"><p>No extra-call charges yet.</p></div>`}</div>`;
   $("#refresh").addEventListener("click", dashboard);
   $("#q").addEventListener("input", (e) => { const q = e.target.value.toLowerCase(); $$("#cl .item").forEach((r) => (r.hidden = !r.dataset.s.includes(q))); });
   $$("[data-on]").forEach((sw) => sw.addEventListener("change", async () => {
@@ -40,15 +50,28 @@ async function dashboard() {
     catch (e) { sw.checked = !on; toast(e.message); }
   }));
   $$("[data-calls]").forEach((b) => b.addEventListener("click", () => showCalls(b.dataset.calls, b.dataset.name)));
+  $("#pp-go")?.addEventListener("click", async (e) => {
+    const err = $("#pp-setup .error"); err.hidden = true; e.target.disabled = true; e.target.textContent = "Connecting…";
+    try { const r = await api("/api/owner/paypal/setup", { method: "POST" }); if (r.error) throw new Error(r.error); toast("PayPal is connected"); dashboard(); }
+    catch (x) { err.textContent = x.message; err.hidden = false; e.target.disabled = false; e.target.textContent = "Connect PayPal"; }
+  });
+  $$("[data-extra]").forEach((b) => b.addEventListener("click", async () => {
+    if (b.dataset.extra === "waive" && !confirm("Waive these extra calls? The church won't be charged for them.")) return;
+    b.disabled = true;
+    try { await api(`/api/owner/churches/${b.dataset.church}/extra`, { method: "POST", body: { month: b.dataset.month, action: b.dataset.extra } }); toast(b.dataset.extra === "waive" ? "Waived" : "Tried again"); } catch (e) { toast(e.message); }
+    dashboard();
+  }));
   $$("[data-number]").forEach((b) => b.addEventListener("click", async () => { b.disabled = true; b.textContent = "Ordering…"; try { await api(`/api/owner/churches/${b.dataset.number}/number`, { method: "POST" }); } catch (e) { toast(e.message); } dashboard(); }));
 }
 
-function row(c) {
-  const [label, tone] = STATUS[c.status] || [c.status, "warn"], over = c.minutes > c.planMinutes;
+function row(c, extraCallCents) {
+  const [label, tone] = STATUS[c.status] || [c.status, "warn"], over = c.calls > c.planCalls;
   return `<div class="item" data-s="${esc(`${c.name} ${c.owner?.email || ""} ${c.owner?.name || ""} ${c.phone}`.toLowerCase())}">
     <div class="body"><div class="title">${esc(c.name || "(no name)")}<span class="pill ${tone}">${esc(label)}</span>${c.enabled ? "" : `<span class="pill urgent">Off</span>`}${c.urgentOpen ? `<span class="pill urgent">${c.urgentOpen} urgent open</span>` : ""}</div>
       <div class="sub">${esc(c.owner ? `${c.owner.name} · ${c.owner.email}` : "")}</div>
-      <div class="small muted" style="margin-top:4px">${esc(c.planName)} ${money(c.priceCents)}/mo · <b style="color:${over ? "var(--urgent)" : "inherit"}">${c.minutes.toLocaleString()} / ${c.planMinutes.toLocaleString()} min</b>${over ? " (over)" : ""} · ${c.calls} calls this month · ${c.totalCalls} total
+      <div class="small muted" style="margin-top:4px">${esc(c.planName)} ${money(c.priceCents)}/mo · <b class="od-usage" style="color:${over ? "var(--urgent)" : "inherit"}">${c.calls.toLocaleString()} of ${c.planCalls.toLocaleString()} calls</b> this month${c.extra ? ` · <b class="od-over">${c.extra} extra${c.extraCents ? ` = ${money(c.extraCents)}` : ""}${c.extraFree ? ` (${c.extraFree} free in trial)` : ""}</b>` : ""} · ${c.totalCalls} total
+        ${c.lastMonth.calls || c.lastMonth.billing ? ` · Last month ${c.lastMonth.calls} calls${c.lastMonth.extra ? `, ${c.lastMonth.extra} extra = ${money(c.lastMonth.cents)} (${esc(c.lastMonth.billing?.status || "to bill")})` : ""}` : ""}
+        · PayPal ${c.paypal ? "subscribed" : "not subscribed"}${c.billingError ? ` <span style="color:var(--urgent)">(${esc(c.billingError)})</span>` : ""}
         ${c.trialEnd && c.status === "trialing" ? ` · trial ends ${esc(new Date(c.trialEnd).toLocaleDateString())}` : ""}</div>
       <div class="small muted">${c.phone ? `Number ${esc(c.phone)}` : c.numberStatus === "failed" ? `<span style="color:var(--urgent)">Number failed: ${esc(c.numberError || "")}</span>` : `No number (${esc(c.numberStatus)})`}
         · Terms agreed ${c.termsAt ? esc(new Date(c.termsAt).toLocaleDateString()) : "—"} · Joined ${esc(new Date(c.created).toLocaleDateString())}${c.lastCall ? ` · Last call ${esc(ago(c.lastCall))}` : ""}</div>

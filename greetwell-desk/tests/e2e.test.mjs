@@ -1,5 +1,5 @@
 // Greetwell Desk end-to-end test. Runs the real Worker with `wrangler dev` (fresh local storage) against stand-in servers for
-// Telnyx (calls, texts, numbers, recordings), Stripe, Resend and the Claude API, with properly signed webhooks.
+// Telnyx (calls, texts, numbers, recordings), PayPal, Resend and the Claude API, with properly signed webhooks.
 // Covers sign-up and terms, church details, billing and the free trial, number ordering, full simulated phone calls
 // (questions, urgent call, prayer request, meeting booking, goodbye, summary text + email), recordings, the owner
 // console and its on/off switch, privacy between churches, and every screen at iPhone size (Chromium emulation).
@@ -26,8 +26,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, ms = 8000) { const end = Date.now() + ms; while (Date.now() < end) { const v = await fn(); if (v) return v; await sleep(100); } return fn(); }
 
 // ── Stand-ins ──────────────────────────────────────────────────────────────────────────────────────────────────
-const log = { actions: [], sms: [], orders: [], checkouts: [], portals: [], emails: [], ai: [], recDeleted: [] };
-const sub = { id: "sub_test_1", status: "trialing", customer: "cus_test_1", metadata: {}, items: { data: [{ price: { id: "price_church_test" } }] }, trial_end: Math.floor(Date.now() / 1000) + 14 * 86400 };
+const log = { actions: [], sms: [], orders: [], emails: [], ai: [], recDeleted: [], pp: [] };
+// The PayPal subscription as PayPal would report it (the test changes it as the story goes on).
+const DAY = 864e5;
+const trialCycles = (done) => [{ tenure_type: "TRIAL", sequence: 1, cycles_completed: done ? 1 : 0, cycles_remaining: done ? 0 : 1, total_cycles: 1 },
+  { tenure_type: "REGULAR", sequence: 2, cycles_completed: done ? 1 : 0, cycles_remaining: 0, total_cycles: 0 }];
+const ppSub = { id: "I-SUB1", status: "APPROVAL_PENDING", plan_id: "", custom_id: "", start_time: new Date().toISOString(),
+  billing_info: { outstanding_balance: { currency_code: "USD", value: "0.00" }, cycle_executions: trialCycles(false), next_billing_time: new Date(Date.now() + 14 * DAY).toISOString(), failed_payments_count: 0 } };
+let ppPlanN = 0, ppCaptureFail = false;
+const ppLog = (kind, path, body) => log.pp.push({ kind, path, body: JSON.parse(JSON.stringify(body ?? null)) });
+const ppOf = (kind) => log.pp.filter((x) => x.kind === kind);
 const AUDIO = Buffer.alloc(4000, 7);
 
 function brain(req) {
@@ -74,9 +82,39 @@ const stand = http.createServer(async (req, res) => {
     if (r) { const s = Number(r[1]), e = r[2] ? Number(r[2]) : AUDIO.length - 1; res.writeHead(206, { "Content-Type": "audio/mpeg", "Content-Range": `bytes ${s}-${e}/${AUDIO.length}`, "Content-Length": e - s + 1 }); return res.end(AUDIO.subarray(s, e + 1)); }
     res.writeHead(200, { "Content-Type": "audio/mpeg", "Content-Length": AUDIO.length }); return res.end(AUDIO);
   }
-  if (p === "/stripe/checkout/sessions") { log.checkouts.push(new URLSearchParams(raw)); return send(200, { id: "cs_test_1", url: "https://checkout.stripe.com/c/pay/cs_test_1" }); }
-  if (p === "/stripe/billing_portal/sessions") { log.portals.push(new URLSearchParams(raw)); return send(200, { url: "https://billing.stripe.com/p/session/test" }); }
-  if (p === `/stripe/subscriptions/${sub.id}`) return send(200, sub);
+  if (p.startsWith("/paypal/")) {
+    const q = p.slice(7), b = jsonBody(), m2 = req.method;
+    if (q === "/v1/oauth2/token") {
+      const ok = req.headers.authorization === `Basic ${Buffer.from("pp-client-test:pp-secret-test").toString("base64")}` && raw === "grant_type=client_credentials";
+      return ok ? send(200, { access_token: "A21-test-token", token_type: "Bearer", expires_in: 32400 }) : send(401, { error: "invalid_client" });
+    }
+    if (req.headers.authorization !== "Bearer A21-test-token") return send(401, { name: "AUTHENTICATION_FAILURE" });
+    if (q === "/v1/catalogs/products" && m2 === "POST") { ppLog("product", q, b); return send(201, { id: "PROD-GD1", ...b }); }
+    if (q === "/v1/billing/plans" && m2 === "POST") { ppLog("plan", q, b); return send(201, { id: `P-${++ppPlanN}`, status: "ACTIVE" }); }
+    if (q === "/v1/notifications/webhooks" && m2 === "POST") { ppLog("webhook", q, b); return send(201, { id: "WH-1", ...b }); }
+    if (q === "/v1/notifications/webhooks" && m2 === "GET") return send(200, { webhooks: ppOf("webhook").map((w, i) => ({ id: `WH-${i + 1}`, url: w.body.url })) });
+    if (q === "/v1/notifications/verify-webhook-signature") { ppLog("verify", q, b); return send(200, { verification_status: b.webhook_id === "WH-1" && b.transmission_sig === "good-sig" && b.auth_algo === "SHA256withRSA" ? "SUCCESS" : "FAILURE" }); }
+    if (q === "/v1/billing/subscriptions" && m2 === "POST") {
+      ppLog("subscribe", q, b); Object.assign(ppSub, { plan_id: b.plan_id, custom_id: b.custom_id, status: "APPROVAL_PENDING" });
+      return send(201, { id: ppSub.id, status: "APPROVAL_PENDING", links: [{ rel: "approve", method: "GET", href: "https://www.paypal.com/webapps/billing/subscriptions?ba_token=BA-TEST1" }, { rel: "self", href: "https://api-m.paypal.com/v1/billing/subscriptions/I-SUB1" }] });
+    }
+    if (q === `/v1/billing/subscriptions/${ppSub.id}` && m2 === "GET") return send(200, ppSub);
+    if (q === `/v1/billing/subscriptions/${ppSub.id}` && m2 === "PATCH") {
+      ppLog("patch", q, b); const op = Array.isArray(b) && b[0];
+      if (!op || op.op !== "replace" || op.path !== "/billing_info/outstanding_balance") return send(422, { name: "UNPROCESSABLE_ENTITY" });
+      ppSub.billing_info.outstanding_balance = op.value; res.writeHead(204); return res.end();
+    }
+    if (q === `/v1/billing/subscriptions/${ppSub.id}/capture`) {
+      ppLog("capture", q, b);
+      if (ppCaptureFail) return send(422, { name: "UNPROCESSABLE_ENTITY", details: [{ description: "Payment declined" }] });
+      const owed = Number(ppSub.billing_info.outstanding_balance.value), amt = Number(b.amount?.value);
+      if (b.capture_type !== "OUTSTANDING_BALANCE" || !(amt > 0) || amt > owed + 1e-9) return send(422, { name: "UNPROCESSABLE_ENTITY" });
+      ppSub.billing_info.outstanding_balance.value = (owed - amt).toFixed(2); return send(200, { id: `TXN-${ppOf("capture").length}`, status: "COMPLETED", amount_with_breakdown: { gross_amount: b.amount } });
+    }
+    if (q === `/v1/billing/subscriptions/${ppSub.id}/revise`) { ppLog("revise", q, b); return send(200, { plan_id: b.plan_id, links: [{ rel: "approve", method: "GET", href: "https://www.paypal.com/webapps/billing/subscriptions/update?ba_token=BA-TEST2" }] }); }
+    if (q === `/v1/billing/subscriptions/${ppSub.id}/cancel`) { ppLog("cancel", q, b); ppSub.status = "CANCELLED"; res.writeHead(204); return res.end(); }
+    return send(404, { name: "RESOURCE_NOT_FOUND", path: q });
+  }
   if (p === "/resend/emails") { log.emails.push(jsonBody()); return send(200, { id: "em_1" }); }
   if (p === "/anthropic/v1/messages") {
     const b = jsonBody(); log.ai.push({ body: b, headers: req.headers });
@@ -91,23 +129,26 @@ const SP = stand.address().port;
 // ── Keys for signed webhooks (test-only, generated fresh) ──────────────────────────────────────────────────────
 const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
 const PUB_B64 = publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
-const STRIPE_SECRET = "whsec_test_" + crypto.randomBytes(12).toString("hex");
 
 // ── Start the Worker ───────────────────────────────────────────────────────────────────────────────────────────
 console.log("Building…");
 check(spawnSync(process.execPath, ["scripts/build.mjs"], { cwd: ROOT }).status === 0, "site packs into the Worker");
 const PORT = 8790 + Math.floor(Math.random() * 100), BASE = `http://localhost:${PORT}`;
 const vars = { TELNYX_API_KEY: "KEY_test", TELNYX_PUBLIC_KEY: PUB_B64, TELNYX_CONNECTION_ID: "conn_test", TELNYX_MESSAGING_PROFILE_ID: "mp_test", TELNYX_API_BASE: `http://127.0.0.1:${SP}/telnyx`,
-  STRIPE_SECRET_KEY: "sk_test_x", STRIPE_WEBHOOK_SECRET: STRIPE_SECRET, STRIPE_API_BASE: `http://127.0.0.1:${SP}/stripe`, STRIPE_PRICE_SOLO: "price_solo_test", STRIPE_PRICE_CHURCH: "price_church_test", STRIPE_PRICE_LARGE: "price_large_test",
+  PAYPAL_CLIENT_ID: "pp-client-test", PAYPAL_CLIENT_SECRET: "pp-secret-test", PAYPAL_API_BASE: `http://127.0.0.1:${SP}/paypal`, TEST_MODE: "1", TEST_PLAN_CALLS: "church:2,growing:3",
   RESEND_API_KEY: "re_test", RESEND_API_BASE: `http://127.0.0.1:${SP}/resend`, EMAIL_FROM: "Greetwell Desk <calls@test.example>", ANTHROPIC_API_KEY: "sk-ant-test", ANTHROPIC_BASE_URL: `http://127.0.0.1:${SP}/anthropic`, APP_ORIGIN: BASE };
 const DEV_VARS = path.join(ROOT, ".dev.vars");
+// Local dev can't run the one-time transfer from the app's first Worker (that exists only on Cloudflare), so the test
+// runs the same config with the storage class declared fresh.
+const TEST_CONFIG = path.join(ROOT, ".wrangler-test.toml");
+fs.writeFileSync(TEST_CONFIG, fs.readFileSync(path.join(ROOT, "wrangler.toml"), "utf8").replace(/transferred_classes = \[[^\]]*\]/, 'new_sqlite_classes = ["GreetwellHub"]'));
 fs.writeFileSync(DEV_VARS, Object.entries(vars).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join("\n"));
-const state = fs.mkdtempSync(path.join(os.tmpdir(), "steeple-test-"));
+const state = fs.mkdtempSync(path.join(os.tmpdir(), "greetwell-test-"));
 const wlog = [];
-const child = spawn(WRANGLER, ["dev", "--port", String(PORT), "--inspector-port", String(PORT + 1000), "--persist-to", state, "--show-interactive-dev-session=false", "--log-level", "warn"],
+const child = spawn(WRANGLER, ["dev", "--config", TEST_CONFIG, "--port", String(PORT), "--inspector-port", String(PORT + 1000), "--persist-to", state, "--show-interactive-dev-session=false", "--log-level", "warn"],
   { cwd: ROOT, env: { ...process.env, NO_PROXY: "localhost,127.0.0.1", no_proxy: "localhost,127.0.0.1", CLOUDFLARE_API_TOKEN: "placeholder" } });
 child.stdout.on("data", (d) => wlog.push(String(d))); child.stderr.on("data", (d) => wlog.push(String(d)));
-const cleanup = () => { try { child.kill("SIGTERM"); } catch {} try { fs.unlinkSync(DEV_VARS); } catch {} stand.close(); };
+const cleanup = () => { try { child.kill("SIGTERM"); } catch {} for (const f of [DEV_VARS, TEST_CONFIG]) { try { fs.unlinkSync(f); } catch {} } stand.close(); };
 process.on("exit", cleanup);
 for (let i = 0; i < 120; i++) { try { if ((await fetch(BASE + "/")).status) break; } catch {} await sleep(500); }
 
@@ -130,10 +171,22 @@ async function telnyxEvent(type, payload, { sign = true, at = new Date() } = {})
   const sig = sign ? crypto.sign(null, Buffer.from(`${ts}|${body}`), privateKey).toString("base64") : Buffer.alloc(64).toString("base64");
   return fetch(BASE + "/hooks/telnyx", { method: "POST", headers: { "Content-Type": "application/json", "telnyx-signature-ed25519": sig, "telnyx-timestamp": ts }, body });
 }
-async function stripeEvent(type, object, { secret = STRIPE_SECRET } = {}) {
-  const body = JSON.stringify({ id: `evt_${crypto.randomBytes(6).toString("hex")}`, type, data: { object } }), t = Math.floor(Date.now() / 1000);
-  const sig = crypto.createHmac("sha256", secret).update(`${t}.${body}`).digest("hex");
-  return fetch(BASE + "/hooks/stripe", { method: "POST", headers: { "Content-Type": "application/json", "Stripe-Signature": `t=${t},v1=${sig}` }, body });
+async function paypalEvent(type, resource, { sig = "good-sig" } = {}) {
+  const body = JSON.stringify({ id: `WH-EVT-${crypto.randomBytes(5).toString("hex")}`, event_type: type, resource_type: "subscription", resource });
+  return fetch(BASE + "/hooks/paypal", { method: "POST", headers: { "Content-Type": "application/json", "paypal-auth-algo": "SHA256withRSA", "paypal-cert-url": "https://api.paypal.com/v1/notifications/certs/CERT-test",
+    "paypal-transmission-id": crypto.randomUUID(), "paypal-transmission-sig": sig, "paypal-transmission-time": new Date().toISOString() }, body });
+}
+/** A short answered call where the caller asks one question, then hangs up (it counts toward the plan). */
+async function quickCall(ccid, from = "+12175550177") {
+  const start = new Date(Date.now() - 40000);
+  await telnyxEvent("call.initiated", { call_control_id: ccid, call_session_id: `s-${ccid}`, from, to: "+12175550123", direction: "incoming", start_time: start.toISOString() });
+  await until(() => actionsFor(ccid).some((a) => a.name === "answer"));
+  await telnyxEvent("call.answered", { call_control_id: ccid });
+  await until(() => actionsFor(ccid).some((a) => a.name === "transcription_start" || a.name === "speak"));
+  await telnyxEvent("call.speak.ended", { call_control_id: ccid });
+  await telnyxEvent("call.transcription", { call_control_id: ccid, transcription_data: { transcript: "What time is your Sunday service?", is_final: true, transcription_track: "inbound" } });
+  await until(() => spoken(ccid).length >= 2);
+  await telnyxEvent("call.hangup", { call_control_id: ccid, start_time: start.toISOString() });
 }
 const actionsFor = (ccid) => log.actions.filter((a) => a.id === ccid);
 const spoken = (ccid) => actionsFor(ccid).filter((a) => a.name === "speak").map((a) => a.body.payload);
@@ -150,7 +203,7 @@ try {
   check(r.status === 200 && r.data.churchId && /HttpOnly/.test(r.headers.get("set-cookie")) && /Secure/.test(r.headers.get("set-cookie")), "sign-up works and sets a secure, HttpOnly session cookie");
   const CID = r.data.churchId;
   r = await pastor.get(`/api/c/${CID}`);
-  check(r.data.church.termsCurrent && r.data.church.termsAt && r.data.church.termsVersion === "2026-11-22", "the date and version of the terms agreement are saved");
+  check(r.data.church.termsCurrent && r.data.church.termsAt && r.data.church.termsVersion === "2026-11-23", "the date and version of the terms agreement are saved");
   check(r.data.church.status === "setup" && !r.data.church.ready.ok, "a new church starts without a plan and with setup steps listed");
   r = await client().post("/api/signup", { churchName: "Copy", name: "X", email: "pastor@grace.test", password: "a-strong-password", agree: true });
   check(r.status === 400 && /already/.test(r.data.error), "the same email can't sign up twice");
@@ -174,25 +227,52 @@ try {
   check(saved.officePhone === "(217) 555-0100" && !("junk" in saved), "unknown fields are ignored");
   check(r.data.church.ready.ok, "the setup checklist marks details as complete");
 
-  // ── 3. Billing, free trial and the church's number ───────────────────────────────────────────────────────────
-  console.log("\nBilling and number");
+  // ── 3. PayPal: connect, free trial, the church's number ──────────────────────────────────────────────────
+  console.log("\nPayPal billing and number");
+  const owner = client();
+  check((await owner.get("/api/owner/churches")).status === 401, "the owner console needs the owner's passcode");
+  check((await owner.post("/api/owner/claim", { passcode: "short" })).status === 400, "the owner passcode must be at least 12 characters");
+  r = await owner.post("/api/owner/claim", { passcode: "owner-passcode-123" });
+  check(r.status === 200, "the owner sets a passcode on first visit");
+  check((await client().post("/api/owner/claim", { passcode: "someone-else-999" })).status === 400, "nobody else can claim the owner console afterwards");
   r = await pastor.post(`/api/c/${CID}/billing/checkout`, { plan: "church" });
-  const co = log.checkouts[0];
-  check(r.status === 200 && r.data.url.startsWith("https://checkout.stripe.com/"), "choosing a plan opens Stripe checkout");
-  check(co?.get("mode") === "subscription" && co.get("line_items[0][price]") === "price_church_test" && co.get("subscription_data[trial_period_days]") === "14" && co.get("client_reference_id") === CID && co.get("subscription_data[metadata][church_id]") === CID,
-    "checkout is a monthly subscription with the 14-day trial, linked to the church");
-  r = await stripeEvent("customer.subscription.created", { id: sub.id }, { secret: "whsec_wrong" });
-  check(r.status === 401, "a Stripe webhook with a bad signature is refused");
-  sub.metadata = { church_id: CID };
-  const [w1, w2] = await Promise.all([stripeEvent("customer.subscription.created", { id: sub.id, metadata: { church_id: CID } }), stripeEvent("checkout.session.completed", { mode: "subscription", subscription: sub.id, client_reference_id: CID })]);
-  check(w1.status === 200 && w2.status === 200, "signed Stripe webhooks are accepted");
+  check(r.status === 503, "before PayPal is connected, choosing a plan says payments aren't connected yet");
+  r = await owner.get("/api/owner/churches");
+  check(r.data.services.paypal === true && r.data.services.paypalPlans === false, "the owner console sees the PayPal keys but no plans yet");
+  r = await owner.post("/api/owner/paypal/setup");
+  const plans = ppOf("plan").map((x) => x.body);
+  check(r.status === 200 && r.data.ok && ppOf("product").length === 1 && ppOf("product")[0].body.type === "SERVICE" && plans.length === 4, "“Connect PayPal” creates the product and 4 plans", JSON.stringify(r.data));
+  const priceOf = (pl) => pl.billing_cycles.find((c) => c.tenure_type === "REGULAR").pricing_scheme.fixed_price.value;
+  const trialOf = (pl) => pl.billing_cycles.find((c) => c.tenure_type === "TRIAL");
+  check(plans.filter((pl) => priceOf(pl) === "79.00").length === 2 && plans.filter((pl) => priceOf(pl) === "199.00").length === 2 && plans.every((pl) => pl.billing_cycles.find((c) => c.tenure_type === "REGULAR").frequency.interval_unit === "MONTH"),
+    "plans are $79 (Church) and $199 (Growing Church) a month");
+  check(plans.filter((pl) => trialOf(pl)).length === 2 && plans.filter((pl) => trialOf(pl)).every((pl) => { const t = trialOf(pl); return t.frequency.interval_unit === "DAY" && t.frequency.interval_count === 14 && t.total_cycles === 1 && !t.pricing_scheme; }),
+    "two of them start with a free 14-day trial (a trial cycle with no price)");
+  check(plans.every((pl) => pl.payment_preferences.auto_bill_outstanding === true && pl.status === "ACTIVE" && pl.product_id === "PROD-GD1"), "unpaid extra-call balances are collected with the next PayPal payment (auto_bill_outstanding)");
+  check(ppOf("webhook").length === 1 && ppOf("webhook")[0].body.url === `${BASE}/hooks/paypal` && ppOf("webhook")[0].body.event_types[0].name === "*", "PayPal's payment notices are connected to Greetwell Desk");
+  await owner.post("/api/owner/paypal/setup");
+  check(ppOf("plan").length === 4 && ppOf("webhook").length === 1, "connecting PayPal again doesn't create duplicates");
+  const planIds = { church_trial: "P-1", church: "P-2", growing_trial: "P-3", growing: "P-4" };
+  r = await pastor.post(`/api/c/${CID}/billing/checkout`, { plan: "church" });
+  const sb = ppOf("subscribe")[0]?.body;
+  check(r.status === 200 && r.data.url === "https://www.paypal.com/webapps/billing/subscriptions?ba_token=BA-TEST1", "choosing a plan opens PayPal to approve the subscription");
+  check(sb?.plan_id === planIds.church_trial && sb.custom_id === CID && sb.application_context.return_url === `${BASE}/paypal/return?church=${CID}` && sb.application_context.shipping_preference === "NO_SHIPPING",
+    "the subscription is the Church plan with the free trial, linked to the church", JSON.stringify(sb));
+  r = await paypalEvent("BILLING.SUBSCRIPTION.ACTIVATED", { id: "I-SUB1", status: "ACTIVE" }, { sig: "forged" });
+  check(r.status === 401, "a PayPal webhook that PayPal doesn't confirm is refused");
+  Object.assign(ppSub, { status: "ACTIVE", start_time: new Date().toISOString() });
+  const [ret, wh] = await Promise.all([fetch(`${BASE}/paypal/return?church=${CID}&subscription_id=I-SUB1&ba_token=BA-TEST1&token=EC-1`, { redirect: "manual", headers: { Cookie: pastor.jar() } }),
+    paypalEvent("BILLING.SUBSCRIPTION.ACTIVATED", { id: "I-SUB1", status: "ACTIVE" })]);
+  check(ret.status === 302 && ret.headers.get("location") === "/app#/billing?started=1" && wh.status === 200, "after approving, PayPal brings the church back to Billing, and PayPal's notice is accepted");
   r = await pastor.get(`/api/c/${CID}`);
   const ch = r.data.church;
-  check(ch.status === "trialing" && ch.plan === "church" && ch.trialEnd, "the church is on the Church plan's free trial");
+  check(ch.status === "trialing" && ch.plan === "church" && ch.planCalls === 2 && ch.trialEnd && ch.trialUsed && ch.billing, "the church is on the Church plan's free trial", JSON.stringify({ s: ch.status, p: ch.plan }));
   check(ch.phone === "+12175550123" && ch.numberStatus === "active", "a phone number in the church's area code is ordered");
-  check(log.orders.length === 1 && log.orders[0].connection_id === "conn_test" && log.orders[0].messaging_profile_id === "mp_test", "exactly one number is ordered even when two webhooks arrive together", `orders: ${log.orders.length}`);
-  r = await pastor.post(`/api/c/${CID}/billing/checkout`, { plan: "large" });
-  check(r.status === 200 && r.data.url.includes("billing.stripe.com") && log.checkouts.length === 1, "an active church changes plans in the Stripe billing portal (no second trial)");
+  check(log.orders.length === 1 && log.orders[0].connection_id === "conn_test" && log.orders[0].messaging_profile_id === "mp_test", "exactly one number is ordered even when the return and the webhook arrive together", `orders: ${log.orders.length}`);
+  check(ch.usage.calls === 0 && ch.usage.limit === 2 && ch.extraCallCents === 25, "the dashboard starts the month at 0 calls of the plan's limit");
+  r = await pastor.post(`/api/c/${CID}/billing/checkout`, { plan: "growing" });
+  check(r.status === 200 && r.data.url.includes("ba_token=BA-TEST2") && ppOf("revise")[0]?.body.plan_id === planIds.growing && ppOf("subscribe").length === 1,
+    "switching to Growing Church asks PayPal to approve the new plan (no second trial, no second subscription)");
 
   // ── 4. A full call: question, urgent call, goodbye, summary by text and email ─────────────────────────────────
   console.log("\nA phone call");
@@ -257,7 +337,7 @@ try {
   r = await fetch(`${BASE}/api/c/${CID}/calls/${call1.id}/recording`);
   check(r.status === 401, "recordings need a signed-in team member");
   r = await pastor.get(`/api/c/${CID}`);
-  check(r.data.church.minutesUsed === 3 && r.data.church.counts.urgent === 1 && r.data.church.counts.messages === 1, "minutes used and the urgent count update", JSON.stringify({ m: r.data.church.minutesUsed, c: r.data.church.counts }));
+  check(r.data.church.usage.calls === 1 && r.data.church.counts.urgent === 1 && r.data.church.counts.messages === 1, "the call is counted toward the plan and the urgent count updates", JSON.stringify({ u: r.data.church.usage, c: r.data.church.counts }));
 
   // ── 5. Second call: prayer request and a meeting with the pastor ─────────────────────────────────────────────
   console.log("\nPrayer request and meeting booking");
@@ -321,16 +401,11 @@ try {
 
   // ── 8. Owner console and the on/off switch ───────────────────────────────────────────────────────────────────
   console.log("\nOwner console");
-  const owner = client();
-  check((await owner.get("/api/owner/churches")).status === 401, "the owner console needs the owner's passcode");
-  check((await owner.post("/api/owner/claim", { passcode: "short" })).status === 400, "the owner passcode must be at least 12 characters");
-  r = await owner.post("/api/owner/claim", { passcode: "owner-passcode-123" });
-  check(r.status === 200, "the owner sets a passcode on first visit");
-  check((await client().post("/api/owner/claim", { passcode: "someone-else-999" })).status === 400, "nobody else can claim the owner console afterwards");
   check((await pastor.get("/api/owner/churches")).status === 401, "church accounts can't open the owner console");
   r = await owner.get("/api/owner/churches");
   const g = r.data.churches.find((c) => c.id === CID);
-  check(r.data.churches.length === 2 && g.minutes === 3 && g.calls === 2 && g.plan === "church" && g.status === "trialing" && g.enabled && g.phone === "(217) 555-0123" && g.termsAt, "the owner sees every church with minutes, calls, plan, payment status and terms date", JSON.stringify(g));
+  check(r.data.churches.length === 2 && g.calls === 2 && g.planCalls === 2 && g.extra === 0 && g.plan === "church" && g.status === "trialing" && g.paypal && g.enabled && g.phone === "(217) 555-0123" && g.termsAt,
+    "the owner sees every church with its calls, limit, plan, PayPal status and terms date", JSON.stringify(g));
   check(Object.values(r.data.services).every(Boolean), "the owner sees that every service is connected");
   r = await owner.get(`/api/owner/churches/${CID}/calls`);
   check(r.data.calls.length === 2, "the owner sees a church's calls");
@@ -348,15 +423,45 @@ try {
   await owner.post(`/api/owner/churches/${CID}/enabled`, { enabled: true });
   check((await pastor.get(`/api/c/${CID}`)).data.church.enabled === true, "the owner switches it back on");
 
-  // ── 9. Subscription changes ──────────────────────────────────────────────────────────────────────────────────
-  console.log("\nSubscription changes");
-  sub.status = "past_due";
-  await stripeEvent("customer.subscription.updated", { id: sub.id, status: "active" }); // (payload is stale; Greetwell Desk reads the current state)
-  check((await pastor.get(`/api/c/${CID}`)).data.church.status === "past_due", "Greetwell Desk uses the subscription's current state from Stripe, not a stale event");
-  sub.status = "active"; sub.items.data[0].price.id = "price_large_test";
-  await stripeEvent("customer.subscription.updated", { id: sub.id });
+  // ── 9. Calls over the limit, PayPal changes, extra-call billing, cancelling ────────────────────────────────
+  console.log("\nExtra calls and PayPal changes");
+  await quickCall("v3:call-4");
+  await until(async () => (await pastor.get(`/api/c/${CID}`)).data.church.usage.calls === 3);
+  let u = (await pastor.get(`/api/c/${CID}`)).data.church.usage;
+  check(u.calls === 3 && u.limit === 2 && u.extra === 1 && u.extraFree === 1 && u.extraCents === 0, "over the limit during the free trial: the call is answered and counted as an extra call, free during the trial", JSON.stringify(u));
+  check(log.emails.some((e) => /you've reached this month's 2 calls/.test(e.subject) && /\$0\.25/.test(e.text)), "the church is emailed when it reaches its plan's calls, with the $0.25 extra-call price");
+  ppSub.status = "SUSPENDED";
+  await paypalEvent("BILLING.SUBSCRIPTION.SUSPENDED", { id: "I-SUB1", status: "ACTIVE" }); // (a stale payload: Greetwell Desk reads the current state)
+  check((await pastor.get(`/api/c/${CID}`)).data.church.status === "past_due", "Greetwell Desk uses the subscription's current state from PayPal, not a stale event");
+  Object.assign(ppSub, { status: "ACTIVE" }); ppSub.billing_info.cycle_executions = trialCycles(true);
+  await paypalEvent("PAYMENT.SALE.COMPLETED", { id: "SALE-1", billing_agreement_id: "I-SUB1", state: "completed" });
   r = (await pastor.get(`/api/c/${CID}`)).data.church;
-  check(r.status === "active" && r.plan === "large" && r.planMinutes === 3000, "a plan change in Stripe updates the church's plan");
+  check(r.status === "active" && r.plan === "church", "after the trial, a PayPal payment notice makes the church active (paying)");
+  await quickCall("v3:call-5");
+  await until(async () => (await pastor.get(`/api/c/${CID}`)).data.church.usage.calls === 4);
+  u = (await pastor.get(`/api/c/${CID}`)).data.church.usage;
+  check(u.calls === 4 && u.extra === 2 && u.extraFree === 1 && u.extraCharged === 1 && u.extraCents === 25, "once paying, each extra call is $0.25 (1 extra call = $0.25)", JSON.stringify(u));
+  r = await owner.get("/api/owner/churches");
+  const g2 = r.data.churches.find((c) => c.id === CID);
+  check(g2.calls === 4 && g2.planCalls === 2 && g2.extra === 2 && g2.extraFree === 1 && g2.extraCents === 25 && g2.status === "active", "the owner sees the church's usage and extra-call charge", JSON.stringify(g2));
+  const month = new Date().toISOString().slice(0, 7);
+  r = await owner.post("/api/owner/overages/run", { month });
+  const pt = ppOf("patch")[0]?.body?.[0], cp = ppOf("capture")[0]?.body;
+  check(r.status === 200 && pt?.op === "replace" && pt.path === "/billing_info/outstanding_balance" && pt.value.value === "0.25" && pt.value.currency_code === "USD", "billing extra calls adds $0.25 to the church's PayPal balance", JSON.stringify(pt));
+  check(cp?.capture_type === "OUTSTANDING_BALANCE" && cp.amount.value === "0.25" && /extra calls/.test(cp.note), "…and charges it through PayPal", JSON.stringify(cp));
+  r = await owner.get("/api/owner/overages");
+  check(r.data.overages[0]?.status === "paid" && r.data.overages[0].cents === 25 && r.data.overages[0].ref === "TXN-1", "the owner sees the extra-call charge as paid");
+  await owner.post("/api/owner/overages/run", { month });
+  check(ppOf("patch").length === 1 && ppOf("capture").length === 1, "billing again never charges the same month twice");
+  check((await pastor.get(`/api/c/${CID}`)).data.church.usage.billing?.status === "paid", "the church's dashboard shows the extra calls were charged");
+  ppSub.plan_id = "P-4";
+  await paypalEvent("BILLING.SUBSCRIPTION.UPDATED", { id: "I-SUB1" });
+  r = (await pastor.get(`/api/c/${CID}`)).data.church;
+  check(r.plan === "growing" && r.planName === "Growing Church" && r.planCalls === 3 && r.planPriceCents === 19900, "after the church approves the change in PayPal, it's on Growing Church ($199, its call limit)");
+  r = await pastor.post(`/api/c/${CID}/billing/cancel`);
+  check(r.status === 200 && ppOf("cancel")[0]?.body.reason && r.data.church.status === "canceled" && r.data.church.live === true, "cancelling cancels the PayPal subscription; calls are still answered until the paid month ends", JSON.stringify({ s: r.data.church?.status, l: r.data.church?.live }));
+  await quickCall("v3:call-6");
+  check(actionsFor("v3:call-6").some((a) => a.name === "record_start"), "…a call after cancelling (within the paid month) is still answered by the receptionist");
 
   // ── 10. Deleting a call ──────────────────────────────────────────────────────────────────────────────────────
   r = await pastor.del(`/api/c/${CID}/calls/${call1.id}`);
@@ -378,7 +483,7 @@ try {
       if (label === "iPhone 15") await page.screenshot({ path: path.join(OUT, `${name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.png`), fullPage: false });
     };
     for (const [p, name] of [["/", "home page"], ["/terms", "terms"], ["/privacy", "privacy"], ["/login", "sign in"]]) { await page.goto(BASE + p); await fits(name); }
-    await page.goto(BASE + "/signup?plan=solo");
+    await page.goto(BASE + "/signup?plan=growing");
     await fits("sign up");
     if (label === "iPhone 15") {
       await page.fill("#churchName", "St. Luke's"); await page.fill("#name", "Paul Reed"); await page.fill("#email", "paul@stluke.test"); await page.fill("#password", "luke-strong-password");
@@ -389,7 +494,8 @@ try {
       await page.waitForURL(/\/app/); await page.waitForSelector(".pagehead h1");
       check(/Welcome, Paul/.test(await page.textContent(".pagehead h1")) && /Start your free trial/.test(await page.textContent("#view")), "iPhone 15: after agreeing, the new church lands on its dashboard with setup steps");
       await page.goto(BASE + "/app#/billing"); await page.waitForSelector("[data-plan]");
-      check(await page.$eval('[data-plan="solo"]', (b) => !b.classList.contains("ghost")), "iPhone 15: the plan picked on the website is highlighted on Billing");
+      check(await page.$eval('[data-plan="growing"]', (b) => !b.classList.contains("ghost")), "iPhone 15: the plan picked on the website is highlighted on Billing");
+      check(/Start free trial with PayPal/.test(await page.textContent('[data-plan="growing"]')) && /Up to \d+ calls a month/.test(await page.textContent("#view")) && /\$0\.25/.test(await page.textContent("#view")), "iPhone 15: Billing shows both plans by calls, the $0.25 extra-call price and PayPal");
       await ctx.clearCookies();
     }
     await page.goto(BASE + "/login"); await page.fill("#email", "pastor@grace.test"); await page.fill("#password", "a-strong-password"); await page.click("button[type=submit]");
@@ -399,6 +505,10 @@ try {
     for (const [h, name, sel] of [["#/calls", "calls", ".item"], ["#/inbox", "messages", ".item"], ["#/inbox?kind=prayer", "prayer requests", ".item"], ["#/meetings", "meetings", ".pagehead"],
       ["#/details", "church details", "#df"], ["#/try", "try it", "#cf"], ["#/team", "team", ".item"], ["#/billing", "billing", ".pagehead"], ["#/more", "more", ".item"]]) {
       await page.goto(BASE + "/app" + h); await page.waitForSelector(`#view ${sel}`); await sleep(150); await fits(name);
+    }
+    if (label === "iPhone 15") {
+      await page.goto(BASE + "/app#/billing"); await page.waitForSelector("#usage-card");
+      check(/2 × \$0\.25 = \$0\.50/.test(await page.textContent("#extra-line")) && (await page.locator(".notice").count()) <= 1, "iPhone 15: the church sees its calls, its limit and its extra-call charge ($0.50), each notice once", await page.textContent("#extra-line"));
     }
     await page.goto(BASE + "/app#/calls"); await page.waitForSelector("#view a.item"); await page.click("#view a.item:has-text(\"Ben\")");
     await page.waitForSelector(".transcript"); await fits("call detail");
@@ -443,6 +553,15 @@ try {
   for (let i = 0; i < 5; i++) await client().post("/api/owner/login", { passcode: "wrong-passcode-x" });
   r = await client().post("/api/owner/login", { passcode: "owner-passcode-123" });
   check(r.status === 401 && /Too many/.test(r.data.error), "owner sign-in is locked after repeated wrong passcodes");
+  // No leftovers: no Stripe, no old name, no plans by minutes on any page or script.
+  const leftovers = [];
+  for (const f of ["/", "/signup", "/login", "/terms", "/privacy", "/app", "/owner", "/invite", "/reset", "/js/app.js", "/js/owner.js", "/js/auth.js", "/js/common.js", "/manifest.webmanifest", "/css/style.css"]) {
+    const t = await (await fetch(BASE + f)).text();
+    for (const bad of [/stripe/i, /steeple/i, /call minutes/i, /minutes a month/i, /minutes this month/i, /minutes used/i, /\$49\b/, /\$149\b/, /\$349\b/, /Solo Pastor/, /Large Church/]) if (bad.test(t)) leftovers.push(`${f}: ${bad}`);
+  }
+  check(leftovers.length === 0, "no page mentions Stripe, the old name, the old plans or minutes-based plans", leftovers.join(", "));
+  const home = await (await fetch(BASE + "/")).text();
+  check(/\$79/.test(home) && /\$199/.test(home) && /Up to 100 calls a month/.test(home) && /Up to 300 calls a month/.test(home) && /Each extra call costs <b>\$0\.25<\/b>, billed through PayPal/.test(home), "the pricing page shows the two plans by calls and the $0.25 extra-call note");
   check((await fetch(BASE + "/worker/index.js")).status === 404 && (await fetch(BASE + "/.dev.vars")).status === 404, "server code and settings are never served");
 } catch (e) {
   failed++; console.log("  ✗ test crashed:", e.stack);

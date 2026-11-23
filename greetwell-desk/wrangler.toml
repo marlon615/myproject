@@ -1,0 +1,26 @@
+# Greetwell Desk: the AI phone receptionist for churches. A separate app (its own Worker, storage and secrets).
+# The Worker serves the site (packed in by scripts/build.mjs), the APIs and the Telnyx and PayPal webhooks.
+# One Durable Object (SQLite), GreetwellHub, keeps every church's data, each church private to itself.
+name = "greetwell-desk"
+main = "worker/index.js"
+compatibility_date = "2026-10-01"
+compatibility_flags = ["nodejs_compat"]
+account_id = "30f2c89d75621ddef8b783383296410f"
+workers_dev = true
+preview_urls = false
+
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "GreetwellHub"
+
+# The app first ran under an earlier Worker name. This one-time transfer moved all of its stored data (churches,
+# accounts, calls, settings) to this Worker and renamed the storage class. Keep it: migration tags are history.
+[[migrations]]
+tag = "v1"
+transferred_classes = [{ from = "SteepleHub", from_script = "steeple-receptionist", to = "GreetwellHub" }]
+
+# Secrets (Cloudflare → Workers & Pages → greetwell-desk → Settings → Variables and Secrets; never in this file or chat):
+#   PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET          (PayPal live app; then tap "Connect PayPal" in /owner)
+#   TELNYX_API_KEY, TELNYX_PUBLIC_KEY, TELNYX_CONNECTION_ID, TELNYX_MESSAGING_PROFILE_ID
+#   RESEND_API_KEY, ANTHROPIC_API_KEY
+# Optional: EMAIL_FROM (a sender on a domain verified in Resend), APP_ORIGIN, PAYPAL_ENV = "sandbox" (to test with PayPal sandbox).

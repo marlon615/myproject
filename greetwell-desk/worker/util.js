@@ -52,17 +52,6 @@ export async function verifyTelnyx(rawBody, headers, publicKeyB64, nowSec = Math
     return await crypto.subtle.verify("Ed25519", key, b64ToBytes(sig), enc.encode(`${ts}|${rawBody}`));
   } catch { return false; }
 }
-/** Stripe: header `t=…,v1=…`, HMAC-SHA256 over `${t}.${rawBody}` with the endpoint secret (5 min tolerance). */
-export async function verifyStripe(rawBody, header, secret, nowSec = Math.floor(Date.now() / 1000)) {
-  if (!secret || !header) return false;
-  const parts = Object.fromEntries(header.split(",").map((p) => p.split("=")).filter((p) => p.length === 2).map(([k, v]) => [k.trim(), v.trim()]));
-  const sigs = header.split(",").map((p) => p.trim()).filter((p) => p.startsWith("v1=")).map((p) => p.slice(3));
-  if (!parts.t || !sigs.length || Math.abs(nowSec - Number(parts.t)) > 300) return false;
-  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const expected = hex(await crypto.subtle.sign("HMAC", key, enc.encode(`${parts.t}.${rawBody}`)));
-  return sigs.some((s) => timingSafeEqual(s, expected));
-}
-
 // ── Time zones (the church's own, for service hours and meeting times) ─────────────────────────────────────────
 export const US_TIME_ZONES = ["America/New_York", "America/Chicago", "America/Denver", "America/Phoenix", "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu", "America/Puerto_Rico"];
 export const validZone = (tz) => { try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return true; } catch { return false; } };
@@ -91,12 +80,19 @@ export const monthKey = (ms = Date.now()) => new Date(ms).toISOString().slice(0,
 
 // ── Plans ───────────────────────────────────────────────────────────────────────────────────────────────────────
 export const PLANS = {
-  solo: { id: "solo", name: "Solo Pastor", priceCents: 4900, minutes: 200, envPrice: "STRIPE_PRICE_SOLO" },
-  church: { id: "church", name: "Church", priceCents: 14900, minutes: 1000, envPrice: "STRIPE_PRICE_CHURCH" },
-  large: { id: "large", name: "Large Church", priceCents: 34900, minutes: 3000, envPrice: "STRIPE_PRICE_LARGE" },
+  church: { id: "church", name: "Church", priceCents: 7900, calls: 100 },
+  growing: { id: "growing", name: "Growing Church", priceCents: 19900, calls: 300 },
 };
+/** Each call over a plan's monthly limit (calls keep being answered). */
+export const EXTRA_CALL_CENTS = 25;
 export const TRIAL_DAYS = 14;
-export const TERMS_VERSION = "2026-11-22";
+/** A plan by id; churches on plans that no longer exist count as "Church". Tests may lower the limits (TEST_MODE only). */
+export function planOf(env, id) {
+  const base = PLANS[id] || PLANS.church;
+  const o = env?.TEST_MODE === "1" && /^[a-z]+:\d+(,[a-z]+:\d+)*$/.test(env.TEST_PLAN_CALLS || "") ? Object.fromEntries(env.TEST_PLAN_CALLS.split(",").map((x) => x.split(":"))) : {};
+  return o[base.id] ? { ...base, calls: Number(o[base.id]) } : base;
+}
+export const TERMS_VERSION = "2026-11-23"; // version 2: two plans, calls not minutes, $0.25 extra calls, PayPal
 
 /** A church's settings, with every field present (defaults for anything not set yet). */
 export function withDefaults(s = {}) {

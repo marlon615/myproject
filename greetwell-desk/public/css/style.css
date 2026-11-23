@@ -199,3 +199,4 @@ table.t th { font-size: .78rem; text-transform: uppercase; letter-spacing: .06em
   .top nav .btn.hide-phone { display: none; }
   .top .btn.small { padding: 0 12px; }
 }
+.plans.plans-2 { max-width: 760px; }

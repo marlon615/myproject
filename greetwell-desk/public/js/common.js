@@ -44,4 +44,4 @@ export const ago = (iso) => {
 };
 export const when = (iso) => new Date(iso).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 export const dur = (sec) => (sec < 60 ? `${sec || 0} sec` : `${Math.floor(sec / 60)} min${sec % 60 ? ` ${sec % 60} sec` : ""}`);
-export const money = (cents) => `$${(cents / 100).toLocaleString()}`;
+export const money = (cents) => `$${(cents / 100).toLocaleString("en-US", cents % 100 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : {})}`;

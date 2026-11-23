@@ -1,0 +1,8 @@
+# The app's first web address (its old Worker name), kept only to send visitors to the new address.
+# Its stored data was transferred to the "greetwell-desk" Worker (see ../wrangler.toml); this Worker holds no data.
+name = "steeple-receptionist"
+main = "worker.js"
+compatibility_date = "2026-10-01"
+account_id = "30f2c89d75621ddef8b783383296410f"
+workers_dev = true
+preview_urls = false

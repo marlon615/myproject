@@ -3,3 +3,4 @@ node_modules/
 .dev.vars
 tests/output/
 worker/assets.js
+.wrangler-test.toml

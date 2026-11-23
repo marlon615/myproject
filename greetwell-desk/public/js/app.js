@@ -11,19 +11,29 @@ const VOICES = [["AWS.Polly.Joanna-Neural", "Joanna (warm, female)"], ["AWS.Poll
 const ZONES = [["America/New_York", "Eastern"], ["America/Chicago", "Central"], ["America/Denver", "Mountain"], ["America/Phoenix", "Arizona"], ["America/Los_Angeles", "Pacific"],
   ["America/Anchorage", "Alaska"], ["Pacific/Honolulu", "Hawaii"], ["America/Puerto_Rico", "Atlantic (Puerto Rico)"]];
 const STATUS = { setup: ["Not started", "warn"], trialing: ["Free trial", "brand"], active: ["Active", "ok"], past_due: ["Payment due", "urgent"], unpaid: ["Unpaid", "urgent"],
-  canceled: ["Cancelled", "warn"], incomplete: ["Payment pending", "warn"], incomplete_expired: ["Not started", "warn"], paused: ["Paused", "warn"] };
+  canceled: ["Cancelled", "warn"], incomplete: ["Finish with PayPal", "warn"], incomplete_expired: ["Not started", "warn"], paused: ["Paused", "warn"] };
 const initials = (n) => (String(n || "").trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join("") || "?").toUpperCase();
 const callerLabel = (c) => c.caller_name || c.fromPretty || "Unknown caller";
+const monthName = (m) => new Date(`${m}-15T12:00:00Z`).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+const EXTRA_BILL = { paid: "Charged through PayPal", added: "Added to your next PayPal payment", pending: "Billing through PayPal", failed: "PayPal couldn't charge it yet", waived: "Waived" };
+/** Calls this month against the plan, with any extra calls and their charge. */
+function usageCard(c, { wide = true } = {}) {
+  const u = c.usage, pct = Math.min(100, Math.round((u.calls / Math.max(1, u.limit)) * 100)), price = money(c.extraCallCents);
+  const extraLine = u.extra ? `<div class="small" id="extra-line" style="margin-top:6px;color:var(--warn)"><b>${u.extra} extra call${u.extra === 1 ? "" : "s"}</b> over your ${u.limit}${u.extraCharged ? ` · ${u.extraCharged} × ${price} = <b>${money(u.extraCents)}</b>, billed through PayPal after ${esc(monthName(u.month))}` : ""}${u.extraFree ? ` · ${u.extraFree} free during your trial` : ""}</div>` : "";
+  return `<div class="card${wide ? " wide" : ""}" id="usage-card"><div class="tiny">Calls this month</div><div class="stat">${u.calls}<span class="small muted"> of ${u.limit.toLocaleString()}</span></div>
+    <div class="meter${u.calls > u.limit ? " over" : ""}"><i style="width:${pct}%"></i></div>
+    <div class="small muted" style="margin-top:6px">${esc(c.planName)} plan · ${u.calls >= u.limit ? `Calls keep being answered; each extra call is ${price}` : `${u.limit - u.calls} call${u.limit - u.calls === 1 ? "" : "s"} left this month`}</div>${extraLine}</div>`;
+}
 
 // ── Boot ──────────────────────────────────────────────────────────────────────────────────────────────────────
 async function boot() {
   try { S.me = await api("/api/me"); }
   catch (e) { if (e.status === 401) return location.replace("/login"); return fatal(e.message); }
   if (!S.me.churches.length) return fatal("Your account isn't part of a church yet. Ask your church's admin for an invitation.");
-  let saved = null; try { saved = localStorage.getItem("steeple.church"); } catch {}
+  let saved = null; try { saved = localStorage.getItem("greetwell.church"); } catch {}
   S.cid = S.me.churches.some((c) => c.id === saved) ? saved : S.me.churches[0].id;
   const plan = new URLSearchParams(location.search).get("plan");
-  if (plan) { try { sessionStorage.setItem("steeple.plan", plan); } catch {} history.replaceState(null, "", "/app" + location.hash); }
+  if (plan) { try { sessionStorage.setItem("greetwell.plan", plan); } catch {} history.replaceState(null, "", "/app" + location.hash); }
   await loadChurch();
   window.addEventListener("hashchange", route);
   route();
@@ -65,8 +75,10 @@ function banners() {
   const c = S.church, out = [];
   if (!c.enabled) out.push(`<div class="error">Greetwell Desk is switched off for your church right now, so calls aren't being answered. Please contact Greetwell Desk support.</div>`);
   if (c.status === "setup" || c.status === "incomplete_expired") out.push(`<div class="notice"><b>Start your free trial</b> so Greetwell Desk can answer your calls. <a href="#/billing">Choose a plan</a></div>`);
-  if (["past_due", "unpaid"].includes(c.status)) out.push(`<div class="error">Your last payment didn't go through. <a href="#/billing">Update your card</a> to keep calls answered.</div>`);
-  if (c.status === "canceled") out.push(`<div class="notice">Your plan is cancelled and calls aren't being answered. <a href="#/billing">Restart your plan</a></div>`);
+  if (["past_due", "unpaid"].includes(c.status)) out.push(`<div class="error">PayPal couldn't take your last payment. Update your payment method in your PayPal account to keep calls answered. <a href="#/billing">Billing</a></div>`);
+  if (c.status === "incomplete") out.push(`<div class="notice">Your PayPal sign-up isn't finished yet. <a href="#/billing">Open Billing</a> to finish or choose a plan again.</div>`);
+  if (c.status === "canceled") out.push(c.live ? `<div class="notice">Your plan is cancelled. Calls are answered until ${esc(new Date(c.paidThrough).toLocaleDateString(undefined, { month: "long", day: "numeric" }))}. <a href="#/billing">Choose a plan</a></div>`
+    : `<div class="notice">Your plan is cancelled and calls aren't being answered. <a href="#/billing">Choose a plan</a></div>`);
   return out.join("");
 }
 
@@ -87,8 +99,7 @@ function termsGate() {
 // ── Home ────────────────────────────────────────────────────────────────────────────────────────────────────
 async function home() {
   const c = S.church, [{ calls: recent }] = await Promise.all([api(C("/calls"))]);
-  const pct = Math.min(100, Math.round((c.minutesUsed / c.planMinutes) * 100));
-  const live = ["trialing", "active", "past_due"].includes(c.status);
+  const live = c.live;
   const steps = [
     [c.ready.ok, "Add your church details", c.ready.ok ? "Done" : `Still needed: ${c.ready.missing.join(", ")}`, "#/details"],
     [live, "Start your 14-day free trial", live ? (STATUS[c.status] || [c.status])[0] : "Choose a plan to get your Greetwell Desk number", "#/billing"],
@@ -102,8 +113,7 @@ async function home() {
       ${steps.map(([ok, t, d, href]) => `<li><a href="${href}" style="color:inherit;text-decoration:none"><b class="${ok ? "done" : ""}">${ok ? "✓ " : ""}${esc(t)}</b><div class="small muted">${esc(d)}</div></a></li>`).join("")}</ol></div>` : ""}
     <div class="grid stats">
       <div class="card wide"><div class="tiny">Your Greetwell Desk number</div><div class="stat" style="font-size:1.5rem">${esc(c.phonePretty || "Not yet")}</div><div class="small muted">${c.phone ? "Forward unanswered calls here" : "Comes with your plan"}</div></div>
-      <div class="card wide"><div class="tiny">Minutes this month</div><div class="stat">${c.minutesUsed}<span class="small muted"> / ${c.planMinutes.toLocaleString()}</span></div>
-        <div class="meter${pct >= 100 ? " over" : ""}"><i style="width:${pct}%"></i></div><div class="small muted" style="margin-top:6px">${esc(c.planName)} plan · ${c.callsThisMonth} call${c.callsThisMonth === 1 ? "" : "s"}</div></div>
+      ${usageCard(c)}
       <a class="card" href="#/calls?urgent=1" style="text-decoration:none;color:inherit"><div class="tiny">Urgent, not done</div><div class="stat" style="color:${c.counts.urgent ? "var(--urgent)" : "inherit"}">${c.counts.urgent}</div><div class="small muted">Deaths, hospital visits, crises</div></a>
       <a class="card" href="#/inbox" style="text-decoration:none;color:inherit"><div class="tiny">New messages &amp; prayer requests</div><div class="stat">${c.counts.messages + c.counts.prayers}</div><div class="small muted">${c.counts.bookings} upcoming meeting${c.counts.bookings === 1 ? "" : "s"}</div></a>
     </div>
@@ -327,42 +337,61 @@ async function team() {
 // ── Billing and the church's number ─────────────────────────────────────────────────────────────────────────
 async function billing() {
   if (!S.plans) S.plans = await api("/api/plans");
-  if (/started=1/.test(location.hash)) { for (let i = 0; i < 6 && !["trialing", "active"].includes(S.church.status); i++) { await new Promise((r) => setTimeout(r, 1500)); await loadChurch(); } }
-  const c = S.church, live = ["trialing", "active", "past_due", "unpaid", "paused"].includes(c.status) && c.billing;
-  let wanted = null; try { wanted = sessionStorage.getItem("steeple.plan"); } catch {}
+  if (/started=1/.test(location.hash)) {
+    try { const r = await api(C("/billing/refresh"), { method: "POST" }); S.church = r.church; } catch {}
+    for (let i = 0; i < 5 && !["trialing", "active"].includes(S.church.status); i++) { await new Promise((r) => setTimeout(r, 1500)); await loadChurch(); }
+    history.replaceState(null, "", "/app#/billing"); chrome();
+  }
+  const c = S.church, subscribed = c.billing && ["trialing", "active", "past_due"].includes(c.status), price = money(c.extraCallCents);
+  let wanted = null; try { wanted = sessionStorage.getItem("greetwell.plan"); } catch {}
+  if (!S.plans.plans.some((p) => p.id === wanted)) wanted = "church";
   const [label, tone] = STATUS[c.status] || [c.status, "warn"];
+  const until = (iso) => new Date(iso).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" });
+  const planCard = (p) => {
+    const mine = subscribed && c.plan === p.id;
+    return `<div class="card plan${mine || (!subscribed && wanted === p.id) ? " featured" : ""}"><h3>${esc(p.name)}</h3><div class="price">${money(p.priceCents)}<span> / month</span></div>
+      <ul><li><b>Up to ${p.calls.toLocaleString()} calls a month</b></li><li>Extra calls ${price} each</li><li>Every feature included</li></ul>
+      ${!admin() ? "" : mine ? `<span class="pill ok">Your plan</span>` : `<button class="btn block${!subscribed && wanted === p.id ? "" : " ghost"}" data-plan="${p.id}">${subscribed ? `Switch to ${esc(p.name)}` : c.trialUsed ? "Subscribe with PayPal" : "Start free trial with PayPal"}</button>`}</div>`;
+  };
   view.innerHTML = `${head("Billing", `<span class="pill ${tone}">${esc(label)}</span>`)}${banners()}
-    ${live ? `<div class="card"><div class="row between"><div><div class="tiny">Your plan</div><div class="stat" style="font-size:1.5rem">${esc(c.planName)}</div>
-      <div class="small muted">${c.planMinutes.toLocaleString()} minutes a month${c.status === "trialing" && c.trialEnd ? ` · Free trial until ${esc(new Date(c.trialEnd).toLocaleDateString(undefined, { month: "long", day: "numeric" }))}` : ""}</div></div>
-      ${admin() ? `<button class="btn ghost" id="portal">Manage plan, card and invoices</button>` : ""}</div></div>` : ""}
-    ${!live ? `<p class="muted">Every plan starts with a ${S.plans.trialDays}-day free trial${c.billing ? "" : ""}. You won't be charged until the trial ends, and you can cancel any time before then.</p>
-      <div class="plans">${S.plans.plans.map((p) => `<div class="card plan${(wanted || "church") === p.id ? " featured" : ""}"><h3>${esc(p.name)}</h3><div class="price">${money(p.priceCents)}<span> / month</span></div>
-        <ul><li>${p.minutes.toLocaleString()} call minutes a month</li><li>Every feature included</li></ul>
-        ${admin() ? `<button class="btn block${(wanted || "church") === p.id ? "" : " ghost"}" data-plan="${p.id}">${c.billing ? "Restart" : "Start free trial"}</button>` : ""}</div>`).join("")}</div>
-      ${admin() ? "" : `<p class="notice" style="margin-top:12px">Ask your church's admin to choose a plan.</p>`}` : ""}
+    ${c.billingError ? `<div class="error">${esc(c.billingError)}</div>` : ""}
+    ${subscribed ? `<div class="card"><div class="tiny">Your plan</div><div class="stat" style="font-size:1.5rem">${esc(c.planName)} · ${money(c.planPriceCents)} a month</div>
+      <div class="small muted">Up to ${c.planCalls.toLocaleString()} calls a month · extra calls ${price} each${c.status === "trialing" && c.trialEnd ? ` · Free trial until ${esc(until(c.trialEnd))}` : ""}${c.paidThrough && c.status !== "trialing" ? ` · Next PayPal payment ${esc(until(c.paidThrough))}` : ""}</div></div>`
+      : ""}
+    <div class="grid stats" style="margin-top:14px">${usageCard(c)}</div>
+    ${c.lastMonth ? `<div class="card" id="last-month" style="margin-top:14px"><h3>${esc(monthName(c.lastMonth.month))}</h3><p class="small" style="margin:0">${c.lastMonth.calls} of ${c.lastMonth.limit} calls${c.lastMonth.extraCharged ? ` · ${c.lastMonth.extraCharged} extra call${c.lastMonth.extraCharged === 1 ? "" : "s"} × ${price} = <b>${money(c.lastMonth.extraCents)}</b> · ${esc(EXTRA_BILL[c.lastMonth.billing?.status] || "Billing through PayPal")}` : " · no extra calls"}</p></div>` : ""}
+    <h3 style="margin-top:22px">${subscribed ? "Change plan" : "Choose a plan"}</h3>
+    ${!subscribed ? `<p class="muted">${c.trialUsed ? "Subscribe with PayPal (your free trial has already been used)." : `Both plans start with a ${S.plans.trialDays}-day free trial. You subscribe with PayPal; nothing is charged until the trial ends, and you can cancel any time.`}</p>` : `<p class="muted small">Switching plans takes you to PayPal to approve the new price.</p>`}
+    <div class="plans plans-2">${S.plans.plans.map(planCard).join("")}</div>
+    ${admin() ? "" : `<p class="notice" style="margin-top:12px">Ask your church's admin to change the plan.</p>`}
     <div class="card" style="margin-top:14px"><h3>Your Greetwell Desk number</h3>
       ${c.phone ? `<div class="stat" style="font-size:1.5rem">${esc(c.phonePretty)}</div><p class="small muted" style="margin:6px 0 0">To have Greetwell Desk answer when nobody picks up, turn on <b>conditional call forwarding</b> (“forward when busy or unanswered”) on your church phone line and point it to this number. Your phone company can do this for you; your church's number stays the same.</p>`
         : c.numberStatus === "failed" ? `<div class="error">We couldn't get your number yet: ${esc(c.numberError || "")}</div>${admin() ? `<button class="btn small" id="retry">Try again</button>` : ""}`
         : c.numberStatus === "ordering" ? `<p class="muted" style="margin:0">Getting your number…</p>` : `<p class="muted" style="margin:0">Your number arrives as soon as your free trial starts.</p>`}</div>
-    <p class="tiny" style="margin-top:14px">Payments are handled securely by Stripe. Greetwell Desk never sees your full card number.</p>`;
+    ${subscribed && admin() ? `<p style="margin-top:18px"><button class="btn danger small" id="cancel-plan">Cancel plan</button></p>` : ""}
+    <p class="tiny" style="margin-top:14px">Payments are handled by PayPal. Greetwell Desk never sees your card or bank details. Update your payment method in your PayPal account.</p>`;
   $$("[data-plan]").forEach((b) => b.addEventListener("click", async () => {
-    b.disabled = true; b.textContent = "Opening secure checkout…";
+    const before = b.textContent; b.disabled = true; b.textContent = "Opening PayPal…";
     try { const r = await api(C("/billing/checkout"), { method: "POST", body: { plan: b.dataset.plan } }); location.href = r.url; }
-    catch (e) { toast(e.message); b.disabled = false; b.textContent = "Start free trial"; }
+    catch (e) { toast(e.message); b.disabled = false; b.textContent = before; }
   }));
-  $("#portal")?.addEventListener("click", async (e) => { e.target.disabled = true; try { const r = await api(C("/billing/portal"), { method: "POST" }); location.href = r.url; } catch (x) { toast(x.message); e.target.disabled = false; } });
+  $("#cancel-plan")?.addEventListener("click", async (e) => {
+    if (!confirm(`Cancel your ${c.planName} plan? ${c.status === "trialing" ? "You won't be charged, and calls stop being answered now." : "Calls are answered until the end of the month you've paid for. Any extra calls this month are still billed."}`)) return;
+    e.target.disabled = true;
+    try { const r = await api(C("/billing/cancel"), { method: "POST" }); S.church = r.church; chrome(); toast("Your plan is cancelled"); billing(); } catch (x) { toast(x.message); e.target.disabled = false; }
+  });
   $("#retry")?.addEventListener("click", async (e) => { e.target.disabled = true; e.target.textContent = "Trying…"; try { const r = await api(C("/number/retry"), { method: "POST" }); S.church = r.church; billing(); } catch (x) { toast(x.message); e.target.disabled = false; } });
 }
 
 // ── More (phone menu) ───────────────────────────────────────────────────────────────────────────────────────
 async function more() {
   view.innerHTML = `${head("More")}
-    <div class="list">${[["#/details", "⛪", "Church details", "What Greetwell Desk tells callers"], ["#/try", "💬", "Try it", "Type to the receptionist"], ["#/team", "👥", "Team", "Invite staff"], ["#/billing", "💳", "Billing", "Plan, card and your number"]]
+    <div class="list">${[["#/details", "⛪", "Church details", "What Greetwell Desk tells callers"], ["#/try", "💬", "Try it", "Type to the receptionist"], ["#/team", "👥", "Team", "Invite staff"], ["#/billing", "💳", "Billing", "Plan, calls and your number"]]
       .map(([h, i, t, d]) => `<a class="item" href="${h}"><div class="avatar" aria-hidden="true">${i}</div><div class="body"><div class="title">${t}</div><div class="sub">${d}</div></div><div class="meta">›</div></a>`).join("")}</div>
     ${S.me.churches.length > 1 ? `<div class="card" style="margin-top:14px">${select("church", "Church", S.cid, S.me.churches.map((c) => [c.id, c.name]))}</div>` : ""}
     <div class="card" style="margin-top:14px"><div class="small muted">Signed in as ${esc(S.me.account.email)}</div><button class="btn ghost small" data-act="logout" style="margin-top:10px">Sign out</button></div>
     <p class="tiny" style="margin-top:14px"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></p>`;
-  $("#f-church")?.addEventListener("change", async (e) => { S.cid = e.target.value; try { localStorage.setItem("steeple.church", S.cid); } catch {} await loadChurch(); location.hash = "#/"; });
+  $("#f-church")?.addEventListener("change", async (e) => { S.cid = e.target.value; try { localStorage.setItem("greetwell.church", S.cid); } catch {} await loadChurch(); location.hash = "#/"; });
 }
 
 view.addEventListener("click", repeatClicks);

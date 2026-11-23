@@ -1,8 +1,8 @@
 {
-  "name": "steeple-receptionist",
+  "name": "greetwell-desk",
   "version": "1.0.0",
   "private": true,
-  "description": "Greetwell Desk: the AI phone receptionist for churches (Telnyx calls, Claude, Stripe subscriptions).",
+  "description": "Greetwell Desk: the AI phone receptionist for churches (Telnyx calls, Claude, PayPal subscriptions).",
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",

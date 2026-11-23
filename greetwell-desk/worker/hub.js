@@ -1,16 +1,16 @@
 // Greetwell Desk's data and live call handling: one Durable Object (SQLite) holding every church, its people, calls,
 // messages, prayer requests and bookings. Each church only ever sees its own rows (every query is scoped by church).
 import { DurableObject } from "cloudflare:workers";
-import { checkPassword, clean, cleanEmail, hashPassword, localDate, monthKey, newId, nowISO, PLANS, prettyPhone, randomHex, sayTime, sha256, shortTime,
+import { checkPassword, clean, cleanEmail, EXTRA_CALL_CENTS, hashPassword, localDate, monthKey, newId, nowISO, planOf, PLANS, prettyPhone, randomHex, sayTime, sha256, shortTime,
   TERMS_VERSION, usPhone, validZone, wallToUtc, withDefaults, escapeHtml } from "./util.js";
 import { looksUrgent, summarize, turn } from "./ai.js";
-import { sendEmail, telnyx } from "./services.js";
+import { paypal, sendEmail, telnyx } from "./services.js";
 
 const SESSION_DAYS = 30, MAX_CALL_MS = 20 * 60e3, SILENCE_MS = 12000, TICK_MS = 4000;
 const LIVE_STATUSES = new Set(["trialing", "active", "past_due"]);
 const now = () => Date.now();
 
-export class SteepleHub extends DurableObject {
+export class GreetwellHub extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
@@ -22,7 +22,7 @@ export class SteepleHub extends DurableObject {
     x(`CREATE TABLE IF NOT EXISTS resets (token TEXT PRIMARY KEY, account TEXT NOT NULL, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0)`);
     x(`CREATE TABLE IF NOT EXISTS throttle (key TEXT PRIMARY KEY, n INTEGER NOT NULL, until INTEGER NOT NULL)`);
     x(`CREATE TABLE IF NOT EXISTS churches (id TEXT PRIMARY KEY, settings TEXT NOT NULL, plan TEXT NOT NULL DEFAULT 'church', status TEXT NOT NULL DEFAULT 'setup',
-      enabled INTEGER NOT NULL DEFAULT 1, trial_end TEXT, stripe_customer TEXT, stripe_subscription TEXT, phone TEXT UNIQUE, number_status TEXT NOT NULL DEFAULT 'none', number_error TEXT,
+      enabled INTEGER NOT NULL DEFAULT 1, trial_end TEXT, phone TEXT UNIQUE, number_status TEXT NOT NULL DEFAULT 'none', number_error TEXT,
       terms_at TEXT, terms_version TEXT, terms_ip TEXT, terms_by TEXT, alerts TEXT NOT NULL DEFAULT '{}', chat_day TEXT, chat_n INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL)`);
     x(`CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, church TEXT NOT NULL, ccid TEXT UNIQUE, session TEXT, from_number TEXT, to_number TEXT, started TEXT NOT NULL, ended TEXT,
       seconds INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'live', summary TEXT, caller_name TEXT, category TEXT, urgent INTEGER NOT NULL DEFAULT 0, urgent_reason TEXT,
@@ -37,7 +37,17 @@ export class SteepleHub extends DurableObject {
     x(`CREATE TABLE IF NOT EXISTS usage (church TEXT NOT NULL, month TEXT NOT NULL, seconds INTEGER NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (church, month))`);
     x(`CREATE TABLE IF NOT EXISTS seen (id TEXT PRIMARY KEY, at INTEGER NOT NULL)`);
     x(`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)`);
+    // Billing by calls with PayPal (added in version 2; existing data is upgraded in place, nothing is lost).
+    const add = (table, col) => { try { x(`ALTER TABLE ${table} ADD COLUMN ${col}`); } catch { /* already there */ } };
+    for (const col of ["paypal_sub TEXT", "pending_sub TEXT", "trial_used INTEGER NOT NULL DEFAULT 0", "paid_through TEXT", "billing_error TEXT"]) add("churches", col);
+    for (const col of ["extra INTEGER NOT NULL DEFAULT 0", "extra_free INTEGER NOT NULL DEFAULT 0"]) add("usage", col);
+    for (const col of ["stripe_customer", "stripe_subscription"]) { try { x(`ALTER TABLE churches DROP COLUMN ${col}`); } catch { /* not there */ } }
+    // One row per church per month of extra calls billed through PayPal (never billed twice).
+    x(`CREATE TABLE IF NOT EXISTS overages (church TEXT NOT NULL, month TEXT NOT NULL, extra INTEGER NOT NULL, cents INTEGER NOT NULL, status TEXT NOT NULL,
+      step TEXT NOT NULL DEFAULT 'new', ref TEXT, error TEXT, updated TEXT NOT NULL, PRIMARY KEY (church, month))`);
   }
+  /** Calls are answered for churches on a trial or paid plan, and after cancelling until the paid month ends. */
+  isLive(c) { return Boolean(c) && (LIVE_STATUSES.has(c.status) || (c.status === "canceled" && c.paid_through && Date.parse(c.paid_through) > now())); }
   one(q, ...a) { return this.sql.exec(q, ...a).toArray()[0] || null; }
   all(q, ...a) { return this.sql.exec(q, ...a).toArray(); }
   run(q, ...a) { this.sql.exec(q, ...a); }
@@ -129,17 +139,24 @@ export class SteepleHub extends DurableObject {
     if (!c) return null;
     return { ...c, settings: withDefaults(JSON.parse(c.settings)), alerts: JSON.parse(c.alerts || "{}") };
   }
-  usage(churchId, month = monthKey()) { return this.one("SELECT seconds, calls FROM usage WHERE church = ? AND month = ?", churchId, month) || { seconds: 0, calls: 0 }; }
+  usage(churchId, month = monthKey()) { return this.one("SELECT seconds, calls, extra, extra_free FROM usage WHERE church = ? AND month = ?", churchId, month) || { seconds: 0, calls: 0, extra: 0, extra_free: 0 }; }
+  /** This month's calls against the plan: calls, limit, extra calls and what they cost (extra calls during the free trial are free). */
+  usageSummary(c, month = monthKey()) {
+    const u = this.usage(c.id, month), plan = planOf(this.env, c.plan), charged = Math.max(0, u.extra - u.extra_free);
+    const o = this.one("SELECT * FROM overages WHERE church = ? AND month = ?", c.id, month);
+    return { month, calls: u.calls, limit: plan.calls, extra: u.extra, extraFree: u.extra_free, extraCharged: charged, extraCents: charged * EXTRA_CALL_CENTS, billing: o ? { status: o.status, error: o.error, cents: o.cents } : null };
+  }
   church(churchId) {
     const c = this.#church(churchId);
     if (!c) return null;
-    const u = this.usage(churchId), plan = PLANS[c.plan] || PLANS.church;
+    const plan = planOf(this.env, c.plan), usage = this.usageSummary(c);
+    const prev = this.usageSummary(c, monthKey(Date.parse(`${monthKey()}-01T00:00:00Z`) - 864e5));
     const open = (kind) => this.one("SELECT COUNT(*) AS n FROM items WHERE church = ? AND kind = ? AND status = 'new'", churchId, kind).n;
     return {
-      id: c.id, settings: c.settings, plan: plan.id, planName: plan.name, planMinutes: plan.minutes, status: c.status, enabled: Boolean(c.enabled), trialEnd: c.trial_end,
-      billing: Boolean(c.stripe_customer), phone: c.phone, phonePretty: prettyPhone(c.phone), numberStatus: c.number_status, numberError: c.number_error,
+      id: c.id, settings: c.settings, plan: plan.id, planName: plan.name, planPriceCents: plan.priceCents, planCalls: plan.calls, status: c.status, enabled: Boolean(c.enabled), trialEnd: c.trial_end,
+      live: this.isLive(c), billing: Boolean(c.paypal_sub), trialUsed: Boolean(c.trial_used), paidThrough: c.paid_through, billingError: c.billing_error, phone: c.phone, phonePretty: prettyPhone(c.phone), numberStatus: c.number_status, numberError: c.number_error,
       termsAt: c.terms_at, termsVersion: c.terms_version, termsCurrent: c.terms_version === TERMS_VERSION,
-      minutesUsed: Math.ceil(u.seconds / 60), callsThisMonth: u.calls,
+      usage, lastMonth: prev.calls || prev.billing ? prev : null, extraCallCents: EXTRA_CALL_CENTS,
       counts: { messages: open("message"), prayers: open("prayer"), urgent: this.one("SELECT COUNT(*) AS n FROM items WHERE church = ? AND urgent = 1 AND status = 'new'", churchId).n,
         bookings: this.one("SELECT COUNT(*) AS n FROM bookings WHERE church = ? AND status = 'booked' AND start_ms > ?", churchId, now()).n },
       ready: this.#readiness(c),
@@ -311,7 +328,7 @@ export class SteepleHub extends DurableObject {
       const callId = newId("call");
       this.run("INSERT INTO calls (id, church, ccid, session, from_number, to_number, started, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", callId, church?.id || "unknown",
         p.call_control_id, p.call_session_id || null, usPhone(p.from) || clean(p.from, 40), to, p.start_time || nowISO(),
-        JSON.stringify({ mode: church && church.enabled && LIVE_STATUSES.has(church.status) ? "live" : "closed", speaking: false, thinking: false, pending: [], last: now(), reprompts: 0 }));
+        JSON.stringify({ mode: church && church.enabled && this.isLive(church) ? "live" : "closed", speaking: false, thinking: false, pending: [], last: now(), reprompts: 0 }));
       await T.answer(p.call_control_id, btoa(JSON.stringify({ call: callId })));
       return;
     }
@@ -330,7 +347,7 @@ export class SteepleHub extends DurableObject {
         const greeting = s.greeting || `Thank you for calling ${s.name}. This is the church's virtual assistant.`;
         const consent = "This call is recorded and transcribed so we can help you.";
         save({ speaking: true, last: now() });
-        this.#addTranscript(call.id, "steeple", `${greeting} ${consent} How can I help you today?`);
+        this.#addTranscript(call.id, "desk", `${greeting} ${consent} How can I help you today?`);
         await T.record(call.ccid).catch(() => {});
         await T.speak(call.ccid, `${greeting} ${consent} How can I help you today?`, s.voice);
         await T.transcribe(call.ccid);
@@ -395,7 +412,7 @@ export class SteepleHub extends DurableObject {
       const cur = JSON.parse(this.one("SELECT state FROM calls WHERE id = ?", callId)?.state || "{}");
       this.run("UPDATE calls SET history = ?, state = ? WHERE id = ?", JSON.stringify(reply.messages.slice(-60)), JSON.stringify({ ...cur, thinking: false, speaking: Boolean(reply.text), ending: reply.endCall, last: now() }), callId);
       const T = telnyx(this.env);
-      if (reply.text) { this.#addTranscript(callId, "steeple", reply.text); await T.speak(row.ccid, reply.text, church.settings.voice).catch((e) => console.error("speak failed", e?.message)); }
+      if (reply.text) { this.#addTranscript(callId, "desk", reply.text); await T.speak(row.ccid, reply.text, church.settings.voice).catch((e) => console.error("speak failed", e?.message)); }
       else if (reply.endCall) await T.hangup(row.ccid).catch(() => {});
       if (reply.endCall) return;
     }
@@ -426,7 +443,7 @@ export class SteepleHub extends DurableObject {
     }
     throw new Error(`unknown tool ${name}`);
   }
-  /** The call ended: minutes, summary, and the text and email to the church (urgent ones first). */
+  /** The call ended: count it, write the summary, and text and email the church (urgent ones first). */
   async #finish(callId, endedAt, startTime) {
     const row = this.one("SELECT * FROM calls WHERE id = ?", callId);
     if (!row || row.status === "done") return;
@@ -434,9 +451,15 @@ export class SteepleHub extends DurableObject {
     this.run("UPDATE calls SET status = 'done', ended = ?, seconds = ? WHERE id = ?", endedAt, seconds, callId);
     const church = this.#church(row.church);
     if (!church) return;
-    this.run("INSERT INTO usage (church, month, seconds, calls) VALUES (?, ?, ?, 1) ON CONFLICT(church, month) DO UPDATE SET seconds = seconds + excluded.seconds, calls = calls + 1", church.id, monthKey(), seconds);
     const turns = JSON.parse(row.transcript || "[]");
     const callerSaid = turns.filter((t) => t.who === "caller").map((t) => t.text).join(" ");
+    // A call counts toward the plan when Greetwell Desk answered it for a live church and the caller said something
+    // (hang-ups and silent calls are free). Calls over the plan's limit are extra calls; during the free trial they're free.
+    if (JSON.parse(row.state || "{}").mode === "live" && callerSaid.trim()) {
+      const month = monthKey(), limit = planOf(this.env, church.plan).calls;
+      this.run("INSERT INTO usage (church, month, seconds, calls) VALUES (?, ?, ?, 1) ON CONFLICT(church, month) DO UPDATE SET seconds = seconds + excluded.seconds, calls = calls + 1", church.id, month, seconds);
+      if (this.usage(church.id, month).calls > limit) this.run("UPDATE usage SET extra = extra + 1, extra_free = extra_free + ? WHERE church = ? AND month = ?", church.status === "trialing" ? 1 : 0, church.id, month);
+    }
     const text = turns.map((t) => `${t.who === "caller" ? "Caller" : "Receptionist"}: ${t.text}`).join("\n");
     let sum;
     try { sum = await summarize(this.env, church.settings, callerSaid ? text : ""); }
@@ -478,13 +501,14 @@ export class SteepleHub extends DurableObject {
     this.run("UPDATE calls SET notify = ? WHERE id = ?", JSON.stringify(result), callId);
   }
   async #usageAlerts(church) {
-    const plan = PLANS[church.plan] || PLANS.church, used = Math.ceil(this.usage(church.id).seconds / 60), month = monthKey(), alerts = church.alerts;
+    const u = this.usageSummary(church), plan = planOf(this.env, church.plan), month = u.month, alerts = church.alerts;
     for (const pct of [100, 80]) {
-      if (used >= plan.minutes * pct / 100 && alerts[`${month}:${pct}`] !== true) {
+      if (u.calls >= plan.calls * pct / 100 && alerts[`${month}:${pct}`] !== true) {
         alerts[`${month}:${pct}`] = true; if (pct === 100) alerts[`${month}:80`] = true;
         this.run("UPDATE churches SET alerts = ? WHERE id = ?", JSON.stringify(alerts), church.id);
-        await sendEmail(this.env, { to: church.settings.notify.emails, subject: `Greetwell Desk: ${pct}% of this month's minutes used`,
-          text: `${church.settings.name} has used ${used} of ${plan.minutes} minutes on the ${plan.name} plan this month. Greetwell Desk keeps answering every call; to add minutes, change your plan in Greetwell Desk → Billing.` }).catch(() => {});
+        const extra = `Greetwell Desk keeps answering every call. Each call over ${plan.calls} this month is an extra call at $${(EXTRA_CALL_CENTS / 100).toFixed(2)}, billed through PayPal after the month ends${church.status === "trialing" ? " (extra calls during your free trial are free)" : ""}. To get more calls in your plan, open Greetwell Desk → Billing.`;
+        await sendEmail(this.env, { to: church.settings.notify.emails, subject: pct === 100 ? `Greetwell Desk: you've reached this month's ${plan.calls} calls` : `Greetwell Desk: ${u.calls} of ${plan.calls} calls used this month`,
+          text: `${church.settings.name} has had ${u.calls} of the ${plan.calls} calls in the ${plan.name} plan this month.\n\n${extra}` }).catch(() => {});
         break;
       }
     }
@@ -504,13 +528,14 @@ export class SteepleHub extends DurableObject {
         const n = (st.reprompts || 0) + 1, last = n >= 3;
         this.run("UPDATE calls SET state = ? WHERE id = ?", JSON.stringify({ ...st, reprompts: n, speaking: true, ending: last, last: now() }), row.id);
         const say = last ? "I haven't heard anything, so I'll let you go. Please call back anytime. God bless, goodbye." : "Are you still there? Take your time, I'm listening.";
-        this.#addTranscript(row.id, "steeple", say);
+        this.#addTranscript(row.id, "desk", say);
         await T.speak(row.ccid, say, church?.settings.voice).catch(() => {});
       }
     }
     if (this.one("SELECT 1 AS x FROM calls WHERE status = 'live'")) await this.ctx.storage.setAlarm(now() + TICK_MS);
     else {
       // Daily retention: transcripts and recordings older than each church's setting are removed (summaries stay).
+      try { await this.billExtraCalls(); } catch (e) { console.error("extra-call billing", e?.message); }
       const last = Number(this.kv("retention_at") || 0);
       if (now() - last > 864e5) {
         this.setKv("retention_at", String(now()));
@@ -545,21 +570,81 @@ export class SteepleHub extends DurableObject {
     return { ok: true, reply: r.text, actions, endCall: r.endCall };
   }
 
-  // ── Billing (from Stripe webhooks) and the church's number ─────────────────────────────────────────────────
-  setPlan(churchId, plan) { if (PLANS[plan]) this.run("UPDATE churches SET plan = ? WHERE id = ?", plan, churchId); return { ok: true }; }
-  stripeCustomer(churchId) { return this.one("SELECT stripe_customer FROM churches WHERE id = ?", churchId)?.stripe_customer || null; }
-  applySubscription({ churchId, customer, subscription, status, plan, trialEnd }) {
-    const c = (churchId && this.one("SELECT id FROM churches WHERE id = ?", churchId)) || (subscription && this.one("SELECT id FROM churches WHERE stripe_subscription = ?", subscription))
-      || (customer && this.one("SELECT id FROM churches WHERE stripe_customer = ?", customer));
-    if (!c) return { error: "unknown church" };
-    this.run(`UPDATE churches SET stripe_customer = COALESCE(?, stripe_customer), stripe_subscription = COALESCE(?, stripe_subscription), status = COALESCE(?, status),
-      plan = COALESCE(?, plan), trial_end = COALESCE(?, trial_end) WHERE id = ?`, customer || null, subscription || null, status || null, plan && PLANS[plan] ? plan : null, trialEnd || null, c.id);
-    return { ok: true, churchId: c.id, church: this.#church(c.id) };
+  // ── Billing with PayPal: plans, subscriptions and extra calls ────────────────────────────────────────────
+  paypalPlans() { try { return JSON.parse(this.kv("paypal_plans") || "null"); } catch { return null; } }
+  savePaypalSetup(setup) { this.setKv("paypal_plans", JSON.stringify(setup)); return { ok: true }; }
+  billingInfo(churchId) {
+    const c = this.#church(churchId);
+    return c && { plan: c.plan, status: c.status, sub: c.paypal_sub, pendingSub: c.pending_sub, trialUsed: Boolean(c.trial_used) };
+  }
+  setPendingSub(churchId, subId) { this.run("UPDATE churches SET pending_sub = ? WHERE id = ?", subId, churchId); return { ok: true }; }
+  churchForSub(subId) { return this.one("SELECT id FROM churches WHERE paypal_sub = ? OR pending_sub = ?", subId, subId)?.id || null; }
+  /** Save a PayPal subscription's current state (always read fresh from PayPal, so the newest state wins). */
+  applyPaypal(sub) {
+    const setup = this.paypalPlans() || { plans: {} };
+    const churchId = (sub.custom_id && this.one("SELECT id FROM churches WHERE id = ?", sub.custom_id)?.id) || this.churchForSub(sub.id);
+    if (!churchId) return { error: "unknown church" };
+    const c = this.#church(churchId);
+    // A different subscription than the church's current one only takes over once it is approved or active.
+    if (c.paypal_sub && c.paypal_sub !== sub.id && !["ACTIVE", "APPROVED"].includes(sub.status)) return { ok: true, churchId, ignored: true };
+    const planKey = Object.entries(setup.plans || {}).find(([, v]) => v === sub.plan_id)?.[0]?.replace(/_trial$/, "") || null;
+    const trial = (sub.billing_info?.cycle_executions || []).find((x) => x.tenure_type === "TRIAL");
+    const inTrial = sub.status === "ACTIVE" && trial && Number(trial.cycles_completed) === 0 && Number(trial.cycles_remaining) > 0;
+    const status = { ACTIVE: inTrial ? "trialing" : "active", APPROVED: "incomplete", APPROVAL_PENDING: "incomplete", SUSPENDED: "past_due", CANCELLED: "canceled", EXPIRED: "canceled" }[sub.status] || c.status;
+    const trialEnd = inTrial && sub.start_time ? new Date(Date.parse(sub.start_time) + 14 * 864e5).toISOString() : null;
+    const next = sub.billing_info?.next_billing_time || null;
+    const paidThrough = next && Date.parse(next) > Date.parse(c.paid_through || 0) ? next : c.paid_through;
+    this.run(`UPDATE churches SET paypal_sub = ?, pending_sub = CASE WHEN pending_sub = ? THEN NULL ELSE pending_sub END, status = ?, plan = COALESCE(?, plan),
+      trial_end = COALESCE(?, trial_end), paid_through = ?, trial_used = CASE WHEN ? THEN 1 ELSE trial_used END, billing_error = NULL WHERE id = ?`,
+      ["ACTIVE", "SUSPENDED", "CANCELLED", "EXPIRED"].includes(sub.status) || !c.paypal_sub ? sub.id : c.paypal_sub, sub.id, status, planKey && PLANS[planKey] ? planKey : null,
+      trialEnd, paidThrough, ["ACTIVE", "SUSPENDED", "CANCELLED", "EXPIRED"].includes(sub.status) ? 1 : 0, churchId);
+    return { ok: true, churchId };
+  }
+  setBillingError(churchId, msg) { this.run("UPDATE churches SET billing_error = ? WHERE id = ?", clean(msg, 300), churchId); }
+  /**
+   * Extra calls of finished months are billed through PayPal: add them to the subscription's outstanding balance, then
+   * capture that amount. Each church and month is billed once; each step is saved, so a retry never adds it twice.
+   * If the capture doesn't go through, PayPal bills the outstanding balance with the next payment (auto_bill_outstanding).
+   */
+  async billExtraCalls({ month = null, church = null, retry = false } = {}) {
+    const current = monthKey(), done = [];
+    const rows = this.all(`SELECT u.church, u.month, u.extra, u.extra_free FROM usage u WHERE u.extra > u.extra_free ${month ? "AND u.month = ?" : "AND u.month < ?"} ${church ? "AND u.church = ?" : ""}`,
+      ...[month || current, ...(church ? [church] : [])]);
+    for (const u of rows) {
+      if (u.month >= current && !(this.env.TEST_MODE === "1" && month)) continue; // (only finished months)
+      const extra = u.extra - u.extra_free, cents = extra * EXTRA_CALL_CENTS;
+      let o = this.one("SELECT * FROM overages WHERE church = ? AND month = ?", u.church, u.month);
+      if (o && (o.status === "paid" || o.status === "added" || o.status === "waived" || (o.status === "failed" && !retry))) continue;
+      if (!o) { this.run("INSERT INTO overages (church, month, extra, cents, status, updated) VALUES (?, ?, ?, ?, 'pending', ?)", u.church, u.month, extra, cents, nowISO()); o = this.one("SELECT * FROM overages WHERE church = ? AND month = ?", u.church, u.month); }
+      const c = this.#church(u.church), P = paypal(this.env), mark = (patch) => {
+        const cols = Object.keys(patch); this.run(`UPDATE overages SET ${cols.map((k) => `${k} = ?`).join(", ")}, updated = ? WHERE church = ? AND month = ?`, ...cols.map((k) => patch[k]), nowISO(), u.church, u.month);
+      };
+      try {
+        if (!c?.paypal_sub) throw new Error("No PayPal subscription to bill.");
+        if (o.step === "new") {
+          const sub = await P.subscription(c.paypal_sub);
+          const owed = Math.round(Number(sub.billing_info?.outstanding_balance?.value || 0) * 100);
+          await P.setOutstanding(c.paypal_sub, owed + o.cents);
+          mark({ step: "balance_added", status: "added", error: null });
+        }
+        try {
+          const t = await P.capture(c.paypal_sub, o.cents, `Greetwell Desk extra calls ${u.month}: ${o.extra} x $${(EXTRA_CALL_CENTS / 100).toFixed(2)}`);
+          mark({ step: "captured", status: "paid", ref: t?.id || "accepted", error: null });
+        } catch (e) { mark({ status: "added", error: `Added to the next PayPal payment (${clean(e.message, 160)})` }); }
+        done.push({ church: u.church, month: u.month, cents: o.cents });
+      } catch (e) { mark({ status: "failed", error: clean(e.message, 250) }); }
+    }
+    return { ok: true, billed: done };
+  }
+  waiveExtra(churchId, month) { this.run("UPDATE overages SET status = 'waived', updated = ? WHERE church = ? AND month = ? AND status != 'paid'", nowISO(), churchId, month); return { ok: true }; }
+  overageList() {
+    return this.all("SELECT o.*, c.settings FROM overages o JOIN churches c ON c.id = o.church ORDER BY o.month DESC, o.updated DESC LIMIT 200")
+      .map(({ settings, ...o }) => ({ ...o, name: withDefaults(JSON.parse(settings)).name }));
   }
   /** Claims the right to order this church's number (atomic: two webhooks at once can't order two numbers). */
   claimNumber(churchId) {
     const c = this.#church(churchId);
-    if (!c || c.phone || !LIVE_STATUSES.has(c.status) || !["none", "failed"].includes(c.number_status)) return null;
+    if (!c || c.phone || !this.isLive(c) || !["none", "failed"].includes(c.number_status)) return null;
     this.run("UPDATE churches SET number_status = 'ordering', number_error = NULL WHERE id = ?", churchId);
     return { areaCode: c.settings.areaCode };
   }
@@ -593,10 +678,12 @@ export class SteepleHub extends DurableObject {
   ownerChurches() {
     const month = monthKey();
     return this.all("SELECT * FROM churches ORDER BY created DESC").map((c) => {
-      const s = withDefaults(JSON.parse(c.settings)), plan = PLANS[c.plan] || PLANS.church, u = this.usage(c.id, month);
+      const s = withDefaults(JSON.parse(c.settings)), plan = planOf(this.env, c.plan), u = this.usageSummary(c, month);
+      const prevMonth = monthKey(Date.parse(`${month}-01T00:00:00Z`) - 864e5), prev = this.usageSummary(c, prevMonth);
       const owner = this.one("SELECT a.name, a.email FROM members m JOIN accounts a ON a.id = m.account WHERE m.church = ? AND m.role = 'owner'", c.id);
       return { id: c.id, name: s.name, owner, plan: plan.id, planName: plan.name, priceCents: plan.priceCents, status: c.status, enabled: Boolean(c.enabled), trialEnd: c.trial_end,
-        phone: prettyPhone(c.phone), numberStatus: c.number_status, numberError: c.number_error, minutes: Math.ceil(u.seconds / 60), planMinutes: plan.minutes, calls: u.calls,
+        phone: prettyPhone(c.phone), numberStatus: c.number_status, numberError: c.number_error, calls: u.calls, planCalls: plan.calls, extra: u.extra, extraFree: u.extraFree, extraCents: u.extraCents,
+        lastMonth: { month: prevMonth, calls: prev.calls, extra: prev.extraCharged, cents: prev.extraCents, billing: prev.billing }, paypal: Boolean(c.paypal_sub), billingError: c.billing_error, paidThrough: c.paid_through,
         totalCalls: this.one("SELECT COUNT(*) AS n FROM calls WHERE church = ?", c.id).n, urgentOpen: this.one("SELECT COUNT(*) AS n FROM items WHERE church = ? AND urgent = 1 AND status = 'new'", c.id).n,
         termsAt: c.terms_at, created: c.created, lastCall: this.one("SELECT MAX(started) AS t FROM calls WHERE church = ?", c.id).t };
     });

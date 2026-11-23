@@ -1,15 +1,15 @@
 // Greetwell Desk — the AI phone receptionist for churches. The Worker routes pages, the church and owner APIs, and the
-// Telnyx and Stripe webhooks; all data and live call handling lives in the SteepleHub Durable Object.
+// Telnyx and PayPal webhooks; all data and live call handling lives in the GreetwellHub Durable Object.
 import { ASSETS } from "./assets.js";
-import { PLANS, TRIAL_DAYS, TERMS_VERSION, verifyStripe, verifyTelnyx, clean, escapeHtml, b64ToBytes } from "./util.js";
-import { sendEmail, stripe, telnyx } from "./services.js";
-export { SteepleHub } from "./hub.js";
+import { EXTRA_CALL_CENTS, PLANS, planOf, TRIAL_DAYS, TERMS_VERSION, verifyTelnyx, clean, escapeHtml, b64ToBytes } from "./util.js";
+import { paypal, sendEmail, telnyx } from "./services.js";
+export { GreetwellHub } from "./hub.js";
 
-const COOKIE = "steeple_s", OWNER_COOKIE = "steeple_o";
+const COOKIE = "gd_s", OWNER_COOKIE = "gd_o";
 const hub = (env) => env.HUB.get(env.HUB.idFromName("main"));
 
 const SECURITY = {
-  "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://checkout.stripe.com https://billing.stripe.com",
+  "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://www.paypal.com https://www.sandbox.paypal.com",
   "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
@@ -60,15 +60,17 @@ async function provisionNumber(env, churchId) {
   }
 }
 
-const planForPrice = (env, priceId) => Object.values(PLANS).find((p) => env[p.envPrice] && env[p.envPrice] === priceId)?.id || null;
-
-async function applyStripeSubscription(env, subId, hintChurch) {
-  const sub = await stripe(env).subscription(subId); // always read the current state (events can arrive out of order)
-  const r = await hub(env).applySubscription({ churchId: sub.metadata?.church_id || hintChurch, customer: typeof sub.customer === "string" ? sub.customer : sub.customer?.id,
-    subscription: sub.id, status: sub.status, plan: planForPrice(env, sub.items?.data?.[0]?.price?.id), trialEnd: sub.trial_end ? new Date(sub.trial_end * 1000).toISOString() : null });
-  if (r.ok) await provisionNumber(env, r.churchId);
+/** Read a PayPal subscription fresh (events can arrive out of order) and save it; a new plan gets its phone number. */
+async function syncSubscription(env, subId) {
+  const sub = await paypal(env).subscription(subId);
+  const r = await hub(env).applyPaypal(sub);
+  if (r.ok && !r.ignored) await provisionNumber(env, r.churchId);
   return r;
 }
+const approveLink = (r) => (r?.links || []).find((l) => l.rel === "approve") || (r?.links || []).find((l) => l.rel === "payer-action")
+  || (r?.links || []).find((l) => /paypal\.com\/(webapps|checkoutnow|billing)/.test(l.href || ""));
+const PLAN_KEYS = ["church", "growing"];
+const paypalReady = (setup) => Boolean(setup?.webhookId && PLAN_KEYS.every((k) => setup.plans?.[k] && setup.plans?.[`${k}_trial`]));
 
 export default {
   async fetch(req, env, ctx) {
@@ -82,13 +84,24 @@ export default {
         ctx.waitUntil(hub(env).onTelnyx(event).catch((e) => console.error("telnyx event failed", e?.message)));
         return json({ ok: true });
       }
-      if (path === "/hooks/stripe" && method === "POST") {
+      if (path === "/hooks/paypal" && method === "POST") {
         const raw = await req.text();
-        if (!(await verifyStripe(raw, req.headers.get("Stripe-Signature"), env.STRIPE_WEBHOOK_SECRET))) return fail("bad signature", 401);
-        const ev = JSON.parse(raw), o = ev.data?.object || {};
-        if (ev.type === "checkout.session.completed" && o.mode === "subscription" && o.subscription) await applyStripeSubscription(env, typeof o.subscription === "string" ? o.subscription : o.subscription.id, o.client_reference_id);
-        else if (/^customer\.subscription\.(created|updated|deleted|paused|resumed|trial_will_end)$/.test(ev.type) && o.id) await applyStripeSubscription(env, o.id, o.metadata?.church_id);
+        let event; try { event = JSON.parse(raw); } catch { return fail("bad json"); }
+        const setup = await hub(env).paypalPlans();
+        if (!setup?.webhookId) return fail("PayPal isn't set up yet.", 503);
+        let ok = false; try { ok = await paypal(env).verifyWebhook(req.headers, event, setup.webhookId); } catch (e) { console.error("paypal verify", e.message); return fail("couldn't verify", 503); }
+        if (!ok) return fail("bad signature", 401);
+        const r = event.resource || {};
+        const subId = r.billing_agreement_id || (/^BILLING\.SUBSCRIPTION\./.test(event.event_type || "") ? r.id : null) || (/^I-/.test(r.id || "") ? r.id : null);
+        if (subId) await syncSubscription(env, subId);
         return json({ received: true });
+      }
+      // PayPal sends the church back here after approving (or changing) a plan.
+      if (path === "/paypal/return" && method === "GET") {
+        const churchId = clean(url.searchParams.get("church"), 40);
+        const subId = clean(url.searchParams.get("subscription_id"), 60) || (await hub(env).billingInfo(churchId))?.pendingSub || (await hub(env).billingInfo(churchId))?.sub;
+        if (subId) { try { await syncSubscription(env, subId); } catch (e) { console.error("paypal return", e.message); await hub(env).setBillingError(churchId, `We couldn't confirm your plan with PayPal yet: ${e.message}`); } }
+        return new Response(null, { status: 302, headers: { Location: "/app#/billing?started=1", ...SECURITY } });
       }
 
       // ── APIs ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -150,7 +163,7 @@ async function api(req, env, ctx, url, path, method) {
       return r.error ? fail(r.error) : json({ ok: true, churchId: r.churchId }, 200, { "Set-Cookie": cookie(COOKIE, r.token, 2592000) });
     }
   }
-  if (path === "/api/plans" && method === "GET") return json({ plans: Object.values(PLANS).map(({ envPrice, ...p }) => p), trialDays: TRIAL_DAYS, termsVersion: TERMS_VERSION });
+  if (path === "/api/plans" && method === "GET") return json({ plans: PLAN_KEYS.map((k) => planOf(env, k)), extraCallCents: EXTRA_CALL_CENTS, trialDays: TRIAL_DAYS, termsVersion: TERMS_VERSION });
 
   // Owner console
   if (parts[0] === "owner") return ownerApi(req, env, H, parts.slice(1), method, ip);
@@ -213,22 +226,37 @@ async function api(req, env, ctx, url, path, method) {
   }
   if (r0 === "billing") {
     if (!admin) return fail("Only admins can manage billing.", 403);
+    const P = paypal(env), setup = await H.paypalPlans(), info = await H.billingInfo(cid);
+    if (!P.ready || !paypalReady(setup)) return fail("Payments aren't connected yet. Please try again soon.", 503);
+    const returnUrl = `${origin}/paypal/return?church=${encodeURIComponent(cid)}`, cancelUrl = `${origin}/app#/billing`;
     if (r1 === "checkout" && method === "POST") {
-      const b = await body(req), plan = PLANS[b?.plan];
-      if (!plan) return fail("Choose a plan.");
-      if (!env[plan.envPrice]) return fail("Payments aren't connected yet. Please try again soon.", 503);
-      const customer = await H.stripeCustomer(cid);
-      if (customer && ["trialing", "active", "past_due"].includes(church.status)) {
-        const p = await stripe(env).portal(customer, `${origin}/app#/billing`); return json({ url: p.url }); // change plans in the portal
+      const b = await body(req);
+      if (!PLAN_KEYS.includes(b?.plan)) return fail("Choose a plan.");
+      const current = info.sub && ["trialing", "active", "past_due"].includes(info.status);
+      if (current) {
+        if (info.plan === b.plan) return fail(`You're already on the ${PLANS[b.plan].name} plan.`);
+        const r = await P.revise({ id: info.sub, planId: setup.plans[b.plan], returnUrl, cancelUrl }); // a plan change needs the church's OK in PayPal
+        const link = approveLink(r);
+        if (!link) { await syncSubscription(env, info.sub); return json({ url: "/app#/billing?started=1" }); }
+        return json({ url: link.href });
       }
-      const s = await stripe(env).checkout({ priceId: env[plan.envPrice], churchId: cid, email: me.account.email, customer, trialDays: customer ? 0 : TRIAL_DAYS,
-        successUrl: `${origin}/app#/billing?started=1`, cancelUrl: `${origin}/app#/billing` });
-      return json({ url: s.url });
+      const planId = setup.plans[info.trialUsed ? b.plan : `${b.plan}_trial`];
+      const r = await P.createSubscription({ planId, churchId: cid, returnUrl, cancelUrl });
+      const link = approveLink(r);
+      if (!r.id || !link) return fail("PayPal didn't return a sign-up link. Please try again.", 502);
+      await H.setPendingSub(cid, r.id);
+      return json({ url: link.href });
     }
-    if (r1 === "portal" && method === "POST") {
-      const customer = await H.stripeCustomer(cid);
-      if (!customer) return fail("Start a plan first.");
-      const p = await stripe(env).portal(customer, `${origin}/app#/billing`); return json({ url: p.url });
+    if (r1 === "cancel" && method === "POST") {
+      if (!info.sub) return fail("There's no plan to cancel.");
+      await P.cancel(info.sub, "Cancelled by the church in Greetwell Desk");
+      await syncSubscription(env, info.sub);
+      return json({ church: await H.church(cid) });
+    }
+    if (r1 === "refresh" && method === "POST") {
+      const id = info.pendingSub || info.sub;
+      if (id) await syncSubscription(env, id);
+      return json({ church: await H.church(cid) });
     }
   }
   if (r0 === "number" && r1 === "retry" && method === "POST") {
@@ -261,11 +289,41 @@ async function ownerApi(req, env, H, parts, method, ip) {
   if (a === "login" && method === "POST") { const b = await body(req); const r = await H.ownerLogin(b?.passcode, ip); return r.error ? fail(r.error, 401) : json({ ok: true }, 200, { "Set-Cookie": cookie(OWNER_COOKIE, r.token, 43200) }); }
   if (a === "logout" && method === "POST") return json({ ok: true }, 200, { "Set-Cookie": cookie(OWNER_COOKIE, "", 0) });
   if (!(await H.isOwner(readCookie(req, OWNER_COOKIE)))) return fail("Owner sign-in needed.", 401);
-  if (a === "churches" && !id && method === "GET") return json({ churches: await H.ownerChurches(), plans: PLANS, services: {
-    telnyx: Boolean(env.TELNYX_API_KEY && env.TELNYX_PUBLIC_KEY && env.TELNYX_CONNECTION_ID), texting: Boolean(env.TELNYX_MESSAGING_PROFILE_ID), stripe: Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET),
-    prices: Object.values(PLANS).every((p) => env[p.envPrice]), email: Boolean(env.RESEND_API_KEY && env.EMAIL_FROM), ai: Boolean(env.ANTHROPIC_API_KEY) } });
+  if (a === "churches" && !id && method === "GET") return json({ churches: await H.ownerChurches(), plans: PLANS, extraCallCents: EXTRA_CALL_CENTS, services: {
+    telnyx: Boolean(env.TELNYX_API_KEY && env.TELNYX_PUBLIC_KEY && env.TELNYX_CONNECTION_ID), texting: Boolean(env.TELNYX_MESSAGING_PROFILE_ID), paypal: paypal(env).ready, paypalPlans: paypalReady(await H.paypalPlans()), email: Boolean(env.RESEND_API_KEY && env.EMAIL_FROM), ai: Boolean(env.ANTHROPIC_API_KEY) } });
+  if (a === "paypal" && id === "setup" && method === "POST") return json(await setupPaypal(env, H, originOf(env, req)));
+  if (a === "overages" && !id && method === "GET") return json({ overages: await H.overageList() });
+  if (a === "overages" && id === "run" && method === "POST") { const b = await body(req); return json(await H.billExtraCalls({ month: /^\d{4}-\d{2}$/.test(b?.month || "") ? b.month : null })); }
+  if (a === "churches" && id && sub === "extra" && method === "POST") {
+    const b = await body(req); if (!/^\d{4}-\d{2}$/.test(b?.month || "")) return fail("Choose a month.");
+    return json(b.action === "waive" ? await H.waiveExtra(id, b.month) : await H.billExtraCalls({ month: b.month, church: id, retry: true }));
+  }
   if (a === "churches" && id && sub === "calls" && method === "GET") return json({ calls: await H.ownerCalls(id) });
   if (a === "churches" && id && sub === "enabled" && method === "POST") { const b = await body(req); return json(await H.setEnabled(id, Boolean(b?.enabled))); }
   if (a === "churches" && id && sub === "number" && method === "POST") { await H.setNumber(id, null, "failed", "Retry requested by owner"); await provisionNumber(env, id); return json({ ok: true }); }
   return fail("Not found.", 404);
+}
+
+/** One tap in the owner console: PayPal product, the two plans (each with and without the 14-day free trial) and the webhook. */
+async function setupPaypal(env, H, origin) {
+  const P = paypal(env);
+  if (!P.ready) return { error: "Add PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET in Cloudflare first." };
+  const prev = (await H.paypalPlans()) || {};
+  const out = { productId: prev.productId, plans: { ...(prev.plans || {}) }, webhookId: prev.webhookId, origin, at: new Date().toISOString() };
+  try {
+    if (!out.productId) out.productId = (await P.createProduct("Greetwell Desk")).id;
+    for (const k of PLAN_KEYS) {
+      const p = PLANS[k];
+      if (!out.plans[`${k}_trial`]) out.plans[`${k}_trial`] = (await P.createPlan({ productId: out.productId, name: `Greetwell Desk ${p.name} (14-day free trial)`, cents: p.priceCents, trialDays: TRIAL_DAYS })).id;
+      if (!out.plans[k]) out.plans[k] = (await P.createPlan({ productId: out.productId, name: `Greetwell Desk ${p.name}`, cents: p.priceCents, trialDays: 0 })).id;
+      await H.savePaypalSetup(out); // (saved as it goes, so a retry never makes duplicates)
+    }
+    const hookUrl = `${origin}/hooks/paypal`;
+    if (!out.webhookId || prev.origin !== origin) {
+      try { out.webhookId = (await P.createWebhook(hookUrl)).id; }
+      catch (e) { if (e.name2 !== "WEBHOOK_URL_ALREADY_EXISTS") throw e; out.webhookId = ((await P.listWebhooks()).webhooks || []).find((w) => w.url === hookUrl)?.id; }
+    }
+    await H.savePaypalSetup(out);
+    return { ok: true, setup: { plans: Object.keys(out.plans).length, webhook: Boolean(out.webhookId) } };
+  } catch (e) { await H.savePaypalSetup(out); return { error: e.message }; }
 }
