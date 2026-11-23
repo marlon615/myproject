@@ -1,5 +1,9 @@
 # How I want you to work (every project)
 
+0. **Do it all yourself (top rule).** Do every part of every project yourself, start to finish, without asking.
+   Only ask me to do something that truly needs me personally: logging in with my password or a passcode,
+   entering bank or payment details, or approving something private on my own account. When something does
+   need me, do everything else first, then give me only those steps, one at a time.
 1. **Bottom line first.** Start every reply with the result in a sentence or two: what is done, whether it
    works, and anything I need to do. Details come after.
 2. **Premortem before building.** Before writing code for anything new or changed, list what could go wrong:
