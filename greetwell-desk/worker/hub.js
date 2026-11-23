@@ -42,6 +42,8 @@ export class GreetwellHub extends DurableObject {
     for (const col of ["paypal_sub TEXT", "pending_sub TEXT", "trial_used INTEGER NOT NULL DEFAULT 0", "paid_through TEXT", "billing_error TEXT"]) add("churches", col);
     for (const col of ["extra INTEGER NOT NULL DEFAULT 0", "extra_free INTEGER NOT NULL DEFAULT 0"]) add("usage", col);
     for (const col of ["stripe_customer", "stripe_subscription"]) { try { x(`ALTER TABLE churches DROP COLUMN ${col}`); } catch { /* not there */ } }
+    // Churches left "incomplete" by a PayPal checkout that was opened but never approved go back to how they were.
+    x(`UPDATE churches SET status = 'setup', pending_sub = COALESCE(pending_sub, paypal_sub), paypal_sub = NULL WHERE status = 'incomplete' AND trial_used = 0`);
     // One row per church per month of extra calls billed through PayPal (never billed twice).
     x(`CREATE TABLE IF NOT EXISTS overages (church TEXT NOT NULL, month TEXT NOT NULL, extra INTEGER NOT NULL, cents INTEGER NOT NULL, status TEXT NOT NULL,
       step TEXT NOT NULL DEFAULT 'new', ref TEXT, error TEXT, updated TEXT NOT NULL, PRIMARY KEY (church, month))`);
@@ -585,8 +587,14 @@ export class GreetwellHub extends DurableObject {
     const churchId = (sub.custom_id && this.one("SELECT id FROM churches WHERE id = ?", sub.custom_id)?.id) || this.churchForSub(sub.id);
     if (!churchId) return { error: "unknown church" };
     const c = this.#church(churchId);
-    // A different subscription than the church's current one only takes over once it is approved or active.
-    if (c.paypal_sub && c.paypal_sub !== sub.id && !["ACTIVE", "APPROVED"].includes(sub.status)) return { ok: true, churchId, ignored: true };
+    // A sign-up that hasn't been approved yet (PayPal reports it as soon as checkout opens, even if the church then
+    // cancels) changes nothing: the church stays as it was, and the subscription is only remembered as pending.
+    if (["APPROVAL_PENDING", "APPROVED"].includes(sub.status) && c.paypal_sub !== sub.id) {
+      this.run("UPDATE churches SET pending_sub = ? WHERE id = ?", sub.id, churchId);
+      return { ok: true, churchId, ignored: true };
+    }
+    // A different subscription than the church's current one only takes over once it is active.
+    if (c.paypal_sub && c.paypal_sub !== sub.id && sub.status !== "ACTIVE") return { ok: true, churchId, ignored: true };
     const planKey = Object.entries(setup.plans || {}).find(([, v]) => v === sub.plan_id)?.[0]?.replace(/_trial$/, "") || null;
     const trial = (sub.billing_info?.cycle_executions || []).find((x) => x.tenure_type === "TRIAL");
     const inTrial = sub.status === "ACTIVE" && trial && Number(trial.cycles_completed) === 0 && Number(trial.cycles_remaining) > 0;

@@ -263,6 +263,9 @@ try {
   const verifiesBefore = ppOf("verify").length;
   r = await fetch(BASE + "/hooks/paypal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event_type: "BILLING.SUBSCRIPTION.ACTIVATED", resource: { id: "I-SUB1" } }) });
   check(r.status === 401 && ppOf("verify").length === verifiesBefore, "a webhook with no PayPal signature is refused straight away");
+  r = await paypalEvent("BILLING.SUBSCRIPTION.CREATED", { id: "I-SUB1", status: "APPROVAL_PENDING" }); // (PayPal sends this when checkout opens, even if the church cancels)
+  const opened = (await pastor.get(`/api/c/${CID}`)).data.church;
+  check(r.status === 200 && opened.status === "setup" && !opened.billing && !opened.trialUsed, "opening PayPal checkout and cancelling leaves the church as it was (no “unfinished sign-up”)", JSON.stringify({ s: opened.status }));
   Object.assign(ppSub, { status: "ACTIVE", start_time: new Date().toISOString() });
   const [ret, wh] = await Promise.all([fetch(`${BASE}/paypal/return?church=${CID}&subscription_id=I-SUB1&ba_token=BA-TEST1&token=EC-1`, { redirect: "manual", headers: { Cookie: pastor.jar() } }),
     paypalEvent("BILLING.SUBSCRIPTION.ACTIVATED", { id: "I-SUB1", status: "ACTIVE" })]);
@@ -512,6 +515,10 @@ try {
     if (label === "iPhone 15") {
       await page.goto(BASE + "/app#/billing"); await page.waitForSelector("#usage-card");
       check(/2 × \$0\.25 = \$0\.50/.test(await page.textContent("#extra-line")) && (await page.locator(".notice").count()) <= 1, "iPhone 15: the church sees its calls, its limit and its extra-call charge ($0.50), each notice once", await page.textContent("#extra-line"));
+      const pills = await page.evaluate(() => [...document.querySelectorAll(".pill")].filter((p) => p.offsetParent && /Cancelled|Free trial|Active|Payment|Finish|Not started/.test(p.textContent)).length);
+      check(pills === 1 && await page.isHidden("#mobPill"), "iPhone 15: Billing shows the plan status once (next to the title), not twice", `status labels visible: ${pills}`);
+      await page.goto(BASE + "/app#/"); await page.waitForSelector(".pagehead h1");
+      check(await page.isVisible("#mobPill"), "iPhone 15: other screens still show the status at the top");
     }
     await page.goto(BASE + "/app#/calls"); await page.waitForSelector("#view a.item"); await page.click("#view a.item:has-text(\"Ben\")");
     await page.waitForSelector(".transcript"); await fits("call detail");

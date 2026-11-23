@@ -64,6 +64,7 @@ function route() {
   const top = "#/" + (seg[0] || "");
   $$("[data-nav]").forEach((a) => a.classList.toggle("on", a.dataset.nav === top || (top === "#/more" && ["#/details", "#/try", "#/team", "#/billing"].includes(a.dataset.nav) && false)));
   if (["#/details", "#/try", "#/team", "#/billing"].includes(top)) $$('#tabbar [data-nav="#/more"]').forEach((a) => a.classList.add("on"));
+  $("#mobPill").hidden = top === "#/billing"; // (Billing shows the plan status next to its title: only once on screen)
   window.scrollTo(0, 0);
   if (!S.church.termsCurrent) return termsGate();
   const views = { "": home, calls: seg[1] ? () => callDetail(seg[1]) : calls, inbox, meetings, details, try: tryIt, team, billing, more };
