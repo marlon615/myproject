@@ -89,7 +89,11 @@ export default {
         let event; try { event = JSON.parse(raw); } catch { return fail("bad json"); }
         const setup = await hub(env).paypalPlans();
         if (!setup?.webhookId) return fail("PayPal isn't set up yet.", 503);
-        let ok = false; try { ok = await paypal(env).verifyWebhook(req.headers, event, setup.webhookId); } catch (e) { console.error("paypal verify", e.message); return fail("couldn't verify", 503); }
+        // Without PayPal's signature headers it can't be from PayPal: refuse outright (no point asking PayPal).
+        if (!["paypal-transmission-id", "paypal-transmission-sig", "paypal-transmission-time", "paypal-cert-url", "paypal-auth-algo"].every((h) => req.headers.get(h))) return fail("bad signature", 401);
+        let ok = false;
+        try { ok = await paypal(env).verifyWebhook(req.headers, event, setup.webhookId); }
+        catch (e) { console.error("paypal verify", e.message); if (e.status >= 400 && e.status < 500) return fail("bad signature", 401); return fail("couldn't verify", 503); } // (PayPal busy: it retries)
         if (!ok) return fail("bad signature", 401);
         const r = event.resource || {};
         const subId = r.billing_agreement_id || (/^BILLING\.SUBSCRIPTION\./.test(event.event_type || "") ? r.id : null) || (/^I-/.test(r.id || "") ? r.id : null);

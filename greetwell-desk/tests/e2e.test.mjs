@@ -260,6 +260,9 @@ try {
     "the subscription is the Church plan with the free trial, linked to the church", JSON.stringify(sb));
   r = await paypalEvent("BILLING.SUBSCRIPTION.ACTIVATED", { id: "I-SUB1", status: "ACTIVE" }, { sig: "forged" });
   check(r.status === 401, "a PayPal webhook that PayPal doesn't confirm is refused");
+  const verifiesBefore = ppOf("verify").length;
+  r = await fetch(BASE + "/hooks/paypal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event_type: "BILLING.SUBSCRIPTION.ACTIVATED", resource: { id: "I-SUB1" } }) });
+  check(r.status === 401 && ppOf("verify").length === verifiesBefore, "a webhook with no PayPal signature is refused straight away");
   Object.assign(ppSub, { status: "ACTIVE", start_time: new Date().toISOString() });
   const [ret, wh] = await Promise.all([fetch(`${BASE}/paypal/return?church=${CID}&subscription_id=I-SUB1&ba_token=BA-TEST1&token=EC-1`, { redirect: "manual", headers: { Cookie: pastor.jar() } }),
     paypalEvent("BILLING.SUBSCRIPTION.ACTIVATED", { id: "I-SUB1", status: "ACTIVE" })]);
