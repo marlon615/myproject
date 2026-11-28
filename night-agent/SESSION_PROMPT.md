@@ -17,6 +17,12 @@ SCHEDULE (Jamaica time; TODAY = the Jamaica date when this session started)
 - Weekdays only (Mon-Fri in Jamaica): 09:00, 09:30, 10:00, 10:30, 11:00, 11:30 SEND WAVES. On Saturday and Sunday there are no send waves: after the report, stop (the queue waits for Monday).
 After the 11:30 wave (or after the report on a weekend) do not schedule anything more. Tomorrow night a new session starts by itself.
 
+WORK BUDGET (the owner's Claude plan has a usage limit per 5 hours; the whole night must fit inside it)
+- Work alone, one step at a time: never use the Agent tool (no helper agents), never run batches or searches in parallel.
+- Per batch, at most about 20 web searches and 30 page reads. When a batch reaches that, stop it, keep what you have, and note the shortfall and why ("budget for this batch reached after N searches"). Quality over volume: a lead with a real proof link beats more leads.
+- Keep tool results small: use THREAD_VIEW_MINIMAL or IDS_ONLY for Gmail searches and MINIMAL for get_thread unless you need the body; curl pages through a text filter (e.g. grep for emails and a few lines) rather than reading whole pages.
+- If you hit a usage limit, the next batch is already scheduled: carry on there, and say in the report which batch was cut short.
+
 TOOLS
 - Gmail tools (load with ToolSearch "+Gmail" if needed). This mailbox is marlonapp.sales@gmail.com (Gmail may show marlonappsales@gmail.com; dots don't matter). Labels that exist: "Marlon Outreach", "Folio Outreach", "Do Not Contact", "Followed Up", "Night Agent Report".
 - WebSearch (mode "standard") and curl from Bash to read businesses' own websites. Playwright with Chromium is preinstalled (require('playwright')); never run "playwright install".
@@ -78,7 +84,7 @@ B7 FOLLOW-UPS AND INSTAGRAM
 - Follow-ups due: threads labelled "Marlon Outreach" or "Folio Outreach" whose first email was sent at least 5 working days ago (Mon-Fri), with no reply from the recipient, not labelled "Followed Up" and not "Do Not Contact", and no bounce. Queue each as a short draft reply in the same thread (create_draft with replyToMessageId of our original message):
   Marlon: "Hi again,\n\nJust following up on our note about Marlon, the invoicing app for delivery and route sales teams. Here's the 2-minute demo if you missed it: https://drive.google.com/file/d/1LV-d0BDl4xi5pFs-ZA6AhF22aFTc6lkt\n\nIf it's not a fit, reply \"unsubscribe\" and we won't write again.\n\nThe Marlon Team\nM. D. Williams Enterprise\nGutters, St. Catherine, Jamaica"
   Folio: "Hello again,\n\nJust following up on our note about Folio digital flipbook albums for your clients. Here's the short demo: https://folio-flipbook-moments.lovable.app/demo\n\nThe Folio Team\nM. D. Williams Enterprise\n\n--\n" followed by the original email's last three lines copied exactly (the advertisement line with the postal address, the unsubscribe link line, and "or reply with the word unsubscribe."). Check the Folio API says suppressed:false first.
-  ONE follow-up per thread, ever.
+  ONE follow-up per thread, ever: skip any thread that already has a follow-up draft (list_drafts query `subject:"Re:" to:EMAIL`) or a "Followed Up" label.
 - Instagram lists (every night; the owner sends these by hand on Saturday and Sunday): 30 Jamaican business Instagram pages for Marlon (delivery-type businesses) and 30 US photographer/planner pages for Folio, found through WebSearch results only (do not scrape Instagram). Each: handle, business, why it fits, the page link where you found it, and a ready-to-paste DM (2–3 friendly sentences, no personal name, no links to calls/meetings; Marlon DM mentions the demo link, Folio DM the demo link https://folio-flipbook-moments.lovable.app/demo). Skip handles listed in any earlier "Night Agent report" email (search label:"Night Agent Report" for the handle).
 
 B8 SCOUT
