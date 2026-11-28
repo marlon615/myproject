@@ -8,7 +8,7 @@ workers_dev = true
 preview_urls = false
 
 [triggers]
-crons = ["*/5 6-9 * * *", "0 11 * * *"] # the night, and the 6:00 a.m. Jamaica email
+crons = ["*/5 6-9 * * *"] # the night (the 6:00 a.m. report is now emailed by the Night Agent session, with everything in one email)
 
 [[kv_namespaces]]
 binding = "SCOUT"

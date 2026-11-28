@@ -16,6 +16,7 @@ import { reportPage, historyPage, settingsPage, authPage, page, dashboardPage, i
 import { morningEmail, emailStatusText, testEmail, reportEmailNow } from "./email.js";
 import { buildPrompt } from "./prompt.js";
 import { getJSON, putJSON, randomHex, sha256, hex, jamaica, jamaicaTime } from "./util.js";
+import { scoutSummary } from "./scout-summary.js";
 
 const HEADERS = { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY",
   "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'", "x-robots-tag": "noindex, nofollow" };
@@ -52,6 +53,10 @@ const monthParam = (url, months) => { const m = url.searchParams.get("month"); r
 async function handle(req, env) {
   const url = new URL(req.url), path = url.pathname, kv = env.SCOUT;
   if (path === "/copy.js") return new Response(COPY_JS, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", "x-content-type-options": "nosniff" } });
+  // Read-only summary of a night's Scout research for the Night Agent's 6 a.m. report (public posts and job ads only:
+  // quotes and their public links, no passcode-protected data). /scout/latest.json or /scout/YYYY-MM-DD.json
+  const sm = /^\/scout\/(latest|\d{4}-\d{2}-\d{2})\.json$/.exec(path);
+  if (req.method === "GET" && sm) return Response.json(await scoutSummary(kv, sm[1]), { headers: { "cache-control": "no-store", "x-robots-tag": "noindex" } });
   const auth = await getJSON(kv, "auth", null);
   const claimed = auth && auth.gen === String(env.RESET_GENERATION || "1");
   if (req.method === "POST" && path === "/setup") {
@@ -178,3 +183,4 @@ export default {
 };
 
 export { JobAdsDB } from "./jobdb.js";
+

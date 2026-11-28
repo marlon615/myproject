@@ -31,9 +31,15 @@ export const HN_PHRASES = ["\"I wish there was\" software", "\"is there a tool\"
   "\"takes hours every week\"", "\"manual reconciliation\"", "\"no good software for\""];
 export const HN_BROAD = ["small business software frustrating", "spreadsheet manual process", "invoice manual work", "scheduling software small business", "CRM too expensive",
   "bookkeeping takes hours", "data entry automation", "customer follow up manual", "inventory tracking spreadsheet", "dispatch scheduling", "appointment reminders", "estimates and quotes by hand",
-  "payroll small team", "paper work orders", "client intake forms", "route planning small business"];
-// Each night: 12 quoted-phrase searches (last 90 days) + 8 broad searches (last 3 days), 40 results each; more if under MIN_TEXTS.
-export const HN_PER_NIGHT = 12, HN_BROAD_PER_NIGHT = 8, HN_HITS = 40, HN_DAYS = 90, HN_BROAD_DAYS = 3, MIN_TEXTS = 150, TOPUP_MAX = 8, MIN_LEADS = 3;
+  "payroll small team", "paper work orders", "client intake forms", "route planning small business",
+  "software too expensive", "hate using excel for", "manual process business", "tool to automate", "small business owner", "invoices", "scheduling",
+  "spreadsheet", "bookkeeping", "inventory", "delivery drivers", "field service", "software for contractors", "salon booking", "software for restaurants",
+  "property management tools", "tools for law firms", "dental office tools", "clinic scheduling", "accounting tools", "quickbooks", "crm",
+  "point of sale", "work orders", "timesheets", "quotes estimates", "customer reminders", "paperwork", "data entry", "reporting excel",
+  "no good tool", "workaround", "frustrating tool", "we built an internal tool", "looking for a tool", "recommend a tool"];
+// Each night: 12 quoted-phrase searches (last 90 days) + 20 broad searches over the newest 2 days (fresh texts every night),
+// 40 results each; more if under MIN_TEXTS. (Until Nov 28 it was 8 broad searches from a list of 16, which ran dry.)
+export const HN_PER_NIGHT = 12, HN_BROAD_PER_NIGHT = 20, HN_HITS = 40, HN_DAYS = 90, HN_BROAD_DAYS = 2, MIN_TEXTS = 150, TOPUP_MAX = 8, MIN_LEADS = 3;
 export const JOB_SEARCHES = ["data entry", "customer service", "scheduling", "accounts receivable", "bookkeeping", "dispatcher", "virtual assistant", "order processing"];
 export const STACK_SITES = ["softwarerecs", "webapps"];
 // Stack Exchange searches: small business owners and operations staff describing manual, repetitive or broken workflows.
@@ -70,7 +76,7 @@ function fetchPlan(nightNo) {
     { type: "applist", q: `top ${APPS_TOP} business apps` }, // adds one "appreviews" fetch per app
     { type: "remoteok", q: "newest jobs" }, { type: "wn", q: "newest jobs" }];
 }
-const topUps = (nightNo) => pick(HN_BROAD, nightNo + 1, TOPUP_MAX).map((q) => ({ type: "hn", q, days: 7, topUp: true }));
+const topUps = (nightNo) => pick(HN_BROAD, nightNo + 3, TOPUP_MAX).map((q) => ({ type: "hn", q, days: 4, topUp: true }));
 function newNight(id, nightNo) {
   return { id, nightNo, startedAt: new Date().toISOString(), status: "running", model: null, triedModels: [], stopped: null, calls: 0, okCalls: 0, steps: 0, errorsInRow: 0,
     fetchQueue: fetchPlan(nightNo), fetched: [], docs: {}, nextDoc: 1, analyzeQueue: null, complaints: [], sources: {}, problems: null, compFetched: false, compDocs: {}, compDone: false, competitors: {}, log: [], notes: [], jobsPending: [], qualPending: [] };
@@ -150,6 +156,7 @@ export async function runStep(env, { now = Date.now(), manual = false } = {}) {
           st.problems = []; st.updates = []; st.compDone = true; st.memoryError = String(e?.message || e).slice(0, 120);
           note(st, `The memory of past ideas couldn't be read (${st.memoryError}): ideas weren't grouped tonight, so nothing already sent is sent again. The evidence is in the report.`);
         }
+        if (memory && !st.poolMerged) { await mergePool(kv, st); st.poolMerged = true; }
         if (memory) {
           const r = await gem(clusterPrompt(st.complaints.map(({ id, quote, who, where, pays, kind }) => ({ id, quote, who, where, pays, kind })), memory.slice(-300).map((m) => m.title)), { schema: clusterSchema, temperature: 0.1 });
           if (r) {
@@ -326,7 +333,7 @@ function addEvidence(st, raw) {
     const who = job ? `${d.company || "A company (name not given)"} is hiring ${/^[aeiou]/i.test(d.role) ? "an" : "a"} ${d.role}` : d.label;
     st.sources[d.url] = { url: d.url, domain: domainOf(d.url), verified: true, src: d.src };
     const where = d.kind === "review" ? `App Store review of ${d.app}` : d.src + (d.title && !job ? `: ${d.title}` : "");
-    st.complaints.push({ id: `c${st.complaints.length + 1}`, docId, kind: job ? "job" : d.kind === "review" ? "review" : "post", quote, who, where, origin: d.origin || d.src, pays, sources: [d.url] });
+    st.complaints.push({ id: `c${st.complaints.length + 1}`, date: st.id.slice(0, 10), docId, kind: job ? "job" : d.kind === "review" ? "review" : "post", quote, who, where, origin: d.origin || d.src, pays, sources: [d.url] });
     if (job) (st.qualPending ||= []).push({ url: d.url, quote, date: st.id.slice(0, 10) }); // this ad qualified
     n++;
   }
@@ -449,14 +456,23 @@ async function robotsAllow(st, url) {
     try {
       const res = await fetch(`${u.origin}/robots.txt`, { headers: { "user-agent": "NightAgentScout/1.0" }, signal: AbortSignal.timeout(6000) });
       st.robots[u.origin] = res.status === 404 || res.status === 410 ? [] : res.ok ? robotsRules((await res.text()).slice(0, 60000)) : null;
-    } catch { st.robots[u.origin] = null; }
+      if (!st.robots[u.origin]) robotsWhy(st, u.origin, `its robots.txt couldn't be read (the site answered ${res.status})`);
+    } catch (e) { st.robots[u.origin] = null; robotsWhy(st, u.origin, `its robots.txt couldn't be read (${String(e?.message || e).slice(0, 80)})`); }
   }
   const rules = st.robots[u.origin];
   if (!rules) return false;
   const path = u.pathname + u.search;
   let best = null;
   for (const [allow, pre] of rules) if (pre && path.startsWith(pre) && (!best || pre.length > best[1].length || (pre.length === best[1].length && allow))) best = [allow, pre];
+  if (best && !best[0]) robotsWhy(st, u.origin, `its robots.txt disallows "${best[1]}"`);
   return !best || best[0];
+}
+/** Why a site's robots.txt check said no, logged once per site per night (so the report shows the exact reason). */
+function robotsWhy(st, origin, why) {
+  st.robotsLogged ||= {};
+  if (st.robotsLogged[origin]) return;
+  st.robotsLogged[origin] = true;
+  note(st, `${new URL(origin).hostname}: ${why}.`);
 }
 /** The rules that apply to this agent: its own group if the file has one, otherwise the "*" group. → [[allow, prefix]] */
 export function robotsRules(text) {
@@ -476,6 +492,7 @@ export function robotsRules(text) {
 // ── The morning report ─────────────────────────────────────────────────────────────────────────────────
 async function finish(env, st, past, cutShort) {
   const kv = env.SCOUT;
+  await savePool(kv, st).catch(() => {});
   if (cutShort && !st.stopped) note(st, "The night ended before everything was finished; this report has what was done.");
   st.status = st.stopped ? "stopped" : "done";
   st.finishedAt = new Date().toISOString();
@@ -553,3 +570,31 @@ function leadsOf(st, problems, complaint) {
     return { ...out, idea: p ? p.title : null, ideaId: p?.key ? `${st.id}-${p.key}` : null, rank: (p ? p.total : 3) + (c.pays !== "unknown" ? 2 : 0) };
   }).sort((a, b) => b.rank - a.rank).slice(0, 10).map(({ rank, ...l }) => l);
 }
+
+// ── Evidence kept between nights ───────────────────────────────────────────────────────────────────────
+// An idea needs MIN_LEADS separate proofs. A quote that didn't make an idea tonight is kept for POOL_DAYS and grouped
+// again with the next nights' quotes, so proof builds up instead of being thrown away each morning (until Nov 28,
+// 1–2 quotes a night were found and all were dropped, so no idea ever reached 3 leads).
+export const POOL_DAYS = 21, POOL_MAX = 250;
+export async function mergePool(kv, st) {
+  const pool = await getJSON(kv, "evidence-pool", []);
+  const cutoff = new Date(Date.parse(st.startedAt || new Date().toISOString()) - POOL_DAYS * 86400000).toISOString().slice(0, 10);
+  const have = new Set(st.complaints.flatMap((c) => c.sources));
+  let n = 0;
+  for (const c of Array.isArray(pool) ? pool : []) {
+    if (!c?.quote || !Array.isArray(c.sources) || !c.sources.length || (c.date || "") < cutoff || c.sources.some((u) => have.has(u))) continue;
+    c.sources.forEach((u) => have.add(u));
+    st.complaints.push({ ...c, id: `e${++n}`, docId: null, carried: true });
+  }
+  if (n) note(st, `Added ${n} quote${n === 1 ? "" : "s"} kept from earlier nights (proof builds up until an idea has ${MIN_LEADS} separate leads).`);
+  return n;
+}
+export async function savePool(kv, st) {
+  if (!st.problems) return; // the night didn't reach grouping: keep the pool as it was
+  const used = new Set([...(st.problems || []).flatMap((p) => p.complaintIds), ...(st.updates || []).flatMap((u) => u.complaintIds)]);
+  const keep = st.complaints.filter((c) => !used.has(c.id) && c.quote && c.sources?.length)
+    .map(({ quote, who, where, pays, kind, origin, sources, date }) => ({ quote, who, where, pays, kind, origin, sources: sources.slice(0, 2), date: date || st.id.slice(0, 10) }))
+    .sort((a, b) => (b.date || "").localeCompare(a.date || "")).slice(0, POOL_MAX);
+  await putJSON(kv, "evidence-pool", keep);
+}
+export const __robotsAllowForTest = (st, url) => robotsAllow(st, url);
