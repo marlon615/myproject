@@ -29,10 +29,11 @@ function render() {
         h("h1", { class: "seller seller-big" }, inv.seller || "Invoice"),
         inv.sellerPhone ? h("p", { class: "seller-phone" }, h("a", { href: `tel:${inv.sellerPhone.replace(/[^\d+]/g, "")}` }, `Tel: ${inv.sellerPhone}`)) : null,
         h("p", { class: "meta num" }, `Invoice No. ${invoiceNo(inv.number)}`, h("span", { "aria-hidden": "true" }, " · "), prettyDate(inv.date))),
-      h("section", { class: "billed", "aria-label": "Delivered to" },
-        h("p", { class: "label" }, "Delivered to"),
+      h("section", { class: "billed", "aria-label": inv.rental ? "Rented to" : "Delivered to" },
+        h("p", { class: "label" }, inv.rental ? "Rented to" : "Delivered to"),
         h("p", { class: "store" }, inv.store || "—"),
-        inv.address ? h("p", { class: "address" }, inv.address) : null),
+        inv.address ? h("p", { class: "address" }, inv.address) : null,
+        inv.rental ? h("p", { class: "rental-dates" }, `Out ${inv.rental.out ? prettyDate(inv.rental.out) : "—"} · Due back ${inv.rental.due ? prettyDate(inv.rental.due) : "—"}${inv.rental.returned ? ` · Returned ${prettyDate(inv.rental.returnDate)}` : ""}`) : null),
       h("ul", { class: "items", "aria-label": "Items" },
         n ? inv.items.map((it) => h("li", { class: "item" },
           h("span", { class: "item-name" }, it.name),
@@ -45,6 +46,7 @@ function render() {
       h("div", { class: "total" },
         h("span", { class: "total-label" }, "Total", h("small", {}, `${n} item${n === 1 ? "" : "s"}`)),
         h("strong", { class: "total-amt num" }, money(inv.total))),
+      inv.rental ? rentalLines(inv) : null,
       mismatch ? h("p", { class: "note" }, `The items add up to ${money(inv.computedTotal)}. The total above is the one on the invoice, so please check with ${inv.seller}.`) : null,
       h("p", { class: `signed ${inv.signed ? "is-yes" : "is-no"}` }, inv.signed ? "✓ Signed by the customer" : "Not signed"),
       h("p", { class: "thanks-line" }, thankYouText(inv.store)),
@@ -53,6 +55,15 @@ function render() {
       h("button", { type: "button", class: "btn btn-primary", onclick: (e) => savePdf(e.currentTarget, inv) }, icon("download"), "Save PDF"),
       h("button", { type: "button", class: "btn", onclick: () => window.print() }, icon("printer"), "Print")),
     payLink(inv));
+}
+
+/** Rentals: the deposit, and once the items are back, the balance (or refund) after the deposit. */
+function rentalLines(inv) {
+  const dep = inv.rental.deposit || 0, bal = Math.round((inv.total - dep) * 100) / 100;
+  if (!inv.rental.returned) return dep ? h("div", { class: "credit-lines" }, h("p", { class: "credit-line" }, h("span", {}, "Deposit held (taken off at pickup)"), h("span", { class: "num" }, money(dep)))) : null;
+  return h("div", { class: "credit-lines rental-final" },
+    dep ? h("p", { class: "credit-line" }, h("span", {}, "Deposit paid"), h("span", { class: "num" }, `-${money(dep)}`)) : null,
+    h("p", { class: "credit-line is-balance" }, h("strong", {}, bal < 0 ? "Refund due" : "Balance due"), h("strong", { class: "num" }, money(Math.abs(bal)))));
 }
 
 /**
@@ -87,6 +98,7 @@ function icon(name) {
 const asInvoice = (inv) => ({
   seller: inv.seller, sellerPhone: inv.sellerPhone, sellerAddress: "", number: inv.number, date: inv.date, store: inv.store, address: inv.address,
   items: inv.items.map(({ name, qty, unit, price }) => ({ name, qty, unit, price })), signature: null, signed: inv.signed,
+  ...(inv.rental ? { rental: { ...inv.rental } } : {}),
 });
 
 async function savePdf(button, inv) {

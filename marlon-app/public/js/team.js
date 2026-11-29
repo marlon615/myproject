@@ -20,6 +20,7 @@
  *   startTeamSync()          // on a team rep's phone, after the app has opened
  *   syncNow() → { sent, waiting }
  */
+import { cleanRental } from "./rental-calc.js";
 import { credits, invoices, orders, profile, settings } from "./db.js";
 import { withTotals } from "./util.js";
 
@@ -59,6 +60,7 @@ function forBoss(inv) {
       ...(t.payment.markedBy === "boss" ? { markedBy: "boss" } : {}) } : null,
     updatedAt: t.updatedAt || "",
     ...(t.credit ? { subtotal: t.subtotal, credit: { amount: t.credit.amount, notes: t.credit.notes.map((n) => ({ id: n.id, number: n.number, amount: n.amount })) } } : {}),
+    ...(t.rental ? { rental: cleanRental(t.rental) } : {}), // rentals: dates, deposit and what came back (no signatures)
   };
 }
 

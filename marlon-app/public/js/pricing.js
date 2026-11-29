@@ -18,6 +18,8 @@ export const TEAM_TIERS = Object.freeze([
 
 export const PRO_REP_CENTS = 2500; // $25 per rep per month
 export const MAX_REPS = 10000;
+/** The second business type (Deliveries + Rentals) is a paid add-on: this much a month unless the maker sets another price. */
+export const TYPE_ADDON_CENTS = 1500;
 
 const tierLabel = (t) => (t.max === Infinity ? `${t.min}+ reps` : `${t.min}–${t.max} reps`);
 export const TIER_LABELS = TEAM_TIERS.map((t) => ({ label: tierLabel(t), pct: t.pct }));

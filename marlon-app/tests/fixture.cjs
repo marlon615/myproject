@@ -40,6 +40,9 @@ async function setUp(page, b = BUSINESS) {
     await r.locator(".setup-pprice").fill(p.price || "");
     await r.locator(".setup-punit").selectOption(p.unit || "each");
   }
+  // A new company is asked once what kind of business it is (Deliveries or Rentals). The made-up business delivers.
+  if (await page.locator(`#setup-type-${b.type || "deliveries"}`).count()) await page.check(`#setup-type-${b.type || "deliveries"}`);
+  if (b.type === "rentals") for (let i = 0; i < b.products.length; i++) if (b.products[i].lost) await rows().nth(i).locator(".setup-plost").fill(b.products[i].lost);
   await page.click(".setup-start");
   await page.waitForSelector("#invoice-screen:not([hidden])", { timeout: 10000 });
   await page.waitForFunction((n) => document.getElementById("company-name")?.textContent === n, b.name, { timeout: 5000 });

@@ -60,7 +60,7 @@
       <div>
         <h1 class="masthead-name" id="company-name">Your company</h1>
         <p class="masthead-meta">
-          <span>Delivery invoice · <span class="num" id="invoice-no">No. —</span></span>
+          <span><span id="invoice-kind">Delivery invoice</span> · <span class="num" id="invoice-no">No. —</span></span>
           <span class="masthead-signed" id="signed-badge" hidden>
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.5 10 17l8.5-9.5"/></svg>Signed
           </span>
@@ -70,6 +70,12 @@
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19v-6M12 19V5M18 19v-9"/></svg>
       </a>
     </header>
+
+    <!-- Rentals add-on (both business types): which kind this invoice is. Shown only to companies with both (js/rental.js). -->
+    <div class="type-switch" id="type-switch" role="group" aria-label="Invoice type" hidden>
+      <button type="button" class="type-switch-btn" data-kind="delivery" aria-pressed="true">Delivery</button>
+      <button type="button" class="type-switch-btn" data-kind="rental" aria-pressed="false">Rental</button>
+    </div>
 
     <!-- Voice entry: one tap starts listening, the next tap stops. -->
     <button type="button" class="btn btn-block mic-btn" id="mic-btn" aria-pressed="false">
@@ -127,6 +133,29 @@
       </div>
     </section>
 
+    <!-- Rentals only (js/rental.js): out date, due-back date, deposit, and the pickup check when the items come back. -->
+    <section class="block rental-block" id="rental-block" aria-labelledby="rental-title" hidden>
+      <h2 class="section-title" id="rental-title">Rental</h2>
+      <div class="card fields rental-fields">
+        <div class="field-row">
+          <div class="field">
+            <label for="rental-out">Out date</label>
+            <input id="rental-out" type="date" data-guard>
+          </div>
+          <div class="field">
+            <label for="rental-due">Due back</label>
+            <input id="rental-due" type="date" data-guard>
+          </div>
+        </div>
+        <div class="field">
+          <label for="rental-deposit">Deposit</label>
+          <span class="money-input"><span aria-hidden="true">$</span><input id="rental-deposit" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" data-guard></span>
+        </div>
+        <p class="rental-days" id="rental-days"></p>
+      </div>
+      <div class="rental-pickup" id="rental-pickup" hidden></div>
+    </section>
+
     <section class="block" aria-labelledby="products-title">
       <div class="block-head">
         <h2 class="section-title" id="products-title">Products</h2>
@@ -149,6 +178,7 @@
           </div>
           <strong class="grand-amount num" id="grand-amount">$0.00</strong>
         </div>
+        <div class="rental-rows" id="rental-rows" hidden></div>
       </div>
     </section>
 

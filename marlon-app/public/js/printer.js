@@ -332,8 +332,13 @@ export function buildEscPos(model, { paper = 58, signatureRaster = null, qrRaste
   align(0);
   rule("=");
   lr(`No. ${model.number}`, model.dateText);
-  if (model.store) for (const l of wrap(`Store: ${model.store}`)) line(l);
+  if (model.store) for (const l of wrap(`${model.rental ? "Customer" : "Store"}: ${model.store}`)) line(l);
   if (model.address) for (const l of wrap(model.address)) line(l);
+  if (model.rental) {
+    if (model.rental.outText) lr("Out", model.rental.outText);
+    if (model.rental.dueText) lr("Due back", model.rental.dueText);
+    if (model.rental.returned) for (const l of wrap(model.rental.returnText)) line(l);
+  }
   rule();
   if (!model.items.length) line("No items");
   for (const it of model.items) {
@@ -350,10 +355,15 @@ export function buildEscPos(model, { paper = 58, signatureRaster = null, qrRaste
   size(0x00);
   bold(false);
   line(itemCountText(model.itemCount));
+  if (model.rental?.returned) {
+    if (model.rental.deposit > 0) lr("Deposit paid", `-${model.rental.depositText}`);
+    bold(true); lr(model.rental.balanceLabel, model.rental.balanceText); bold(false);
+  } else if (model.rental?.deposit > 0) { lr("Deposit held", model.rental.depositText); line("Taken off the final invoice at pickup"); }
   line();
   line("Customer signature:");
   if (signatureRaster) { align(1); raster(signatureRaster); align(0); }
   else line(model.signed ? "Signed by the customer" : "Not signed");
+  if (model.rental?.returned) line(model.rental.pickupBy || "Signed at pickup");
   rule();
   if (qrRaster) {
     line();

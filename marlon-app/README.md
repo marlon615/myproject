@@ -157,6 +157,27 @@ Same app, no separate version: Pro features appear only for companies with **Pro
 - **Terms:** `/terms` has a Marlon Pro section (price, per-rep monthly billing, cancellation), linked from Settings,
   the boss dashboard and the console.
 
+## Rental mode (business type: Deliveries or Rentals)
+
+- **Business type:** the first time a company opens Marlon, setup asks "What kind of business are you?" with
+  **Deliveries** or **Rentals** (one only). The server keeps the first answer (`buyers.business_type`); a phone can't
+  change it. Every company made before business types existed was set to Deliveries automatically and sees no change.
+- **The other type is a paid add-on:** only the maker switches it on, on the company's card in the console ("Add
+  Rentals / Add Deliveries (paid add-on)"), with a monthly price (default $15.00, `TYPE_ADDON_CENTS` in
+  `public/js/pricing.js`). The card shows the business type, and an "Add-ons each month" tile adds them up. A company
+  with both gets a Delivery / Rental switch on a new invoice.
+- **Rental invoices** (`public/js/rental.js`, sums in `public/js/rental-calc.js`): out date, due-back date and deposit;
+  the customer signs at drop-off. **Pick up** lists each rented item: tick off what came back, note missing or damaged
+  ones; Marlon adds the charges as invoice lines: missing = cost if lost (set per product in setup, or typed at pickup and
+  remembered), damaged = 50% of the cost if lost, late = days late × one day's rent. The customer signs again, then the
+  final invoice, receipt, PDF and QR page show the deposit taken off ("Balance due" or "Refund due") and the invoice is
+  locked. The payment page asks for the balance.
+- **Boss dashboards:** "Rentals out now" in the owner dashboard (solo) and the team boss dashboard: what's out and when
+  it's due back, overdue first and in red. Team reps' rentals reach the boss with dates and deposit (never signatures).
+- Delivery invoices have no `rental` field and none of the rental screens; their QR links are byte-for-byte unchanged.
+  Works offline (saved on the phone with the invoice) and alongside Marlon Pro.
+- Tests: `tests/rental-calc.test.cjs` (sums) and `tests/rental.test.cjs` (end to end with the real Worker).
+
 ## The maker's console
 
 **Buyers:**

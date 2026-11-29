@@ -15,7 +15,7 @@ const readDraft = () => { try { return JSON.parse(localStorage.getItem(DRAFT_KEY
 const writeDraft = (d) => { try { localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); } catch { /* private mode: fine */ } };
 const clearDraft = () => { try { localStorage.removeItem(DRAFT_KEY); } catch { /* fine */ } };
 
-export function runSetup(root, { team = false, company = "", repName: givenName = "" } = {}) {
+export function runSetup(root, { team = false, company = "", repName: givenName = "", askType = false } = {}) {
   return new Promise((resolve) => {
     const draft = readDraft() || {};
     const field = (label, control, hint = null) => h("label", { class: "setup-field" },
@@ -40,16 +40,37 @@ export function runSetup(root, { team = false, company = "", repName: givenName 
       pPrice.value = p.price === undefined || p.price === null ? "" : priceInputText(p.price);
       pUnit.value = UNITS.includes(p.unit) ? p.unit : "each";
       const remove = h("button", { type: "button", class: "btn btn-icon setup-remove", "aria-label": "Remove this product", onclick: () => { li.remove(); save(); if (!list.children.length) addRow(); } }, "×");
-      const li = h("li", { class: "setup-prow" }, pName, h("span", { class: "setup-money" }, h("span", { "aria-hidden": "true" }, "$"), pPrice), pUnit, remove);
+      // Rentals only (hidden for Deliveries): what the item costs if it isn't returned, used for missing-item charges.
+      const pLost = askType ? h("input", { type: "text", class: "setup-plost num", inputmode: "decimal", autocomplete: "off", placeholder: "Cost if lost", "aria-label": "Cost if lost" }) : null;
+      if (pLost) pLost.value = p.lost || "";
+      const li = h("li", { class: "setup-prow" }, pName, h("span", { class: "setup-money" }, h("span", { "aria-hidden": "true" }, "$"), pPrice), pUnit, remove,
+        pLost ? h("span", { class: "setup-money setup-lost" }, h("span", { "aria-hidden": "true" }, "$"), pLost) : null);
       return li;
     }
     const addRow = (p) => { const li = productRow(p); list.append(li); return li; };
     (draft.products?.length ? draft.products : [{}, {}, {}]).forEach(addRow);
 
+    // The first time a company opens Marlon: Deliveries or Rentals (one only; the other is an add-on from the seller).
+    let typeCard = null;
+    const typeChosen = () => typeCard?.querySelector("input[name=setup-type]:checked")?.value || null;
+    if (askType) {
+      const opt = (value, title, sub) => h("label", { class: "type-option", for: `setup-type-${value}` },
+        h("input", { type: "radio", name: "setup-type", id: `setup-type-${value}`, value }),
+        h("span", { class: "type-option-text" }, h("strong", {}, title), h("small", {}, sub)));
+      typeCard = h("section", { class: "card setup-card setup-type-card", "aria-labelledby": "setup-h-type" },
+        h("h2", { class: "setup-h", id: "setup-h-type" }, "What kind of business are you?"),
+        h("div", { class: "type-options", role: "radiogroup", "aria-labelledby": "setup-h-type" },
+          opt("deliveries", "Deliveries", "You deliver goods to stores or customers and invoice them."),
+          opt("rentals", "Rentals", "You rent items out, collect a deposit and pick them up again.")),
+        h("p", { class: "setup-hint" }, "Pick one. You can't change it later yourself; ask the seller if you need both."));
+      const pick = draft.type === "deliveries" || draft.type === "rentals" ? draft.type : null;
+      if (pick) typeCard.querySelector(`#setup-type-${pick}`).checked = true;
+    }
     const readAll = () => ({
-      name: name.value, address: address.value, phone: phone.value, repName: repName ? repName.value : undefined,
+      name: name.value, address: address.value, phone: phone.value, repName: repName ? repName.value : undefined, type: typeChosen() || undefined,
       products: [...list.querySelectorAll(".setup-prow")].map((li) => ({
         name: li.querySelector(".setup-pname").value, price: li.querySelector(".setup-pprice").value, unit: li.querySelector(".setup-punit").value,
+        ...(li.querySelector(".setup-plost") ? { lost: li.querySelector(".setup-plost").value } : {}),
       })),
     });
     const save = () => writeDraft(readAll());
@@ -61,6 +82,7 @@ export function runSetup(root, { team = false, company = "", repName: givenName 
         h("p", { class: "setup-kicker" }, "Welcome to Marlon"),
         h("h1", { id: "setup-title" }, "Set up your business"),
         h("p", { class: "setup-lead" }, "It takes a minute. Everything you type here stays on this phone.")),
+      typeCard,
       h("section", { class: "card setup-card", "aria-labelledby": "setup-h-business" },
         h("h2", { class: "setup-h", id: "setup-h-business" }, "Your business"),
         repName ? field("Your name", repName, "Your boss sees this name on the invoices you make.") : null,
@@ -79,8 +101,10 @@ export function runSetup(root, { team = false, company = "", repName: givenName 
       error,
       start);
 
+    const showType = () => form.classList.toggle("is-rentals", typeChosen() === "rentals");
     form.addEventListener("input", save);
-    form.addEventListener("change", save);
+    form.addEventListener("change", () => { save(); showType(); });
+    showType();
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const all = readAll();
@@ -97,7 +121,9 @@ export function runSetup(root, { team = false, company = "", repName: givenName 
         name.focus();
         return;
       }
-      const items = all.products.map((p) => ({ name: tidy(p.name), price: parseAmount(p.price), rawPrice: tidy(p.price), unit: p.unit }));
+      const rentals = all.type === "rentals";
+      const items = all.products.map((p) => ({ name: tidy(p.name), price: parseAmount(p.price), rawPrice: tidy(p.price), unit: p.unit,
+        lost: rentals ? parseAmount(p.lost) : null, rawLost: rentals ? tidy(p.lost) : "" }));
       const badPrice = items.find((p) => p.name && p.rawPrice && p.price === null);
       if (badPrice) {
         error.textContent = `Check the price of ${badPrice.name}: numbers only, like 250 or 12.50.`;
@@ -110,6 +136,18 @@ export function runSetup(root, { team = false, company = "", repName: givenName 
         error.hidden = false;
         return;
       }
+      const badLost = items.find((p) => p.name && p.rawLost && p.lost === null);
+      if (badLost) {
+        error.textContent = `Check the cost if lost of ${badLost.name}: numbers only, like 250 or 12.50.`;
+        error.hidden = false;
+        return;
+      }
+      if (typeCard && !all.type) {
+        error.textContent = "Choose what kind of business you are: Deliveries or Rentals.";
+        error.hidden = false;
+        typeCard.scrollIntoView({ block: "center", behavior: "smooth" });
+        return;
+      }
       start.disabled = true;
       start.textContent = "Saving…";
       try {
@@ -118,11 +156,11 @@ export function runSetup(root, { team = false, company = "", repName: givenName 
           const key = p.name.toLowerCase();
           if (!p.name || seen.has(key)) continue;
           seen.add(key);
-          await products.add(p.name, { price: p.price, unit: p.unit });
+          await products.add(p.name, { price: p.price, unit: p.unit, ...(p.lost !== null ? { replace: p.lost } : {}) });
         }
         const saved = await profile.set({ name: all.name, address: all.address, phone: all.phone, ...(repName ? { repName: all.repName } : {}) });
         clearDraft();
-        resolve(saved);
+        resolve(typeCard ? { ...saved, businessType: all.type } : saved);
       } catch (err) {
         start.disabled = false;
         start.textContent = "Start invoicing";

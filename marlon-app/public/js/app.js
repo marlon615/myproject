@@ -7,7 +7,9 @@ import { setupPro } from "./pro.js";
 import { startCatalogSync } from "./catalog.js";
 import { runSetup } from "./setup.js";
 import { track } from "./usage.js";
-import { ensureAccess, ensureTerms } from "./license.js";
+import { chooseBusinessType, ensureAccess, ensureTerms } from "./license.js";
+import { setupRental, newRental } from "./rental.js";
+import { isChargeLine, rentalMoney, typesFrom } from "./rental-calc.js";
 import { startTeamSync, syncNow } from "./team.js";
 import {
   business, setBusiness, UNITS, UNIT_NAMES, debounce, defaultUnitFor, fillUsualPrice, h, invoiceNo, itemsMissingPrice, lineTotal, money,
@@ -65,6 +67,8 @@ const rows = new Map(); // productId → { li, cb, qty, price, total, detail, pr
 let pad = null;
 let isRep = false; // a team sales rep: no owner dashboard on this phone (the boss has the dashboard)
 let thanks = null; // the signing thank-you: "Thank you" writes itself as the customer signs
+let rental = null; // Rental mode (rental.js): only does anything for a company whose business type includes Rentals
+let types = typesFrom({ businessType: "deliveries" });
 
 const itemsText = (n) => `${n} item${n === 1 ? "" : "s"}`;
 const timeText = (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -93,18 +97,23 @@ async function start() {
   if (isRep) document.getElementById("owner-link").hidden = true; // reps don't get the dashboard button
   // A new phone: the business sets itself up first (company, address, phone, products and prices).
   let me = await profile.get();
+  // Business type: Deliveries or Rentals. A new company is asked once, in setup (unless another of its phones already
+  // chose); every company set up before types existed is Deliveries and sees no change.
+  types = typesFrom({ businessType: access.businessType, bothTypes: access.bothTypes });
   if (!me) {
     el.main.hidden = true;
     el.brandBar.classList.add("is-setup");
     el.setup.hidden = false;
     signalReady();
-    me = await runSetup(el.setup, { team: access.team, company: access.company, repName: access.repName });
+    me = await runSetup(el.setup, { team: access.team, company: access.company, repName: access.repName, askType: !access.businessType });
+    if (me.businessType) types = typesFrom({ businessType: await chooseBusinessType(me.businessType), bothTypes: access.bothTypes });
     el.setup.hidden = true;
     el.setup.replaceChildren();
     el.main.hidden = false;
     window.scrollTo(0, 0);
     track("setup");
   }
+  if (!types.primary) types = typesFrom({ businessType: "deliveries", bothTypes: access.bothTypes });
   setBusiness(me);
   renderCompany();
   if (access.team) {
@@ -116,6 +125,9 @@ async function start() {
   state.products = await products.all();
   pad = new SignaturePad(el.signCanvas, { onChange: onSigned, baseArea: signatureArea });
   thanks = new SignThanks({ pad: el.signPad, canvas: el.signCanvas, signature: pad, name: () => el.store.value, onChange: () => renderSignState() });
+  rental = setupRental({ state, types, changed: () => changed(), draft: () => draft(), savePickup, sharePdf: (btn) => output(btn, shareInvoicePdf), refresh: () => renderSignState() });
+  // The maker switched the second business type on or off: the Delivery / Rental switch appears or goes.
+  document.addEventListener("license:types", (e) => { Object.assign(types, typesFrom(e.detail)); rental.render(); });
 
   const currentId = await settings.get("currentId", null);
   const current = currentId ? await invoices.get(currentId) : null;
@@ -181,6 +193,9 @@ function signalReady() {
 /** Starts a fresh invoice, optionally copying store, address and items from another one. */
 async function newDraft(from = null) {
   state.inv = { signature: null, signedAt: null };
+  // Rentals: a copied rental starts again as a fresh rental (same deposit); otherwise the company's usual kind.
+  const kind = from?.rental ? { ...newRental(), deposit: from.rental.deposit ?? null } : from ? (types.rentals && !types.deliveries ? newRental() : null) : await rental?.startKind();
+  if (kind) state.inv.rental = kind;
   state.paymentSet = false;
   state.paidCredit = false;
   state.lines = new Map();
@@ -204,7 +219,8 @@ async function loadInvoice(inv) {
   state.inv = { id: inv.id, number: inv.number, createdAt: inv.createdAt, signature: inv.signature || null, signedAt: inv.signedAt || null,
     seller: inv.seller, sellerAddress: inv.sellerAddress, sellerPhone: inv.sellerPhone, // the business as it was then
     remote: inv.remote || null, signerName: inv.signerName || null, // sent for signature: its link and status
-    credit: inv.credit || null }; // Marlon Pro: credit from credit notes taken off this invoice
+    credit: inv.credit || null, // Marlon Pro: credit from credit notes taken off this invoice
+    ...(inv.rental ? { rental: { ...inv.rental } } : {}) }; // Rentals: out, due back, deposit, pickup
   state.paymentSet = Boolean(inv.payment);
   state.paidCredit = inv.payment?.status === "paid"; // a paid invoice keeps the credit it had
   state.lines = new Map();
@@ -323,6 +339,7 @@ function renderAll() {
   renderSignState();
   renderSaveStatus();
   renderQr();
+  rental?.render();
 }
 
 function renderNumber() {
@@ -349,6 +366,7 @@ function renderTotals() {
   el.barAmount.textContent = money(total);
   el.barCount.textContent = itemsText(items.length);
   el.bar.classList.toggle("has-items", items.length > 0);
+  rental?.renderMoney();
 }
 
 const CHECK_PATH = "M5.5 12.5 10 17l8.5-9.5";
@@ -504,7 +522,7 @@ function clearSignature() {
 
 /** Sent for signature and still waiting, or signed through the link: the invoice can't be changed here. */
 const remoteLocked = () => isWaiting(state.inv) || isRemoteSigned(state.inv);
-const needsAsk = () => Boolean(state.inv.signature) || remoteLocked();
+const needsAsk = () => Boolean(state.inv.signature) || remoteLocked() || Boolean(state.inv.rental?.returned);
 
 function renderRemote() {
   const st = remoteStatus(state.inv), r = state.inv.remote;
@@ -575,7 +593,7 @@ function renderSignState() {
   el.signedBadge.hidden = !signed;
   el.signClear.hidden = !signed;
   el.signDone.hidden = !signed || Boolean(thanks?.busy); // Done comes once the thank-you has settled
-  el.finish.hidden = !signed || state.paymentSet;
+  el.finish.hidden = !signed || state.paymentSet || (state.inv.rental && !state.inv.rental.returned); // a rental is finished after pickup
   el.signStatus.textContent = signed ? `Signed ✓${state.inv.signedAt ? " " + timeText(new Date(state.inv.signedAt)) : ""}` : "Not signed yet";
   el.signTip.textContent = signed ? "Signed. Changing the invoice will ask first." : "Ask the customer to sign here with a finger.";
   if (isRemoteSigned(state.inv)) {
@@ -587,10 +605,21 @@ function renderSignState() {
     el.signStatus.textContent = "Waiting for the buyer";
   }
   renderRemote();
+  if (state.inv.rental) {
+    if (signed) el.signTip.textContent = state.inv.rental.returned ? "Signed at drop-off. Picked up and closed." : "Signed at drop-off. When the items come back, tap Pick up above.";
+    else el.signTip.textContent = "Ask the customer to sign here at drop-off.";
+    if (state.inv.rental.returned) el.signClear.hidden = true;
+  }
+  rental?.renderPickup();
+  rental?.applyLabels();
 }
 
 /** On a signed invoice, any change first asks; yes clears the signature. */
 async function allowChange() {
+  if (state.inv.rental?.returned) {
+    await alertSheet({ title: "This rental is closed", message: "The items were picked up and the customer signed the final invoice, so it can't be changed. Start a new invoice instead." });
+    return false;
+  }
   if (isRemoteSigned(state.inv)) {
     await alertSheet({ title: "This invoice is signed", message: `Signed by ${state.inv.signerName} on ${signedOnText(state.inv.signedAt)}. A signed invoice can't be changed. Start a new invoice instead.` });
     return false;
@@ -751,7 +780,8 @@ function wireEvents() {
 
   // A signed invoice with no payment recorded goes through the payment page first (it can be skipped).
   el.newBtn.addEventListener("click", () => {
-    if (state.inv.signature && !state.paymentSet) finishInvoice({ fromNew: true });
+    const rentalOut = state.inv.rental && !state.inv.rental.returned; // payment comes after pickup, on the final invoice
+    if (state.inv.signature && !state.paymentSet && !rentalOut) finishInvoice({ fromNew: true });
     else startNewInvoice();
   });
 
@@ -803,7 +833,9 @@ async function finishInvoice({ fromNew = false } = {}) {
   const saved = state.inv.id ? await invoices.get(state.inv.id) : null;
   if (!saved) { if (fromNew) await startNewInvoice(); return; }
   if (saved.payment) { state.paymentSet = true; renderSignState(); if (fromNew) await startNewInvoice(); return; }
-  const payment = await paymentPage(withTotals(saved), { skipText: fromNew ? "Skip for now" : "Not now" });
+  const t = withTotals(saved);
+  // Rentals: what's left to pay after the deposit (a refund shows as nothing to pay).
+  const payment = await paymentPage(saved.rental ? { ...t, total: rentalMoney(t).balance } : t, { skipText: fromNew ? "Skip for now" : "Not now" });
   if (!payment) { if (fromNew) await startNewInvoice(); return; }
   try {
     await invoices.setPayment(saved.id, payment);
@@ -974,6 +1006,19 @@ async function applyVoice(result) {
   toast("Filled in from your voice. Check it, then ask the customer to sign.", { ms: 4200 });
 }
 
+// ── Rentals: pickup ──────────────────────────────────────────────────────
+
+/** The pickup is done: its charges go on the invoice as lines, what came back and the second signature are kept. */
+async function savePickup({ lines, rental: rn }) {
+  await flushSave();
+  const saved = state.inv.id ? await invoices.get(state.inv.id) : null;
+  if (!saved) throw new Error("This rental isn't saved yet.");
+  const items = (saved.items || []).filter((it) => !isChargeLine(it)).concat(lines);
+  const next = await invoices.put({ ...saved, items, rental: rn });
+  await loadInvoice(next);
+  scheduleQr();
+}
+
 // ── Stores ───────────────────────────────────────────────────────────────
 
 async function refreshStores() {
@@ -1002,7 +1047,7 @@ const hooks = {
     const inv = await invoices.get(id);
     if (!inv) { toast("That invoice no longer exists."); return; }
     await flushSave();
-    await newDraft({ ...inv, items: inv.items.map((it) => ({ ...it })) });
+    await newDraft({ ...inv, items: inv.items.filter((it) => !isChargeLine(it)).map((it) => ({ ...it })) }); // (a rental's pickup charges aren't copied)
     go("#/");
     toast(`Copied into new invoice No. ${invoiceNo(state.nextNumber)}`);
   },

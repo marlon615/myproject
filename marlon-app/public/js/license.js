@@ -98,7 +98,8 @@ export async function ensureAccess(container) {
     if (saved.state === "off") return recheckOff(saved);
     cleanUrl();
     checkLater(saved); // when online: is this phone still switched on? (never holds up opening the app)
-    return { ok: true, team: Boolean(saved.team), company: saved.company || "", repName: saved.repName || "", pro: Boolean(saved.pro) };
+    return { ok: true, team: Boolean(saved.team), company: saved.company || "", repName: saved.repName || "", pro: Boolean(saved.pro),
+      businessType: saved.businessType || null, bothTypes: Boolean(saved.bothTypes) };
   }
   if (!urlKey) return show("nolink", await contactText());
   if (iosBrowser()) return showInstall(urlKey, "ios");
@@ -117,9 +118,10 @@ async function activate(key) {
   }
   if (r.ok) {
     await settings.set("license", { key, device, state: "on", team: Boolean(r.team), company: r.company || "", repName: r.repName || "", pro: Boolean(r.pro),
-      termsAt: r.termsAt || null, proTermsAt: r.proTermsAt || null, at: new Date().toISOString() });
+      termsAt: r.termsAt || null, proTermsAt: r.proTermsAt || null, businessType: r.businessType || null, bothTypes: Boolean(r.bothTypes), at: new Date().toISOString() });
     cleanUrl();
-    return { ok: true, activated: true, team: Boolean(r.team), company: r.company || "", repName: r.repName || "", pro: Boolean(r.pro) };
+    return { ok: true, activated: true, team: Boolean(r.team), company: r.company || "", repName: r.repName || "", pro: Boolean(r.pro),
+      businessType: r.businessType || null, bothTypes: Boolean(r.bothTypes) };
   }
   await settings.set("licenseContact", r.contact || "");
   return show(r.reason === "full" ? "full" : "off", r.contact || "");
@@ -148,6 +150,7 @@ function checkLater(saved) {
         const pro = Boolean(r.pro), proChanged = pro !== Boolean(saved.pro);
         if (Boolean(r.team) !== Boolean(saved.team) || proChanged) { saved = { ...saved, team: Boolean(r.team), pro }; await settings.set("license", saved); }
         if (proChanged) document.dispatchEvent(new CustomEvent("license:pro", { detail: { pro } }));
+        saved = await mergeTypes(r, saved);
         await mergeTerms(r);
         await sendPendingTerms();
         return;
@@ -161,6 +164,50 @@ function checkLater(saved) {
   };
   run();
   window.addEventListener("online", run);
+}
+
+// ── Business type (Deliveries or Rentals) ────────────────────────────────────────────────────────────────────────
+/**
+ * What the server says about the company's business type(s), kept on the phone (so it works offline). A type this phone
+ * picked offline is sent now. "license:types" is dispatched when it changes (e.g. the maker switched the add-on on).
+ * Only a server that knows about business types answers `businessType`; an older answer changes nothing.
+ */
+async function mergeTypes(r, saved) {
+  if (!("businessType" in r)) return saved;
+  const l = (await lic()) || saved;
+  let type = r.businessType || null;
+  if (!type && l.typePending) {
+    try { const x = await call("/api/business-type", { key: l.key, device: l.device, type: l.typePending }); if (x.businessType) type = x.businessType; } catch { /* still offline */ }
+  }
+  const next = { ...l, businessType: type || l.businessType || null, bothTypes: Boolean(r.bothTypes) };
+  if (type) next.typePending = null;
+  if (next.businessType === l.businessType && next.bothTypes === Boolean(l.bothTypes) && next.typePending === l.typePending) return l;
+  await settings.set("license", next);
+  document.dispatchEvent(new CustomEvent("license:types", { detail: { businessType: next.businessType, bothTypes: next.bothTypes } }));
+  return next;
+}
+
+/**
+ * The company's first phone says what kind of business it is ("deliveries" | "rentals"). Saved on the phone at once and
+ * sent to the server (now, or with the next check when offline). The server keeps the first answer, so another phone of
+ * the same company may already have chosen: → the type that counts.
+ */
+export async function chooseBusinessType(type) {
+  const l = await lic();
+  if (!l) return type;
+  let next = { ...l, businessType: l.businessType || type, typePending: l.businessType ? null : type };
+  try {
+    const r = await call("/api/business-type", { key: l.key, device: l.device, type });
+    if (r.businessType) next = { ...next, businessType: r.businessType, bothTypes: Boolean(r.bothTypes), typePending: null };
+  } catch { /* offline: sent with the next check */ }
+  await settings.set("license", next);
+  return next.businessType;
+}
+
+/** { businessType, bothTypes } as this phone knows it (null type: not chosen yet). */
+export async function businessTypes() {
+  const l = await lic();
+  return { businessType: l?.businessType || null, bothTypes: Boolean(l?.bothTypes) };
 }
 
 // ── Terms ─────────────────────────────────────────────────────────────────────────────────────────────────────

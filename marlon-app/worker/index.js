@@ -59,6 +59,14 @@
  *                                (activate/check, boss data and the console's buyers all say { termsAt, proTermsAt })
  *   POST /api/pro/products/seed   { key, device, products: [{ name, price, unit }] }  a solo phone's own list, once, while
  *                                the company has no saved products yet
+ *
+ * Business type (Deliveries or Rentals). Every company made before types existed is Deliveries. A new company picks one
+ * the first time it opens Marlon (the first answer is kept; nobody can change it from a phone). The other type is a
+ * paid add-on that only the maker switches on, in the console:
+ *   /api/activate, /api/check and /api/boss/data also answer { businessType: null|"deliveries"|"rentals", bothTypes }
+ *   POST /api/business-type          { key, device, type } → { businessType, bothTypes }   only while none is chosen yet
+ *   POST /api/console/business-type  (Bearer) { id, both, addonCents?, type? } → { buyer }   the add-on on/off and its
+ *                                monthly price; `type` sets the main type only for a company that hasn't chosen one
  */
 import { DurableObject } from "cloudflare:workers";
 // The versions of the terms a customer agrees to (the "Last updated" date on /terms and /pro-terms).
@@ -67,7 +75,8 @@ import { FILES, RULES } from "./assets.generated.js";
 import { withTotals, normalizeUnit } from "../public/js/util.js";
 import { newVapidKeys, pushEndpointOk, sendPush } from "./webpush.js";
 import { shelfCount } from "./shelf.js";
-import { PRO_REP_CENTS, TIER_LABELS, cleanEmail, cleanPhone, cleanReps, proPrice } from "../public/js/pricing.js";
+import { PRO_REP_CENTS, TIER_LABELS, TYPE_ADDON_CENTS, cleanEmail, cleanPhone, cleanReps, proPrice } from "../public/js/pricing.js";
+import { cleanRental } from "../public/js/rental-calc.js";
 
 // Marlon Pro: the free-tier guard for shelf photos (the price lives in public/js/pricing.js).
 const SHELF_REP_DAILY = 20; // shelf photos per rep per day (a solo business counts as one rep), by the phone's own date
@@ -190,6 +199,7 @@ function cleanInvoice(inv) {
     payment: p ? { status: p.status === "paid" ? "paid" : "unpaid", method: txt(p.method, 10), termsDays: num(p.termsDays), dueDate: txt(p.dueDate, 10), paidAt: txt(p.paidAt, 30), ...(p.markedBy === "boss" ? { markedBy: "boss" } : {}) } : null,
     updatedAt: txt(inv.updatedAt, 30),
     ...(inv.credit ? { subtotal: num(inv.subtotal) ?? num(inv.total) ?? 0, credit: cleanCredit(inv.credit, num(inv.subtotal) ?? Infinity) } : {}),
+    ...(inv.rental ? { rental: cleanRental(inv.rental) } : {}), // rentals only: dates, deposit, what came back (never signatures)
   };
 }
 
@@ -282,6 +292,14 @@ export class Stats extends DurableObject {
     // Marlon Pro shelf orders from reps' phones. `data` has no name or signature; `sealed` has both, encrypted.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS team_orders (buyer TEXT NOT NULL, device TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL,
       sealed TEXT NOT NULL, updated TEXT NOT NULL, PRIMARY KEY (buyer, id))`);
+    // Business type: "deliveries" | "rentals" (NULL = a new company that hasn't chosen yet), and the other type as a
+    // paid add-on the maker switches on (both_types) with its monthly price in whole cents.
+    const hadTypes = this.sql.exec("PRAGMA table_info(buyers)").toArray().some((c) => c.name === "business_type");
+    addColumn("buyers", "business_type", "TEXT");
+    addColumn("buyers", "both_types", "INTEGER NOT NULL DEFAULT 0");
+    addColumn("buyers", "addon_cents", "INTEGER");
+    // Every company that existed before business types is Deliveries, automatically (once, when the column is added).
+    if (!hadTypes) this.sql.exec("UPDATE buyers SET business_type = 'deliveries' WHERE business_type IS NULL");
   }
 
   #meta(k) { return this.sql.exec("SELECT v FROM meta WHERE k = ?", k).toArray()[0]?.v ?? null; }
@@ -539,7 +557,10 @@ export class Stats extends DurableObject {
       .map((r) => ({ n: r.n, key: r.key, name: r.name || "", phone: all.find((d) => d.slotKey === r.key && !d.released) || null,
         used: all.some((d) => d.slotKey === r.key) }));
     const devices = all.filter((d) => d.role !== "boss"), bosses = all.filter((d) => d.role === "boss");
-    return { id: b.id, name: b.name, kind: b.kind || "solo", devices: b.devices, termsAt: b.terms_at || null, proTermsAt: b.pro_terms_at || null, amountCents: b.amount_cents, created: b.created, off: Boolean(b.off), phone: b.phone || "", email: b.email || "",
+    const businessType = b.business_type === "rentals" || b.business_type === "deliveries" ? b.business_type : null;
+    const addonCents = Number.isInteger(b.addon_cents) && b.addon_cents >= 0 ? b.addon_cents : TYPE_ADDON_CENTS;
+    return { id: b.id, name: b.name, kind: b.kind || "solo", devices: b.devices, businessType, bothTypes: Boolean(b.both_types), addonCents,
+      addonMonthlyCents: b.both_types ? addonCents : 0, termsAt: b.terms_at || null, proTermsAt: b.pro_terms_at || null, amountCents: b.amount_cents, created: b.created, off: Boolean(b.off), phone: b.phone || "", email: b.email || "",
       phones: devices, active: devices.filter((d) => !d.off).length, bossKey: b.boss_key || null, bossPhones: bosses, bossPlaces: BOSS_PLACES, slots,
       invoices: b.kind === "team" ? this.sql.exec("SELECT COUNT(*) AS n FROM team_invoices WHERE buyer = ?", id).toArray()[0].n : 0,
       productCount: this.sql.exec("SELECT COUNT(*) AS n FROM company_products WHERE buyer = ?", id).toArray()[0].n,
@@ -746,7 +767,8 @@ export class Stats extends DurableObject {
     const list = this.sql.exec("SELECT id FROM buyers ORDER BY created DESC").toArray().map((r) => this.#buyer(r.id));
     const totalCents = this.sql.exec("SELECT COALESCE(SUM(amount_cents), 0) AS t FROM buyers").toArray()[0].t;
     const proMonthly = list.filter((b) => b.pro && !b.off).reduce((t, b) => t + b.proMonthlyCents, 0);
-    return { buyers: list, totalCents, proMonthlyCents: proMonthly, proRepCents: PRO_REP_CENTS, teamTiers: TIER_LABELS, contact: this.contact() };
+    const addonMonthly = list.filter((b) => !b.off).reduce((t, b) => t + b.addonMonthlyCents, 0);
+    return { buyers: list, totalCents, proMonthlyCents: proMonthly, addonMonthlyCents: addonMonthly, typeAddonCents: TYPE_ADDON_CENTS, proRepCents: PRO_REP_CENTS, teamTiers: TIER_LABELS, contact: this.contact() };
   }
 
   /** Deletes a buyer or team completely: its phones, rep links, boss phones, passcode, sessions and team invoices. */
@@ -810,7 +832,7 @@ export class Stats extends DurableObject {
     if (d) {
       if (d.off) return { ok: false, reason: "off" };
       this.sql.exec("UPDATE buyer_devices SET last_at = ? WHERE buyer = ? AND device = ?", now, id, device);
-      return { ok: true, team: b.kind === "team", company: b.kind === "team" ? b.name : "", pro: b.pro, termsAt: b.termsAt, proTermsAt: b.proTermsAt };
+      return { ok: true, team: b.kind === "team", company: b.kind === "team" ? b.name : "", pro: b.pro, termsAt: b.termsAt, proTermsAt: b.proTermsAt, businessType: b.businessType, bothTypes: b.bothTypes };
     }
     if (onlyKnown) return { ok: false, reason: "off" };
     // A rep's personal link belongs to the first phone that opened it: any other phone is turned away.
@@ -819,7 +841,25 @@ export class Stats extends DurableObject {
     if (b.active >= b.devices) return { ok: false, reason: "full" };
     const slotName = slot ? b.slots.find((x) => x.key === slot)?.name || "" : "";
     this.sql.exec("INSERT INTO buyer_devices (buyer, device, label, first_at, last_at, slot_key, boss_name) VALUES (?, ?, ?, ?, ?, ?, ?)", id, device, label, now, now, slot, slotName);
-    return { ok: true, team: b.kind === "team", company: b.kind === "team" ? b.name : "", repName: slotName, pro: b.pro, termsAt: b.termsAt, proTermsAt: b.proTermsAt };
+    return { ok: true, team: b.kind === "team", company: b.kind === "team" ? b.name : "", repName: slotName, pro: b.pro, termsAt: b.termsAt, proTermsAt: b.proTermsAt, businessType: b.businessType, bothTypes: b.bothTypes };
+  }
+
+  /** A company's first phone says what kind of business it is. Kept only while none is chosen (the first answer wins). */
+  chooseType(key, device, type) {
+    const b = this.#activePhone(key, device);
+    if (!b) return { error: "off" };
+    if (!b.businessType) this.sql.exec("UPDATE buyers SET business_type = ? WHERE id = ? AND business_type IS NULL", type, b.id);
+    const after = this.#buyer(b.id);
+    return { businessType: after.businessType, bothTypes: after.bothTypes };
+  }
+
+  /** The maker switches the second business type on or off (a paid add-on) and sets its monthly price. */
+  setTypes(id, { both, addonCents = null, type = null }) {
+    const b = this.#buyer(id);
+    if (!b) return null;
+    if (type && !b.businessType) this.sql.exec("UPDATE buyers SET business_type = ? WHERE id = ?", type, id);
+    this.sql.exec("UPDATE buyers SET both_types = ?, addon_cents = COALESCE(?, addon_cents) WHERE id = ?", both ? 1 : 0, addonCents, id);
+    return { buyer: this.#buyer(id) };
   }
 
   /** What a link is, without using it up (shown before switching a phone to it). */
@@ -973,7 +1013,7 @@ export class Stats extends DurableObject {
       .map((r) => ({ ...JSON.parse(r.data), rep: r.device, receivedAt: r.updated }));
     const credits = b.pro ? this.sql.exec("SELECT device, data, updated FROM team_credits WHERE buyer = ?", b.id).toArray()
       .map((r) => ({ ...JSON.parse(r.data), rep: r.device, receivedAt: r.updated })) : [];
-    return { company: b.name, places: b.devices, slots: this.#bossSlots(b), pro: b.pro, termsAt: b.termsAt, proTermsAt: b.proTermsAt, credits, orders,
+    return { company: b.name, places: b.devices, slots: this.#bossSlots(b), pro: b.pro, businessType: b.businessType, bothTypes: b.bothTypes, termsAt: b.termsAt, proTermsAt: b.proTermsAt, credits, orders,
       reps: b.phones.map((d, i) => ({ device: d.device, name: d.repName || `Rep ${i + 1}`, label: d.label, off: d.off, lastSeen: d.lastAt })), invoices };
   }
 
@@ -1102,7 +1142,19 @@ async function api(request, env, path) {
     const device = typeof body.device === "string" && /^[0-9a-f]{32}$/.test(body.device) ? body.device : null;
     if (!key || !device) return json({ ok: false, reason: "unknown", contact: await stub.contact() }, 403);
     const r = await stub.activate(key, device, deviceLabel(request.headers.get("User-Agent") || ""), { onlyKnown: path === "/api/check" });
-    return r.ok ? json({ ok: true, team: Boolean(r.team), company: r.company || "", repName: r.repName || "", pro: Boolean(r.pro), termsAt: r.termsAt || null, proTermsAt: r.proTermsAt || null }) : json({ ok: false, reason: r.reason, contact: await stub.contact() }, 403);
+    return r.ok ? json({ ok: true, team: Boolean(r.team), company: r.company || "", repName: r.repName || "", pro: Boolean(r.pro), termsAt: r.termsAt || null, proTermsAt: r.proTermsAt || null,
+      businessType: r.businessType || null, bothTypes: Boolean(r.bothTypes) }) : json({ ok: false, reason: r.reason, contact: await stub.contact() }, 403);
+  }
+  if (path === "/api/business-type" && request.method === "POST") {
+    let body;
+    try { body = await readJson(request, 500); } catch { return json({ error: "bad request" }, 400); }
+    const key = typeof body.key === "string" && /^[0-9a-f]{32}$/.test(body.key) ? body.key : null;
+    const device = typeof body.device === "string" && /^[0-9a-f]{32}$/.test(body.device) ? body.device : null;
+    const type = body.type === "rentals" || body.type === "deliveries" ? body.type : null;
+    if (!key || !device || !type) return json({ error: "bad request" }, 400);
+    const r = await stub.chooseType(key, device, type);
+    if (r.error) return json({ error: "This phone's access has been switched off.", reason: "off" }, 403);
+    return json(r);
   }
   // The customer agrees to the Marlon terms or the Marlon Pro terms (a solo phone here; a team's boss below).
   if ((path === "/api/terms/agree" || path === "/api/boss/terms-agree") && request.method === "POST") {
@@ -1455,6 +1507,20 @@ async function api(request, env, path) {
     if (!cur) return json({ error: "not found" }, 404);
     if (body.pro && reps === null && !cur.pro && !cur.proRepsSaved) return json({ error: "Say how many reps they have before switching Pro on." }, 400);
     const r = await stub.setPro(id, Boolean(body.pro), Math.round(pct * 100) / 100, reps, typeof body.startDate === "string" ? body.startDate : null);
+    return r ? json(r) : json({ error: "not found" }, 404);
+  }
+  if (path === "/api/console/business-type" && request.method === "POST") {
+    let body;
+    try { body = await readJson(request, 500); } catch { return json({ error: "bad request" }, 400); }
+    const id = hex32(body.id);
+    if (!id) return json({ error: "bad request" }, 400);
+    let addonCents = null;
+    if (body.addonCents !== undefined && body.addonCents !== null) {
+      addonCents = Number(body.addonCents);
+      if (!Number.isInteger(addonCents) || addonCents < 0 || addonCents > 10000000) return json({ error: "Type the add-on's monthly price, e.g. 15 or 15.00." }, 400);
+    }
+    const type = body.type === "rentals" || body.type === "deliveries" ? body.type : null;
+    const r = await stub.setTypes(id, { both: Boolean(body.both), addonCents, type });
     return r ? json(r) : json({ error: "not found" }, 404);
   }
   if (path === "/api/console/buyer-contact" && request.method === "POST") {

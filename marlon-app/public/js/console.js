@@ -411,8 +411,36 @@ function tappable(b, card) {
   return card;
 }
 /** On the card: contact and Pro at a glance (they're changed on the customer's page). */
-function cardSummary(b) {
+const TYPE_NAME = { deliveries: "Deliveries", rentals: "Rentals" };
+/** "Deliveries", "Rentals + Deliveries (add-on)", or "not chosen yet". */
+function typeText(b) {
+  if (!b.businessType) return el("span", { class: "con-muted" }, "not chosen yet (they pick on first open)");
+  const other = b.businessType === "rentals" ? "deliveries" : "rentals";
+  return b.bothTypes ? `${TYPE_NAME[b.businessType]} + ${TYPE_NAME[other]} (add-on · ${money(b.addonCents)} a month)` : TYPE_NAME[b.businessType];
+}
+/** The second business type is a paid add-on: only the maker switches it on (and its price is added each month). */
+function typeButton(b, refresh) {
+  if (!b.businessType) return null;
+  const other = TYPE_NAME[b.businessType === "rentals" ? "deliveries" : "rentals"];
+  return el("button", { type: "button", class: b.bothTypes ? "btn btn-ghost con-danger con-type-btn" : "btn con-type-btn", onclick: async () => {
+    let addonCents = null;
+    if (!b.bothTypes) {
+      const typed = prompt(`Add ${other} for ${b.name}. Monthly price for the add-on (US$):`, (b.addonCents / 100).toFixed(2));
+      if (typed === null) return;
+      const n = Number(String(typed).replace(/[$,\s]/g, ""));
+      if (!Number.isFinite(n) || n < 0) { alert("Type the monthly price as a number, e.g. 15 or 15.00."); return; }
+      addonCents = Math.round(n * 100);
+      if (!confirm(`Switch ${other} on for ${b.name}? Their monthly price goes up by ${money(addonCents)}. Their phones get the ${other} screens the next time they're online.`)) return;
+    } else if (!confirm(`Remove the ${other} add-on from ${b.name}? Their phones go back to ${TYPE_NAME[b.businessType]} only (saved invoices stay).`)) return;
+    const r = await api("/api/console/business-type", { method: "POST", auth: true, body: { id: b.id, both: !b.bothTypes, ...(addonCents !== null ? { addonCents } : {}) } }).catch(() => ({ ok: false, data: {} }));
+    if (!r.ok) { alert(r.data.error || "That didn't work. Please try again."); return; }
+    refresh?.();
+  } }, b.bothTypes ? `Remove ${other} add-on` : `Add ${other} (paid add-on)`);
+}
+function cardSummary(b, refresh) {
   return el("div", { class: "con-summary" },
+    el("p", { class: "con-type", dataset: { type: b.businessType || "", both: b.bothTypes ? "1" : "" } }, el("strong", {}, "Business type: "), typeText(b)),
+    typeButton(b, refresh),
     el("p", {}, el("strong", {}, "Contact: "), b.phone || b.email ? [b.phone, b.email].filter(Boolean).join(" · ") : el("span", { class: "con-muted" }, "none saved")),
     el("p", {}, el("strong", {}, "Marlon Pro: "), b.pro ? `on · ${b.proReps} rep${b.proReps === 1 ? "" : "s"} · ${money(b.proMonthlyCents)} a month` : el("span", { class: "con-muted" }, "off")),
     el("p", { class: "con-products" }, el("strong", {}, "My Products: "), `${b.productCount || 0} product${b.productCount === 1 ? "" : "s"}`, b.pro ? null : el("span", { class: "con-muted" }, " (Pro feature)")),
@@ -533,12 +561,12 @@ function buyerCard(b, refresh) {
     } }, d.off ? "Switch on" : "Switch off")))) : el("p", { class: "con-note" }, "No phone has opened this link yet.");
   return tappable(b, el("article", { class: b.off ? "card con-card con-buyer is-off" : "card con-card con-buyer", dataset: { id: b.id } },
     el("div", { class: "con-buyer-head" },
-      el("h3", {}, b.name, b.pro ? el("span", { class: "con-badge con-badge-pro" }, "Pro") : null, b.off ? el("span", { class: "con-badge" }, "Switched off") : null),
+      el("h3", {}, b.name, b.pro ? el("span", { class: "con-badge con-badge-pro" }, "Pro") : null, b.businessType === "rentals" || b.bothTypes ? el("span", { class: "con-badge con-badge-rentals" }, "Rentals") : null, b.off ? el("span", { class: "con-badge" }, "Switched off") : null),
       el("strong", { class: "num" }, money(b.amountCents))),
     el("p", { class: "con-buyer-meta" }, `${b.active} of ${b.devices} device${b.devices === 1 ? "" : "s"} in use · created ${dateText(b.created)}`),
     termsLine(b),
     phones,
-    cardSummary(b),
+    cardSummary(b, refresh),
     el("details", { class: "con-buyer-link" }, el("summary", {}, "Their personal link"), linkBox(linkFor(b.id))),
     el("div", { class: "con-actions" }, toggleBuyer, deleteButton(b, refresh))));
 }
@@ -552,13 +580,13 @@ function teamCard(b, refresh) {
   } }, b.off ? "Switch company on again" : "Switch off whole company");
   return tappable(b, el("article", { class: b.off ? "card con-card con-buyer con-team is-off" : "card con-card con-buyer con-team", "data-id": b.id },
     el("div", { class: "con-buyer-head" },
-      el("h3", {}, b.name, el("span", { class: "con-badge con-badge-team" }, "Team"), b.pro ? el("span", { class: "con-badge con-badge-pro" }, "Pro") : null, b.off ? el("span", { class: "con-badge" }, "Switched off") : null),
+      el("h3", {}, b.name, el("span", { class: "con-badge con-badge-team" }, "Team"), b.pro ? el("span", { class: "con-badge con-badge-pro" }, "Pro") : null, b.businessType === "rentals" || b.bothTypes ? el("span", { class: "con-badge con-badge-rentals" }, "Rentals") : null, b.off ? el("span", { class: "con-badge" }, "Switched off") : null),
       el("strong", { class: "num" }, money(b.amountCents))),
     el("p", { class: "con-buyer-meta" }, `${b.active} of ${b.devices} rep phone${b.devices === 1 ? "" : "s"} in use · ${b.invoices} invoice${b.invoices === 1 ? "" : "s"} sent to the boss · created ${dateText(b.created)}`),
     termsLine(b),
     el("h4", { class: "con-sub" }, "Boss phone"), phoneList(b, b.bossPhones, refresh, { boss: true }),
     el("h4", { class: "con-sub" }, "Reps"), b.slots.length ? slotList(b, refresh) : phoneList(b, b.phones, refresh),
-    cardSummary(b),
+    cardSummary(b, refresh),
     el("details", { class: "con-buyer-link" }, el("summary", {}, "Their links"),
       b.slots.length
         ? allRepLinks(b.name, b.slots.map((x) => `${location.origin}/?k=${x.key}`), bossLinkFor(b.bossKey))
@@ -588,7 +616,8 @@ function buyersSection(data, refresh) {
       tile("Buyers", data.buyers.length, `${fmt(data.buyers.filter((b) => b.off).length)} switched off`),
       tile("Phones active", phonesActive, "on all buyers")),
     el("div", { class: "con-tiles con-tiles-3" },
-      tile("Pro each month", null, `${fmt(data.buyers.filter((b) => b.pro && !b.off).length)} compan${data.buyers.filter((b) => b.pro && !b.off).length === 1 ? "y" : "ies"} with Pro on (after discounts)`, money(data.proMonthlyCents || 0))),
+      tile("Pro each month", null, `${fmt(data.buyers.filter((b) => b.pro && !b.off).length)} compan${data.buyers.filter((b) => b.pro && !b.off).length === 1 ? "y" : "ies"} with Pro on (after discounts)`, money(data.proMonthlyCents || 0)),
+      tile("Add-ons each month", null, `${fmt(data.buyers.filter((b) => b.bothTypes && !b.off).length)} compan${data.buyers.filter((b) => b.bothTypes && !b.off).length === 1 ? "y" : "ies"} with both Deliveries and Rentals`, money(data.addonMonthlyCents || 0))),
     newBuyerForm((r) => {
       refresh(r.bossLink
         ? el("div", { class: "card con-card con-created" }, el("h2", {}, `Team links for ${r.buyer.name}`),

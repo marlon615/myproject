@@ -9,6 +9,8 @@
  *   flags   = "" | "s" (signed by the customer)
  *   [ ~ credit ]  only when a credit note's credit comes off the invoice (Marlon Pro): amount "," numbers ("3.4")
  *                 Invoices without a credit keep exactly the 10 fields above.
+ *   [ ~ rental ]  Rentals only, always last: "R" out "." due "." deposit "." returned   (dates YYYYMMDD; returned = the
+ *                 return date, or empty while the items are still out). Delivery invoices never have it.
  * Every business has its own products, so they travel by name. (Version 1 links, without the phone, still read.)
  * Text QR: invoiceToText() — a plain-text invoice for phones with no internet.
  */
@@ -64,6 +66,7 @@ export function encodePayload(inv) {
     num(t.total) || "0",
     t.signature ? "s" : "",
     ...(t.credit ? [`${num(t.credit.amount)},${t.credit.notes.map((n) => Math.max(0, Math.floor(Number(n.number) || 0))).join(".")}`] : []),
+    ...(t.rental ? [`R${[t.rental.out, t.rental.due].map((d) => String(d || "").replace(/-/g, "")).join(".")}.${num(t.rental.deposit)}.${t.rental.returned ? String(t.rental.returnDate || t.rental.due || "").replace(/-/g, "") : ""}`] : []),
   ].join("~");
 }
 
@@ -83,6 +86,14 @@ export function parseInvoiceHash(hash) {
     if (!s || s.length > MAX_PAYLOAD) return null;
     let f = s.split("~");
     if (f[0] === "1" && f.length === 9) f = ["2", f[1], "", ...f.slice(2)]; // older links: no phone
+    let rental = null;
+    if (f.length >= 11 && f[f.length - 1].startsWith("R")) { // Rentals: out, due back, deposit, returned
+      const rm = /^R(\d{8})?\.(\d{8})?\.(\d{1,12}(?:\.\d{1,4})?)?\.(\d{8})?$/.exec(f[f.length - 1]);
+      if (!rm) return null;
+      const day = (x) => (x ? `${x.slice(0, 4)}-${x.slice(4, 6)}-${x.slice(6, 8)}` : null);
+      rental = { out: day(rm[1]), due: day(rm[2]), deposit: rm[3] ? Number(rm[3]) : null, returned: Boolean(rm[4]), returnDate: day(rm[4]) };
+      f = f.slice(0, -1);
+    }
     if ((f.length !== 10 && f.length !== 11) || f[0] !== PAYLOAD_VERSION) return null;
     let credit = null;
     if (f.length === 11) {
@@ -126,7 +137,7 @@ export function parseInvoiceHash(hash) {
     if (total === undefined) return null;
     if (f[8] !== "" && f[8] !== "s") return null;
     const computed = sumTotals(items);
-    return { v: 2, seller, sellerPhone, number, date, store, address, items, total, signed: f[8] === "s",
+    return { v: 2, seller, sellerPhone, number, date, store, address, items, total, signed: f[8] === "s", ...(rental ? { rental } : {}),
       ...(credit ? { credit, subtotal: computed, computedTotal: Math.max(0, Math.round((computed - credit.amount) * 100) / 100) } : { computedTotal: computed }) };
   } catch {
     return null;
@@ -139,7 +150,8 @@ export function invoiceToText(inv) {
   const rule = "--------------------";
   const seller = t.seller || business.name, phone = t.sellerPhone ?? business.phone;
   const lines = [`INVOICE No. ${invoiceNo(t.number)}`, ...(seller ? [seller] : []), ...(phone ? [`Tel: ${phone}`] : []), `Date: ${prettyDate(t.date)}`];
-  if (t.store) lines.push(`Store: ${t.store}`);
+  if (t.store) lines.push(`${t.rental ? "Customer" : "Store"}: ${t.store}`);
+  if (t.rental) lines.push(`Out: ${prettyDate(t.rental.out)} - Due back: ${prettyDate(t.rental.due)}`);
   const address = String(t.address || "").split("\n").map((s) => s.trim()).filter(Boolean).join(", ");
   if (address) lines.push(`Address: ${address}`);
   lines.push(rule);
@@ -150,6 +162,11 @@ export function invoiceToText(inv) {
   lines.push(rule);
   if (t.credit) lines.push(`Subtotal: ${money(t.subtotal)}`, `${creditLabel(t.credit)}: -${money(t.credit.amount)}`);
   lines.push(`TOTAL: ${money(t.total)}`);
+  if (t.rental) {
+    const dep = Number(t.rental.deposit) || 0, bal = Math.round((t.total - dep) * 100) / 100;
+    if (t.rental.returned) { if (dep) lines.push(`Deposit paid: -${money(dep)}`); lines.push(bal < 0 ? `REFUND DUE: ${money(-bal)}` : `BALANCE DUE: ${money(bal)}`); }
+    else if (dep) lines.push(`Deposit held: ${money(dep)} (taken off at pickup)`);
+  }
   lines.push(`${t.items.length} item${t.items.length === 1 ? "" : "s"} - Signed by customer: ${t.signature ? "Yes" : "No"}`);
   return lines.join("\n");
 }

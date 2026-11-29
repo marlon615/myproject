@@ -17,6 +17,7 @@
 import { accountantSummary, reportYears, returnsBreakdown, summaryCsv } from "./pro-report.js";
 import { myProductsSection } from "./myproducts.js";
 import { termsScreen } from "./terms.js";
+import { dueBackText, rentalBoard, rentalMoney, typesFrom } from "./rental-calc.js";
 const root = document.getElementById("boss");
 const KEY = /^[0-9a-f]{32}$/;
 const STORE = "marlon.boss";        // { boss, device } on this phone
@@ -355,6 +356,18 @@ function bossTerms(which) {
     } }));
 }
 
+/** Rentals only: what's out now and what's due back, soonest first, overdue in red. */
+function rentalSection(data, repName) {
+  const b = rentalBoard(data.invoices, periods().today);
+  return el("section", { class: "card boss-card rental-board", id: "boss-rentals" }, el("h2", {}, "Rentals out now"),
+    el("p", { class: `boss-note rental-board-summary${b.overdue ? " is-overdue" : ""}` },
+      b.out.length ? `${b.out.length} rental${b.out.length === 1 ? "" : "s"} out now${b.overdue ? ` · ${b.overdue} overdue` : ""}${b.dueToday ? ` · ${b.dueToday} due back today` : ""}` : "Nothing out right now."),
+    b.out.length ? el("ul", { class: "boss-list rental-board-list" }, b.out.map((r) => el("li", { class: `rental-board-row is-${r.status}`, "data-id": r.inv.id },
+      el("div", { class: "boss-inv-head" }, el("strong", {}, r.inv.store || "No customer name"), el("span", { class: `rental-due-chip is-${r.status}` }, dueBackText(r))),
+      el("p", { class: "boss-inv-meta" }, `No. ${String(r.inv.number || "").padStart(4, "0")} · out ${dateText(r.inv.rental.out)} · due back ${dateText(r.inv.rental.due)} · by ${repName.get(r.inv.rep) || "a rep"}`),
+      el("p", { class: "boss-inv-meta" }, r.inv.items.map((it) => `${qtyText(it.qty, it.unit)} × ${it.name}`).join(", "))))) : null);
+}
+
 function render(data, offline) {
   if (!data.termsAt) {
     if (offline) { show(el("p", { class: "boss-error", id: "boss-terms-offline" }, "Connect to the internet to read and accept the Marlon terms. The boss dashboard opens once you have.")); return; }
@@ -389,6 +402,7 @@ function render(data, offline) {
       el("div", { class: "card boss-tile" }, el("p", { class: "boss-tile-label" }, "This week"), el("p", { class: "boss-tile-value num", "data-total": "week" }, money(sum(all.filter(inRange(p.week)))))),
       el("div", { class: "card boss-tile" }, el("p", { class: "boss-tile-label" }, "This month"), el("p", { class: "boss-tile-value num", "data-total": "month" }, money(sum(all.filter(inRange(p.month))))))),
     el("p", { class: "boss-note" }, `Not paid: ${money(sum(unpaid))} on ${unpaid.length} invoice${unpaid.length === 1 ? "" : "s"}. Weeks run Monday to Sunday.`),
+    typesFrom(data).rentals || data.invoices.some((inv) => inv.rental) ? rentalSection(data, repName) : null,
     repsSection(data),
     data.pro && !proOk && !offline ? bossTerms("pro") : null,
     data.pro && proOk ? productsSection() : null,
@@ -406,7 +420,8 @@ function render(data, offline) {
         el("div", { class: "boss-inv-head" }, el("strong", {}, inv.store || "No customer name"), el("strong", { class: "num" }, money(inv.total))),
         el("p", { class: "boss-inv-meta" }, `No. ${String(inv.number || "").padStart(4, "0")} · ${dateText(inv.date)} · by ${repName.get(inv.rep) || "a rep"}`),
         el("ul", { class: "boss-items" }, inv.items.map((it) => el("li", {}, el("span", {}, `${qtyText(it.qty, it.unit)} × ${it.name}`), el("span", { class: "num" }, it.price === null ? "no price" : money(it.total)))),
-          inv.credit ? el("li", { class: "boss-credit" }, el("span", {}, creditText(inv.credit)), el("span", { class: "num" }, `−${money(inv.credit.amount)}`)) : null),
+          inv.credit ? el("li", { class: "boss-credit" }, el("span", {}, creditText(inv.credit)), el("span", { class: "num" }, `−${money(inv.credit.amount)}`)) : null,
+          inv.rental ? rentalLine(inv) : null),
         el("div", { class: "boss-pay" },
           el("span", { class: `boss-badge ${isPaid(inv) ? "is-paid" : "is-unpaid"}` }, isPaid(inv) ? (inv.payment?.markedBy === "boss" ? "Paid · marked by you" : "Paid") : inv.payment?.dueDate ? `Not paid · due ${dateText(inv.payment.dueDate)}` : "Not paid"),
           isPaid(inv) ? null : el("button", { type: "button", class: "btn boss-mark-paid", onclick: (e) => markPaid(inv, repName.get(inv.rep), e.currentTarget, data) }, "Mark paid"))))) :
@@ -417,6 +432,14 @@ function render(data, offline) {
     el("div", { class: "boss-actions" },
       el("button", { type: "button", class: "btn", onclick: () => load() }, "Refresh"),
       el("button", { type: "button", class: "btn btn-ghost", onclick: async () => { await call("/api/boss/logout", { method: "POST", auth: true }).catch(() => {}); put(TOKEN, null, sessionStorage); put(CACHE, null); productsBox = null; start(); } }, "Lock")));
+}
+
+/** A rental's deposit (and, once picked up, the balance) under its items. */
+function rentalLine(inv) {
+  const m = rentalMoney(inv), r = inv.rental;
+  const what = r.returned ? `Returned ${dateText(r.returnDate)}${r.lateDays ? ` (${r.lateDays} day${r.lateDays === 1 ? "" : "s"} late)` : ""} · deposit −${money(m.deposit)} · ${m.refund > 0 ? `refund ${money(m.refund)}` : `balance ${money(m.balance)}`}`
+    : `Rental · out ${dateText(r.out)} · due back ${dateText(r.due)}${m.deposit ? ` · deposit ${money(m.deposit)} held` : ""}`;
+  return el("li", { class: "boss-rental" }, el("span", {}, what));
 }
 
 start();

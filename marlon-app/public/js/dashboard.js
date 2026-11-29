@@ -17,6 +17,7 @@ import { cachedCatalog, catalogApi, syncCatalog } from "./catalog.js";
 import { myProductsSection } from "./myproducts.js";
 import { agreeTerms, termsAgreed } from "./license.js";
 import { termsScreen } from "./terms.js";
+import { dueBackText, rentalBoard, typesFrom } from "./rental-calc.js";
 import {
   UNITS, UNIT_NAMES, business, parseAmount, priceInputText, setBusiness, h, invoiceNo, money, monthLabel, normalizeUnit, parseISODate, prettyDate, qtyText, qtyWithUnit, storeKey, tidy, toCents, todayISO,
   weekStartISO, withTotals, signedByText,
@@ -461,7 +462,8 @@ async function loadData() {
     invoices.all(), products.all({ includeHidden: true }), settings.get("paper", 58), settings.get("pinResetAt", null), settings.get("license", null), credits.all(), orders.all(), cachedCatalog(),
   ]);
   data = { invoices: list.map(withTotals), products: prods, paper: Number(paper) === 80 ? 80 : 58, pinResetAt, pro: Boolean(lic?.pro), proOk: termsAgreed(lic, "pro"), credits: cns, orders: ods,
-    catalogActive: Boolean(lic?.pro && cat?.products?.length), catalogEdit: Boolean(cat?.canEdit) };
+    catalogActive: Boolean(lic?.pro && cat?.products?.length), catalogEdit: Boolean(cat?.canEdit),
+    rentals: typesFrom(lic).rentals || list.some((inv) => inv.rental) }; // Rentals: the "Out now" board (never for a delivery-only business)
   TABS = data.pro ? [BASE_TABS[0], BASE_TABS[1], ["pro", "Pro"], BASE_TABS[2]] : BASE_TABS;
   if (view.tab === "pro" && !data.pro) view.tab = "overview";
 }
@@ -665,6 +667,7 @@ function overviewView() {
   const out = [];
   const notice = resetNotice();
   if (notice) out.push(notice);
+  if (data.rentals) out.push(rentalSection());
   const unpaid = unpaidSection();
   if (unpaid) out.push(unpaid);
   out.push(h("section", { class: "dash-section", "aria-labelledby": "dash-h-totals" },
@@ -695,6 +698,25 @@ function overviewView() {
       rows: productTotals, meta: soldText,
     }));
   return out;
+}
+
+// ── Overview: rentals out now and due back (Rentals only), overdue in red ──
+
+function rentalSection() {
+  const b = rentalBoard(data.invoices, todayISO());
+  const summary = b.out.length ? `${plural(b.out.length, "rental")} out now${b.overdue ? ` · ${b.overdue} overdue` : ""}${b.dueToday ? ` · ${b.dueToday} due back today` : ""}` : "Nothing out right now.";
+  return h("section", { class: "dash-section rental-board", id: "rental-board", "aria-labelledby": "dash-h-rentals" },
+    h("h2", { class: "section-title", id: "dash-h-rentals" }, "Rentals out now"),
+    h("p", { class: `dash-caption rental-board-summary${b.overdue ? " is-overdue" : ""}` }, summary),
+    b.out.length ? h("ul", { class: "card dash-list rental-board-list" }, b.out.map((r) => {
+      const items = (r.inv.rental && r.inv.items || []).filter((it) => !String(it.productId || "").startsWith("rc:"));
+      return h("li", { class: `rental-board-row is-${r.status}`, dataset: { id: r.inv.id } },
+        h("button", { type: "button", class: "dash-row", onclick: () => callHook("openInvoice", r.inv.id) },
+          h("span", { class: "dash-row-main" },
+            h("span", { class: "dash-row-store" }, r.inv.store || "No customer name"),
+            h("span", { class: "dash-row-meta" }, `No. ${invoiceNo(r.inv.number)} · ${items.map((it) => `${qtyText(it.qty)} ${it.name}`).join(", ") || "no items"}`)),
+          h("span", { class: `rental-due-chip is-${r.status}` }, dueBackText(r))));
+    })) : null);
 }
 
 // ── Overview: unpaid invoices (each on its own, red from its due day until "Payment received") ──

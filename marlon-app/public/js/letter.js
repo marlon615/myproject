@@ -19,6 +19,7 @@ const INK = "#111", SOFT = "#555", LINE = "#bbb";
 export async function renderLetterCanvas(inv) {
   const m = receiptModel(inv);
   const sig = m.signature ? await loadImage(m.signature).catch(() => null) : null;
+  if (m.rental?.pickupSignature) m.rental.pickupImg = await loadImage(m.rental.pickupSignature).catch(() => null);
   // Lay out at full size; if it doesn't fit, try again smaller (never below 45%).
   let k = 1, plan;
   for (let i = 0; i < 12; i++) {
@@ -71,10 +72,17 @@ function layout(m, sig, k) {
 
   // Bill to.
   if (m.store || m.address) {
-    text("BILL TO", font.label, margin, y + font.label.px, "left", SOFT);
+    text(m.rental ? "RENTED TO" : "BILL TO", font.label, margin, y + font.label.px, "left", SOFT);
     y += font.label.px + px(6);
     if (m.store) { y += font.bold.px; text(clip(m.store, font.bold, inner), font.bold, margin, y); }
     for (const line of String(m.address || "").split("\n").filter(Boolean)) { y += Math.round(font.body.px * 1.4); text(clip(line, font.body, inner), font.body, margin, y, "left", SOFT); }
+    y += px(18);
+  }
+  // Rentals: out date, due-back date (and the return) under the customer.
+  if (m.rental) {
+    const parts = [m.rental.outText && `Out: ${m.rental.outText}`, m.rental.dueText && `Due back: ${m.rental.dueText}`, m.rental.returned && m.rental.returnText].filter(Boolean);
+    y += font.body.px;
+    text(parts.join("     "), font.bold, margin, y);
     y += px(18);
   }
 
@@ -110,6 +118,18 @@ function layout(m, sig, k) {
   text("TOTAL", font.total, col.price - px(50), y + font.total.px, "right");
   text(m.totalText, font.total, col.total - px(8), y + font.total.px, "right");
   y += font.total.px + px(26);
+  if (m.rental && (m.rental.returned || m.rental.deposit > 0)) {
+    y -= px(12);
+    const label = m.rental.returned ? "Deposit paid" : "Deposit held (taken off at pickup)";
+    text(label, font.body, col.price - px(50), y + font.body.px, "right", SOFT);
+    text(m.rental.returned ? `-${m.rental.depositText}` : m.rental.depositText, font.body, col.total - px(8), y + font.body.px, "right");
+    y += Math.round(font.body.px * 1.6) + px(6);
+    if (m.rental.returned) {
+      text(m.rental.balanceLabel, font.total, col.price - px(50), y + font.total.px, "right");
+      text(m.rental.balanceText, font.total, col.total - px(8), y + font.total.px, "right");
+      y += font.total.px + px(26);
+    } else y += px(14);
+  }
 
   // Signature (left) and QR (right).
   const qr = makeQr(m.qrUrl, { ecc: "M" });
@@ -123,6 +143,17 @@ function layout(m, sig, k) {
   y += sigH;
   ops.push({ kind: "rule", x1: margin, x2: margin + sigW, y: y + px(4), w: px(0.8), color: "#888" });
   if (m.signedBy) { y += px(6) + font.small.px; text(m.signedBy, font.small, margin, y + px(4), "left", SOFT); }
+  if (m.rental?.returned) {
+    y += px(16);
+    text("Customer signature at pickup", font.label, margin, y + font.label.px, "left", SOFT);
+    y += font.label.px + px(6);
+    const pimg = m.rental.pickupImg, ph = pimg ? Math.round(sigW * (pimg.naturalHeight / pimg.naturalWidth || 1 / 3)) : px(30);
+    if (pimg) ops.push({ kind: "image", img: pimg, x: margin, y, w: sigW, h: ph });
+    else text("✓ Signed at pickup", font.body, margin, y + font.body.px + px(8));
+    y += ph;
+    ops.push({ kind: "rule", x1: margin, x2: margin + sigW, y: y + px(4), w: px(0.8), color: "#888" });
+    if (m.rental.pickupBy) { y += px(6) + font.small.px; text(m.rental.pickupBy, font.small, margin, y + px(4), "left", SOFT); }
+  }
   ops.push({ kind: "qr", qr, x: W - margin - qrSize, y: blockTop, size: qrSize });
   text("Scan to see this invoice", font.small, W - margin - qrSize / 2, blockTop + qrSize + font.small.px + px(4), "center", SOFT);
   y = Math.max(y + px(10), blockTop + qrSize + font.small.px + px(10)) + px(22);

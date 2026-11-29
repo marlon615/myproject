@@ -5,6 +5,7 @@
  */
 import { invoiceToUrl } from "./codec.js";
 import { makeQr } from "./qr.js";
+import { rentalPrint } from "./rental-calc.js";
 import { business, creditLabel, invoiceNo, loadImage, money, prettyDate, qtyWithUnit, signedByText, thankYouText, tidy, withTotals } from "./util.js";
 
 /** Everything the receipt shows, as ready-to-print text. */
@@ -34,6 +35,7 @@ export function receiptModel(inv) {
     signedBy: signedByText(t), // "Signed by … on …" when signed through a link
     qrUrl: invoiceToUrl(t),
     thanks: thankYouText(t.store),
+    rental: rentalPrint(t), // Rentals only (null for deliveries): out / due back, deposit, balance, pickup signature
   };
 }
 
@@ -123,8 +125,14 @@ export async function renderReceiptCanvas(inv, { paper = 58, scale = 2, includeQ
   rule(false);
   lr(`No. ${m.number}`, m.dateText, font.bold);
   gap(4);
-  if (m.store) text(`Store: ${m.store}`, font.body);
+  if (m.store) text(`${m.rental ? "Customer" : "Store"}: ${m.store}`, font.body);
   if (m.address) text(m.address, font.body, { color: SOFT });
+  if (m.rental) {
+    gap(4);
+    if (m.rental.outText) lr("Out", m.rental.outText, font.body);
+    if (m.rental.dueText) lr("Due back", m.rental.dueText, font.body);
+    if (m.rental.returned) text(m.rental.returnText, font.body, { color: SOFT });
+  }
   rule();
 
   // Items
@@ -138,6 +146,8 @@ export async function renderReceiptCanvas(inv, { paper = 58, scale = 2, includeQ
   if (m.credit) { lr("Subtotal", m.credit.subtotalText, font.body); lr(m.credit.label, m.credit.amountText, font.body); gap(4); }
   lr("TOTAL", m.totalText, font.total);
   text(itemCountText(m.itemCount), font.small, { color: SOFT });
+  if (m.rental?.returned) { gap(6); if (m.rental.deposit > 0) lr("Deposit paid", `-${m.rental.depositText}`, font.body); lr(m.rental.balanceLabel, m.rental.balanceText, font.total); }
+  else if (m.rental?.deposit > 0) { gap(6); lr("Deposit held", m.rental.depositText, font.body); text("Taken off the final invoice at pickup", font.small, { color: SOFT }); }
 
   // Signature
   gap(16);
@@ -159,6 +169,20 @@ export async function renderReceiptCanvas(inv, { paper = 58, scale = 2, includeQ
   ops.push({ kind: "line", x1: pad + inner * 0.1, x2: W - pad - inner * 0.1, y: Math.round(y) + 0.5 * s });
   gap(6);
   if (m.signedBy) text(m.signedBy, font.small, { align: "center", color: SOFT });
+  if (m.rental?.returned) {
+    gap(10);
+    text("Customer signature at pickup:", font.small, { color: SOFT });
+    const img = m.rental.pickupSignature ? await loadImage(m.rental.pickupSignature).catch(() => null) : null;
+    if (img) {
+      const w = Math.round(inner * 0.72), h = Math.round(w * (img.naturalHeight / img.naturalWidth || 1 / 3));
+      gap(4);
+      ops.push({ kind: "image", img, x: Math.round((W - w) / 2), y: Math.round(y), w, h });
+      y += h;
+    } else { gap(6); text("✓ Signed at pickup", font.body, { align: "center" }); }
+    ops.push({ kind: "line", x1: pad + inner * 0.1, x2: W - pad - inner * 0.1, y: Math.round(y) + 0.5 * s });
+    gap(6);
+    if (m.rental.pickupBy) text(m.rental.pickupBy, font.small, { align: "center", color: SOFT });
+  }
 
   // QR code
   if (includeQr) {

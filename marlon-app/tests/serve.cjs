@@ -90,6 +90,13 @@ function apiStub(req, res, urlPath, pings, con, licenses, activations) {
       l[col] ||= typeof body.at === "string" ? body.at : new Date().toISOString();
       return reply(200, { ok: true, termsAt: l.termsAt || null, proTermsAt: l.proTermsAt || null });
     }
+    // The company's business type (the same as the Worker: the first answer is kept).
+    if (urlPath === "/api/business-type" && req.method === "POST") {
+      const l = licenses.get(body.key);
+      if (!l || !l.phones.has(body.device)) return reply(403, { error: "off", reason: "off" });
+      if (!l.businessType && (body.type === "deliveries" || body.type === "rentals")) l.businessType = body.type;
+      return reply(200, { businessType: l.businessType || null, bothTypes: Boolean(l.bothTypes) });
+    }
     if (urlPath === "/api/contact") return reply(200, { contact: con.contact });
     if (urlPath === "/api/console/state") return reply(200, { claimed: Boolean(con.passcode) });
     if (urlPath === "/api/console/claim" || urlPath === "/api/console/login") {

@@ -615,3 +615,69 @@ dialog.pro-sheet::backdrop { background: rgba(10, 12, 9, .55); }
 .ord-filter .ret-chip { flex: 1 1 40%; }
 .shelf-unknown li { background: #f3f0e8; color: #5b5f57; }
 .shelf-unknown small { font-weight: 500; }
+
+/* ── Rental mode (only for rental invoices; delivery invoices never show these) ───────────────────────────────── */
+.type-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin: 0 0 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 999px; }
+.type-switch[hidden] { display: none; }
+.type-switch-btn { min-height: 40px; border: 0; border-radius: 999px; background: transparent; font: inherit; font-weight: 750; font-size: 15px; color: var(--ink-2); cursor: pointer; }
+.type-switch-btn[aria-pressed="true"] { background: var(--brand); color: var(--brand-ink); }
+.rental-fields .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.rental-fields .field-row .field { min-width: 0; }
+.money-input { display: flex; align-items: center; gap: 6px; }
+.money-input > span { font-weight: 700; color: var(--ink-2); }
+.money-input input { flex: 1; min-width: 0; }
+.rental-days { margin: 2px 0 0; font-size: 14px; color: var(--muted); }
+.rental-days.is-error { color: var(--danger); font-weight: 650; }
+.rental-pickup { margin-top: 10px; padding: 14px; display: grid; gap: 10px; }
+.rental-pickup[hidden] { display: none; }
+.rental-status { margin: 0; font-weight: 750; font-size: 16px; }
+.rental-pickup.is-overdue { border-color: var(--danger); }
+.rental-pickup.is-overdue .rental-status { color: var(--danger); }
+.rental-pickup.is-returned .rental-status { color: var(--brand); }
+.rental-check-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.rental-check-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); font-size: 15px; }
+.rental-check-list small { flex-basis: 100%; color: var(--muted); }
+.rental-sig { margin: 0; padding: 8px; background: #fff; border-radius: var(--radius-sm); }
+.rental-sig img { display: block; width: 100%; max-width: 320px; height: auto; margin: 0 auto; }
+.rental-sig figcaption { text-align: center; font-size: 13px; color: #555; }
+.rental-rows { display: grid; gap: 4px; padding: 10px 0 2px; }
+.rental-rows[hidden] { display: none; }
+.rental-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0; font-size: 15px; color: var(--ink-2); }
+.rental-row.is-balance { font-size: 18px; font-weight: 800; color: var(--ink); }
+.rental-note { margin: 0; font-size: 13px; color: var(--muted); }
+.pickup-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.pickup-item { display: grid; gap: 10px; padding: 12px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); }
+.pickup-item.has-problem { border-color: var(--accent, #c98a1a); }
+.pickup-top { display: flex; align-items: center; gap: 10px; font-weight: 750; font-size: 16px; }
+.pickup-top input { width: 22px; height: 22px; flex: none; }
+.pickup-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pickup-out { color: var(--muted); font-weight: 650; font-size: 14px; }
+.pickup-steps { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pickup-step { display: grid; gap: 4px; }
+.pickup-step-label { font-size: .78rem; font-weight: 700; color: var(--ink-2); }
+.pickup-step .qty { display: flex; align-items: center; gap: 4px; }
+.pickup-num { width: 100%; min-width: 0; text-align: center; }
+.pickup-extra { display: grid; gap: 8px; }
+.pickup-extra[hidden] { display: none; }
+.pickup-cost-wrap { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 650; color: var(--ink-2); }
+.pickup-cost-wrap input { flex: 1; min-width: 0; }
+.pickup-late { margin: 4px 0 0; font-weight: 650; color: var(--ink-2); }
+.pickup-late.is-late { color: var(--danger); }
+.pickup-fee[hidden] { display: none; }
+.pickup-charges, .pickup-sum { display: grid; gap: 6px; padding: 12px 14px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); }
+.pickup-charge, .pickup-sum p { display: flex; justify-content: space-between; gap: 12px; margin: 0; }
+.pickup-charge.is-none { color: var(--muted); }
+.pickup-sum .is-total { padding-top: 6px; border-top: 1px solid var(--line); font-size: 18px; font-weight: 800; }
+.setup-lost { display: none; }
+.setup.is-rentals .setup-lost { display: flex; grid-column: 1 / -1; }
+.type-options { display: grid; gap: 10px; }
+.type-option { display: flex; align-items: flex-start; gap: 12px; padding: 14px; border: 1.5px solid var(--line-strong); border-radius: var(--radius); background: var(--paper); cursor: pointer; }
+.type-option input { width: 22px; height: 22px; margin: 2px 0 0; flex: none; accent-color: var(--brand); }
+.type-option:has(input:checked) { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 8%, var(--paper)); }
+.type-option-text { display: grid; gap: 2px; }
+.type-option-text strong { font-size: 17px; }
+.type-option-text small { font-size: 14px; color: var(--ink-2); }
+.rental-board-summary.is-overdue { color: var(--danger); font-weight: 700; }
+.rental-due-chip { flex: none; padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 750; background: var(--bg); color: var(--ink-2); white-space: nowrap; }
+.rental-due-chip.is-overdue { background: var(--danger); color: #fff; }
+.rental-board-row.is-overdue .dash-row-store { color: var(--danger); }

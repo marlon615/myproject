@@ -143,7 +143,7 @@ export const products = {
    * Adds a product at the end of the list. If a product with the same name exists, it is
    * un-hidden and returned instead of creating a duplicate.
    */
-  async add(name, { price = null, unit = "each" } = {}) {
+  async add(name, { price = null, unit = "each", replace = null } = {}) {
     const clean = tidy(name).replace(/\n/g, " ");
     if (!clean) throw new Error("Type a product name first.");
     return run("products", "readwrite", async (s) => {
@@ -155,12 +155,13 @@ export const products = {
       }
       const order = rows.reduce((m, p) => Math.max(m, p.order ?? 0), 0) + 1;
       const p = { id: uid("c_"), name: clean, order, custom: true, hidden: false, createdAt: nowISO(), price: parseAmount(price), unit: normalizeUnit(unit) };
+      if (parseAmount(replace) !== null) p.replace = parseAmount(replace); // Rentals: what it costs if it's lost
       await done(s.products.put(p));
       return p;
     });
   },
-  /** Changes a product's name, price (null = none) and/or unit. */
-  async update(id, { name, price, unit } = {}) {
+  /** Changes a product's name, price (null = none), unit and/or (Rentals) cost if lost. */
+  async update(id, { name, price, unit, replace } = {}) {
     const p = await products.get(id);
     if (!p) throw new Error("That product no longer exists.");
     if (name !== undefined) {
@@ -170,6 +171,7 @@ export const products = {
     }
     if (price !== undefined) p.price = parseAmount(price);
     if (unit !== undefined) p.unit = normalizeUnit(unit);
+    if (replace !== undefined) { if (parseAmount(replace) === null) delete p.replace; else p.replace = parseAmount(replace); }
     return products.put(p);
   },
   async rename(id, name) {
