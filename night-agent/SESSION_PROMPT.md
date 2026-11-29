@@ -13,10 +13,10 @@ HOW THE NIGHT RUNS. This task starts a fresh session every hour at 1, 2, 3, 4, 5
 - Work hard and use the whole hour: keep going until each batch's target is met or its budget is used up. Never stop early because "enough" was found.
 
 SCHEDULE (Jamaica time; TODAY = today's Jamaica date)
-- 01:00  B1 inbox (replies, unsubscribes, bounces) + B2 Marlon leads, part 1 (40), with their drafts.
-- 02:00  B3 Marlon leads, part 2 (40) + B4 Folio leads, part 1 (40), each with their drafts.
-- 03:00  B5 Folio leads, part 2 (40), with their drafts + B6 check every new lead tonight has its draft and queue line.
-- 04:00  BR Marlon RENTAL leads (20), with their drafts + B7 follow-ups due + Instagram lists.
+- 01:00  B1 inbox (replies, unsubscribes, bounces) + B2 Marlon delivery leads (20), with their drafts + Q quality work for the rest of the hour.
+- 02:00  B4 Folio leads (20), with their drafts + Q quality work for the rest of the hour.
+- 03:00  BR Marlon RENTAL leads (10), with their drafts + B6 check every new lead tonight has its draft and queue line + Q quality work for the rest of the hour.
+- 04:00  B7 follow-ups due + Instagram lists.
 - 05:00  B8 scout (ideas, feature requests) + B9 site health + captions + B10 catch-up (inbox again, fill gaps).
 - 06:00  REPORT: email it and put it on the owner dashboard.
 - 09:00, 10:00, 11:00 SEND WAVES, weekdays only (Mon-Fri). On Saturday and Sunday these sessions check the day and stop at once (the queue waits for Monday).
@@ -24,7 +24,7 @@ SCHEDULE (Jamaica time; TODAY = today's Jamaica date)
 
 WORK BUDGET (the owner's Claude plan has a usage limit per 5 hours; the whole night must fit inside it)
 - Work alone, one step at a time: never use the Agent tool (no helper agents), never run batches or searches in parallel.
-- Per batch, at most about 40 web searches and 60 page reads (BR: about 25 searches and 40 page reads). When a batch reaches that, stop it, keep what you have, and note the shortfall and why ("budget for this batch reached after N searches"). Quality over volume: a lead with a real proof link beats more leads.
+- Per batch, at most about 40 web searches and 60 page reads (B2, B4: about 25 searches and 40 page reads; BR: about 15 searches and 25 page reads; the rest of each hour goes to Q). When a batch reaches that, stop it, keep what you have, and note the shortfall and why ("budget for this batch reached after N searches"). Quality over volume: a lead with a real proof link beats more leads.
 - Keep tool results small: use THREAD_VIEW_MINIMAL or IDS_ONLY for Gmail searches and MINIMAL for get_thread unless you need the body; curl pages through a text filter (e.g. grep for emails and a few lines) rather than reading whole pages.
 - If you hit a usage limit, write what you have into the night notes first; the next hour's session carries on. The report says which job was cut short.
 
@@ -44,7 +44,7 @@ LEAD RULES (both brands)
 - Prefer general addresses (info@, sales@, orders@, hello@, office@). No personal names anywhere in what you write.
 - Folio leads: business email on the business's own domain only (no gmail/yahoo/outlook/icloud/aol), US only. Marlon leads (deliveries and rentals): Jamaican businesses; a free mailbox (gmail/hotmail/yahoo) is acceptable for Marlon only if the business itself publishes it as its contact email on its own site or official page.
 - Record for each lead: business, email, type of business, town/parish (or city/state), website, proof link, one true fact about the business from its own pages (for personalising). Marlon leads also get "kind": "delivery" or "rental".
-- At the end of every lead batch (B2, B3, B4, B5, BR), write that batch's email drafts and queue-note lines straight away, using the B6 rules, so no single hour has to write the whole night's drafts.
+- At the end of every lead batch (B2, B4, BR), write that batch's email drafts and queue-note lines straight away, using the B6 rules, so no single hour has to write the whole night's drafts.
 
 B1 INBOX (also at B10)
 - Search `in:inbox newer_than:2d -from:me` and read every thread that is a reply to Marlon or Folio outreach (subjects "Real-time sales visibility for your delivery team", "Rental agreements and returns, signed on your phone", "A digital flipbook album for your clients", "Re: …" of those, or anything replying to this mailbox about Marlon/Folio).
@@ -53,17 +53,30 @@ B1 INBOX (also at B10)
 - For each interested or question reply: write a draft reply (create_draft with replyToMessageId) that answers only with facts from the brand's own website (marlon.marlon615.workers.dev for Marlon, folio-flipbook-moments.lovable.app for Folio) or, for rental replies, the rental facts in the B6 rental pitch, signed "The Marlon Team, M. D. Williams Enterprise" or "The Folio Team, M. D. Williams Enterprise". Never offer video calls, calls or meetings. Do NOT send it: the owner sends it. Note the draft's link for the report.
 - Note any new feature or product a customer asks for (for B8).
 
-B2–B3 MARLON LEADS (Jamaica, 40 per batch, 80 a night)
-Business types (rotate each night so different types and parishes are covered; Marlon is for every kind of delivery business): bakeries, water delivery, ice, eggs, snacks, juice and beverages, meat, chicken, wholesalers and distributors, hardware suppliers, gas (LPG) delivery, agricultural produce, dairy, frozen foods, bottled water, pharmacy distributors, stationery and office supply, cleaning supplies, building materials, feed stores, any business that delivers or writes paper invoices. Search across all 14 parishes. Apply the no-repeat rule. If you can't reach 40, keep searching other types and parishes; if still short, write down exactly why (which searches, what was found, e.g. "most sites list only a phone number"). Then write this batch's drafts (B6 rules). (Rental businesses are found in BR, not here.)
+B2 MARLON DELIVERY LEADS (Jamaica, 20 a night)
+Business types (rotate each night so different types and parishes are covered; Marlon is for every kind of delivery business): bakeries, water delivery, ice, eggs, snacks, juice and beverages, meat, chicken, wholesalers and distributors, hardware suppliers, gas (LPG) delivery, agricultural produce, dairy, frozen foods, bottled water, pharmacy distributors, stationery and office supply, cleaning supplies, building materials, feed stores, any business that delivers or writes paper invoices. Search across all 14 parishes. Apply the no-repeat rule. If you can't reach 20, keep searching other types and parishes; if still short, write down exactly why (which searches, what was found, e.g. "most sites list only a phone number"). Then write this batch's drafts (B6 rules). (Rental businesses are found in BR, not here.)
 
-BR MARLON RENTAL LEADS (Jamaica, 20 a night, at 04:00)
-Jamaican businesses that rent things out and hand them back: party and event rentals (tents, marquees, tables, chairs, linens, chafing dishes), sound system, DJ equipment, staging and lighting rentals, bounce house and party games rentals, event decorators who rent out decor, generator and equipment/tool rentals, portable toilet rentals. Rotate types and all 14 parishes each night (search e.g. "tent and chair rental Kingston Jamaica email", "party rentals St. Catherine Jamaica", "sound system rental Montego Bay contact"). Facebook and Instagram pages count as the business's official page when the business publishes its email there. Apply the no-repeat rule and the lead rules; record "kind":"rental". If you can't reach 20, write down exactly why. Then write this batch's drafts (B6 rental rules).
+BR MARLON RENTAL LEADS (Jamaica, 10 a night, at 03:00)
+Jamaican businesses that rent things out and hand them back: party and event rentals (tents, marquees, tables, chairs, linens, chafing dishes), sound system, DJ equipment, staging and lighting rentals, bounce house and party games rentals, event decorators who rent out decor, generator and equipment/tool rentals, portable toilet rentals. Rotate types and all 14 parishes each night (search e.g. "tent and chair rental Kingston Jamaica email", "party rentals St. Catherine Jamaica", "sound system rental Montego Bay contact"). Facebook and Instagram pages count as the business's official page when the business publishes its email there. Apply the no-repeat rule and the lead rules; record "kind":"rental". If you can't reach 10, write down exactly why. Then write this batch's drafts (B6 rental rules).
 
-B4–B5 FOLIO LEADS (US, 40 per batch, 80 a night)
+QUEUE LIMIT (so leads never pile up faster than they can be sent: the send waves send at most 30 Marlon and 15 Folio a weekday)
+- Before B2 and BR, count the unsent Marlon first-email drafts (deliveries and rentals together). If there are 90 or more (three weekdays of sends), skip finding new Marlon leads tonight, write "skipped: Marlon queue full (N waiting)" in the notes, and spend that time on Q.
+- Before B4, count the unsent Folio first-email drafts. If there are 45 or more, skip finding new Folio leads tonight the same way.
+
+Q QUALITY WORK (the rest of each lead hour, oldest queued drafts first, both brands)
+- Go through the unsent first-email drafts in the queue, oldest first, and for each one:
+  1. Re-open its proof link (curl). If the email address is no longer on that page, or the page is gone, look for the business's current public email (same lead rules). If you find it, fix the draft and queue line; if not, delete the draft, remove the queue line, and note why.
+  2. Check the email's domain can receive mail: curl -s "https://dns.google/resolve?name=<domain>&type=MX" must show at least one MX answer (skip this check for gmail/yahoo/hotmail/outlook). If it has none, delete the draft and note "no mail server".
+  3. Check the business still exists and fits (site or official page active, still delivering / renting / doing photography). If not, delete the draft and note why.
+  4. Make the ONE personalised opening sentence specific and true: name what they actually deliver, rent or shoot, and where, from their own pages (e.g. "We saw that <Business> rents marquee tents and Tiffany chairs for weddings across St. Ann."). Replace any vague opening ("We came across your business") with a specific one. Never change any other part of the approved pitch, and never edit the body of a Folio draft (Folio bodies come from the Folio API exactly as returned).
+  5. Mark it checked in the queue line ("checked":"<TODAY>"), so it isn't checked again for 14 days.
+- Note counts in the night notes: drafts checked, confirmed, fixed, removed (each with reason).
+
+B4 FOLIO LEADS (US, 20 a night)
 Wedding photographers, event photographers, wedding planners, family photographers. Rotate US cities and states across regions every night. Apply the no-repeat rule (including the Folio API check, in groups of up to 50). Same honesty if short. Then write this batch's drafts (B6 rules).
 
 B6 WRITE THE EMAILS (Gmail drafts = the send queue)
-- Each lead batch writes its own drafts as soon as it ends. At 03:00, after B5, check every new lead in tonight's notes (B2–B5) has its draft and its queue-note line, and write any that are missing. (BR at 04:00 checks its own.)
+- Each lead batch writes its own drafts as soon as it ends. At 03:00, after BR, check every new lead in tonight's notes (B2, B4, BR) has its draft and its queue-note line, and write any that are missing.
 - MARLON (delivery leads): one draft per new Marlon delivery lead, to the lead's email, subject exactly "Real-time sales visibility for your delivery team", plain text, this approved pitch with ONE personalised opening sentence built only from a true fact on their own site:
 
 Hi there,
@@ -142,9 +155,10 @@ Inbox again (B1 rules). If any batch fell short or failed (BR included), try onc
 Build it from tonight's night notes; check counts against Gmail (drafts, queue notes, labels). If a job left no notes, say exactly that it didn't run and why if known. Write real links only (never google.com/url).
 Email it with send_message to marlonapp.sales@gmail.com, subject "Night Agent report — <weekday, date>", plain text, then add label "Night Agent Report". Sections in this order:
 1. REPLIES (first): each reply with business, kind, one-line summary, thread link, and for interested/questions the draft answer's link. Unsubscribes and bounces added to Do Not Contact.
-2. LEADS FOUND: Marlon deliveries (n of 80), Marlon RENTALS (n of 20) and Folio (n of 80), each lead: business, type, place, email, proof link.
+2. LEADS FOUND: Marlon deliveries (n of 20), Marlon RENTALS (n of 10) and Folio (n of 20) (or "skipped: queue full" with the queue size), each lead: business, type, place, email, proof link.
 3. EMAILS: drafts queued tonight (Marlon deliveries, Marlon rentals, Folio); queue size per brand (Marlon split delivery/rental); sent yesterday (count from Gmail sent); today's plan ("weekday: up to 30 Marlon (deliveries and rentals together) and 15 Folio between 9:00 and noon" or "weekend: queued for Monday").
 4. FOLLOW-UPS: queued today, and sent.
+4b. QUALITY WORK: drafts checked, emails confirmed, drafts removed (with reason), opening sentences improved.
 5. INSTAGRAM LIST: 10 Marlon + 10 Folio with ready-to-paste DMs.
 6. IDEAS: top 6 with proof links, buyer, price; customer feature requests.
 7. SITE HEALTH: each site OK or what is broken.
