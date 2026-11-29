@@ -668,12 +668,14 @@ dialog.pro-sheet::backdrop { background: rgba(10, 12, 9, .55); }
 .pickup-charge, .pickup-sum p { display: flex; justify-content: space-between; gap: 12px; margin: 0; }
 .pickup-charge.is-none { color: var(--muted); }
 .pickup-sum .is-total { padding-top: 6px; border-top: 1px solid var(--line); font-size: 18px; font-weight: 800; }
-.setup-lost { display: none; }
-.setup.is-rentals .setup-lost { display: flex; grid-column: 1 / -1; }
-.type-options { display: grid; gap: 10px; }
-.type-option { display: flex; align-items: flex-start; gap: 12px; padding: 14px; border: 1.5px solid var(--line-strong); border-radius: var(--radius); background: var(--paper); cursor: pointer; }
-.type-option input { width: 22px; height: 22px; margin: 2px 0 0; flex: none; accent-color: var(--brand); }
-.type-option:has(input:checked) { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 8%, var(--paper)); }
+.setup-lost { display: flex; grid-column: 1 / -1; }
+.setup-choose { display: grid; gap: 18px; }
+.type-options { display: grid; gap: 12px; }
+.type-option { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 88px; padding: 16px 18px; border: 1.5px solid var(--line-strong); border-radius: var(--radius); background: var(--paper); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.type-option:active, .type-option:focus-visible { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 8%, var(--paper)); }
+.type-option-go { margin-left: auto; font-size: 28px; color: var(--muted); }
+.setup-choose-note { text-align: center; font-weight: 650; }
+.setup-back { justify-self: start; margin: 0 0 4px; padding-left: 4px; }
 .type-option-text { display: grid; gap: 2px; }
 .type-option-text strong { font-size: 17px; }
 .type-option-text small { font-size: 14px; color: var(--ink-2); }

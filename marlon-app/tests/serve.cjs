@@ -75,7 +75,7 @@ function apiStub(req, res, urlPath, pings, con, licenses, activations) {
       const l = licenses.get(body.key);
       activations.push({ path: urlPath, key: body.key, device: body.device });
       if (l.off) return reply(403, { ok: false, reason: "off", contact: con.contact });
-      const okReply = () => reply(200, { ok: true, termsAt: l.termsAt || null, proTermsAt: l.proTermsAt || null }); // (as the Worker: what the business agreed to)
+      const okReply = () => reply(200, { ok: true, termsAt: l.termsAt || null, proTermsAt: l.proTermsAt || null, businessType: l.businessType || null, bothTypes: Boolean(l.bothTypes) }); // (as the Worker: what the business agreed to)
       if (l.phones.has(body.device)) return l.phones.get(body.device).off ? reply(403, { ok: false, reason: "off", contact: con.contact }) : okReply();
       if (urlPath === "/api/check") return reply(403, { ok: false, reason: "off", contact: con.contact });
       if ([...l.phones.values()].filter((d) => !d.off).length >= l.devices) return reply(403, { ok: false, reason: "full", contact: con.contact });

@@ -13,7 +13,7 @@
 const { spawn, spawnSync, execFileSync } = require("child_process");
 const fs = require("fs"), os = require("os"), path = require("path");
 const { chromium, devices } = require("playwright");
-const { setUp, acceptBossTerms } = require("./fixture.cjs");
+const { setUp, acceptBossTerms, chooseType } = require("./fixture.cjs");
 
 const PORT = 8802, BASE = `http://localhost:${PORT}`;
 const APP = path.join(__dirname, ".."), OUT = path.join(__dirname, "output");
@@ -152,7 +152,7 @@ const markPaid = (page, store) => page.evaluate(async (s) => {
     const A = await ctxA.newPage();
     watch(A, "rep A");
     await A.goto(repLink);
-    await A.waitForSelector("#setup-rep");
+    await chooseType(A); // (the team picks its business type first)
     check(/sent to your company's boss dashboard/.test(await A.textContent(".setup-privacy")), "a team rep's setup says invoices go to the boss");
     await A.fill("#setup-rep", "Andre Brown");
     await setUp(A);
@@ -186,7 +186,7 @@ const markPaid = (page, store) => page.evaluate(async (s) => {
     const B = await ctxB.newPage();
     watch(B, "rep B");
     await B.goto(repLinks[1]);
-    await B.waitForSelector("#setup-rep");
+    await chooseType(B); // (the team picks its business type first)
     await B.fill("#setup-rep", "Bianca Grant");
     await setUp(B);
     await makeInvoice(B, "Corner Shop", [["Ginger Beer", 24, 150]]);

@@ -18,7 +18,7 @@
 const { spawn, spawnSync } = require("child_process");
 const fs = require("fs"), os = require("os"), path = require("path"), http = require("http"), crypto = require("crypto");
 const { chromium } = require("playwright");
-const { setUp, BUSINESS, agreeTo, acceptBossTerms } = require("./fixture.cjs");
+const { setUp, BUSINESS, agreeTo, acceptBossTerms, chooseType } = require("./fixture.cjs");
 
 const PORT = 8811, BASE = `http://localhost:${PORT}`, GPORT = 8812;
 const APP = path.join(__dirname, ".."), OUT = path.join(__dirname, "output");
@@ -684,7 +684,7 @@ async function shelfJpeg(page) {
     const R = await ctxR.newPage();
     watch(R, "rep");
     await R.goto(team.repLinks[0]);
-    await R.waitForSelector("#setup-rep");
+    await chooseType(R); // (the team picks its business type first)
     await R.fill("#setup-rep", "Dana Reid");
     await setUp(R, { ...BUSINESS, name: "Coastline Foods" }); // a rep's company name comes from the team
     await R.waitForSelector("#pro-return");

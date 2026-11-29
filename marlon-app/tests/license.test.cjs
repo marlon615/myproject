@@ -12,7 +12,7 @@
 const { spawn, spawnSync } = require("child_process");
 const fs = require("fs"), os = require("os"), path = require("path");
 const { chromium, devices } = require("playwright");
-const { BUSINESS, setUp, acceptTerms } = require("./fixture.cjs");
+const { BUSINESS, setUp, acceptTerms, chooseType } = require("./fixture.cjs");
 
 const PORT = 8799, BASE = `http://localhost:${PORT}`;
 const APP = path.join(__dirname, ".."), OUT = path.join(__dirname, "output");
@@ -141,7 +141,7 @@ const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isM
     watch(B, "phone B");
     await B.goto(link);
     await acceptTerms(B);
-    await B.waitForSelector("#setup-name");
+    await chooseType(B);
     check(true, "phone 2 opens the link: activated (setup shows)");
     const ctxC = await browser.newContext({ ...PHONE });
     const C = await ctxC.newPage();
@@ -190,7 +190,7 @@ const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isM
     await C.waitForSelector(".gate[data-reason='install']");
     await C.getByRole("button", { name: "Use it here in this browser instead" }).click();
     await acceptTerms(C);
-    await C.waitForSelector("#setup-name", { timeout: 8000 });
+    await chooseType(C);
     check(true, "the freed place lets another phone in (phone 3 now activates)");
     const full = await post("/api/console/device-off", { id: key, device: ids.lic, off: false }, token);
     check(full.status === 409, "switching phone 1 back on while both places are taken is refused (switch another off first)", `HTTP ${full.status}`);
@@ -207,7 +207,7 @@ const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isM
     await con.waitForSelector(".con-buyer:not(.is-off)");
     await B.reload();
     await acceptTerms(B);
-    await B.waitForSelector("#setup-name", { timeout: 8000 });
+    await chooseType(B);
     check(true, "switching the buyer on again lets them back in");
     // Phone 1 back on (after freeing phone 3's place), with its data intact.
     const cDevice = await C.evaluate(async () => (await (await import("/js/db.js")).settings.get("license")).device);
@@ -241,7 +241,7 @@ const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isM
     watch(H, "iPhone Home Screen");
     await H.goto(BASE + manifest.start_url);
     await acceptTerms(H);
-    await H.waitForSelector("#setup-name");
+    await chooseType(H);
     check(true, "opened from the Home Screen: activated, setup shows");
     await ctxH.close();
 

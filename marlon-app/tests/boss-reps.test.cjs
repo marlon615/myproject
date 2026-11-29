@@ -9,7 +9,7 @@
 const { spawn, spawnSync } = require("child_process");
 const fs = require("fs"), os = require("os"), path = require("path");
 const { chromium } = require("playwright");
-const { setUp, acceptBossTerms } = require("./fixture.cjs");
+const { setUp, acceptBossTerms, chooseType } = require("./fixture.cjs");
 
 const PORT = 8804, BASE = `http://localhost:${PORT}`;
 const APP = path.join(__dirname, ".."), OUT = path.join(__dirname, "output");
@@ -89,7 +89,7 @@ async function invoice(page, store, product, qty, price) {
     const A = await actx.newPage();
     watch(A, "Andre");
     await A.goto(andreLink);
-    await A.waitForSelector("#setup-rep");
+    await chooseType(A); // (the team picks its business type first)
     check(await A.inputValue("#setup-rep") === "Andre" && await A.inputValue("#setup-name") === "Test Team", "Andre opens his link: his name (from the boss) and the company are filled in");
     await setUp(A, { name: "Test Team", address: "", phone: "", products: [{ name: "Mango Juice", price: "250", unit: "each" }] });
     await invoice(A, "Bay Market", "Mango Juice", 4, 250);
@@ -115,7 +115,7 @@ async function invoice(page, store, product, qty, price) {
     const C = await cctx.newPage();
     watch(C, "Carla");
     await C.goto(carlaLink);
-    await C.waitForSelector("#setup-rep");
+    await chooseType(C); // (the team picks its business type first)
     check(await C.inputValue("#setup-rep") === "Carla", "Carla's phone opens the same link, as Carla");
     await setUp(C, { name: "Test Team", address: "", phone: "", products: [{ name: "Ginger Beer", price: "150", unit: "each" }] });
     await invoice(C, "Corner Shop", "Ginger Beer", 10, 150);

@@ -14,7 +14,7 @@
 const { spawn, spawnSync } = require("child_process");
 const fs = require("fs"), os = require("os"), path = require("path"), crypto = require("crypto");
 const { chromium } = require("playwright");
-const { setUp, BUSINESS, acceptBossTerms } = require("./fixture.cjs");
+const { setUp, BUSINESS, acceptBossTerms, chooseType } = require("./fixture.cjs");
 
 const PORT = 8831, BASE = `http://localhost:${PORT}`;
 const APP = path.join(__dirname, ".."), OUT = path.join(__dirname, "output");
@@ -94,18 +94,27 @@ const savedInvoice = (page) => page.evaluate(async () => { const db = await impo
     await A.goto(rent.link);
     await A.waitForFunction(() => window.__appReady === true);
     await require("./fixture.cjs").acceptTerms(A);
-    await A.waitForSelector("#setup-type-rentals");
-    const q = (await A.textContent(".setup-type-card")).replace(/\s+/g, " ");
-    check(/What kind of business are you\?/.test(q) && /Deliveries/.test(q) && /Rentals/.test(q) && await A.locator("input[name=setup-type]:checked").count() === 0,
-      "first open: 'What kind of business are you?' with Deliveries or Rentals, nothing picked for them", q.slice(0, 90));
-    check(await A.locator("input[name=setup-type][type=radio]").count() === 2, "they can pick one only (two radio buttons)");
-    await A.fill("#setup-name", "Island Party Rentals");
-    await A.click(".setup-start");
-    check(/Choose what kind of business you are/.test(await A.textContent(".setup-error")), "setup can't finish without picking one");
-    check(await A.locator(".setup-plost").first().isHidden(), "the 'cost if lost' boxes stay hidden until Rentals is picked");
-    await A.check("#setup-type-rentals");
-    check(await A.locator(".setup-plost").first().isVisible(), "picking Rentals shows a 'cost if lost' box on each product");
+    await A.waitForSelector("#setup-choose");
+    const q = (await A.textContent("#setup-choose")).replace(/\s+/g, " ").trim();
+    check(/What kind of business are you\?/.test(q) && /Deliveries/.test(q) && /Rentals/.test(q) && /You can't change it later yourself\./.test(q),
+      "first open: only 'What kind of business are you?', Deliveries or Rentals, and 'You can't change it later yourself.'", q);
+    check(await A.locator("#setup-name").count() === 0 && await A.locator(".setup-prow").count() === 0 && await A.locator("#setup-choose button").count() === 2,
+      "nothing else on that screen: no name, address or products, just the two choices");
     await A.screenshot({ path: path.join(OUT, "rental-1-business-type.png") });
+    await A.click("#setup-type-deliveries");
+    await A.waitForSelector("#setup-name");
+    check(/Set up your delivery business/.test(await A.textContent("#setup-title")) && await A.locator(".setup-plost").count() === 0 && /Your products/.test(await A.textContent("#setup-h-products")),
+      "tapping Deliveries opens the delivery setup screen (products, no 'cost if lost')");
+    await A.fill("#setup-name", "Island Party Rentals");
+    await A.click("#setup-back");
+    await A.waitForSelector("#setup-choose");
+    check(await A.locator("#setup-name").count() === 0, "Back returns to the choice before setup is finished");
+    await A.click("#setup-type-rentals");
+    await A.waitForSelector("#setup-name");
+    check(/Set up your rental business/.test(await A.textContent("#setup-title")) && /Your rental items/.test(await A.textContent("#setup-h-products")) && await A.locator(".setup-plost").first().isVisible(),
+      "tapping Rentals opens the rental setup screen: rental items, each with a 'cost if lost'");
+    check(await A.inputValue("#setup-name") === "Island Party Rentals", "what was typed before going back is kept");
+    await A.screenshot({ path: path.join(OUT, "rental-1b-rental-setup.png") });
     await setUp(A, RENTALS);
     list = await buyers();
     check(list.buyers.find((b) => b.id === rent.buyer.id).businessType === "rentals", "the server keeps the company's answer: Rentals");
@@ -317,7 +326,7 @@ const savedInvoice = (page) => page.evaluate(async () => { const db = await impo
     const R = await ctxR.newPage();
     watch(R, "rep");
     await R.goto(team.repLinks[0]);
-    await R.waitForSelector("#setup-rep");
+    await chooseType(R, "rentals");
     await R.fill("#setup-rep", "Dana Reid");
     await setUp(R, { ...RENTALS, name: "Coast Rentals" });
     await R.fill("#store", "Beach Wedding");

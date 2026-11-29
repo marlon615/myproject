@@ -28,7 +28,7 @@ const BUSINESS = Object.freeze({
 async function setUp(page, b = BUSINESS) {
   await page.waitForFunction(() => window.__appReady === true, null, { timeout: 15000 });
   await acceptTerms(page);
-  await page.waitForSelector("#setup-name", { timeout: 15000 });
+  await chooseType(page, b.type || "deliveries"); // a new company first picks its business type (the made-up business delivers)
   if (await page.getAttribute("#setup-name", "readonly") === null) await page.fill("#setup-name", b.name); // a team rep's company is filled in and locked
   await page.fill("#setup-address", b.address || "");
   await page.fill("#setup-phone", b.phone || "");
@@ -40,8 +40,6 @@ async function setUp(page, b = BUSINESS) {
     await r.locator(".setup-pprice").fill(p.price || "");
     await r.locator(".setup-punit").selectOption(p.unit || "each");
   }
-  // A new company is asked once what kind of business it is (Deliveries or Rentals). The made-up business delivers.
-  if (await page.locator(`#setup-type-${b.type || "deliveries"}`).count()) await page.check(`#setup-type-${b.type || "deliveries"}`);
   if (b.type === "rentals") for (let i = 0; i < b.products.length; i++) if (b.products[i].lost) await rows().nth(i).locator(".setup-plost").fill(b.products[i].lost);
   await page.click(".setup-start");
   await page.waitForSelector("#invoice-screen:not([hidden])", { timeout: 10000 });
@@ -79,7 +77,16 @@ async function settleAgreeing(page, done, which, timeout) {
   throw new Error(`Timed out waiting for ${done.join(", ")} (or a terms screen)`);
 }
 /** A solo business's phone shows the Marlon terms first (once): agree, then carry on to setup or the invoice screen. */
-const acceptTerms = (page, { timeout = 15000 } = {}) => settleAgreeing(page, ["#setup-name", "#invoice-screen:not([hidden])"], ["marlon"], timeout);
+const acceptTerms = (page, { timeout = 15000 } = {}) => settleAgreeing(page, ["#setup-name", "#setup-choose", "#invoice-screen:not([hidden])"], ["marlon"], timeout);
+/**
+ * A new company's first screen is only "What kind of business are you?": tap `type` to open its setup screen.
+ * (A phone whose company already chose, or a setup closed half-way, goes straight to the setup screen.)
+ */
+async function chooseType(page, type = "deliveries") {
+  await page.waitForSelector("#setup-choose, #setup-name", { timeout: 15000 });
+  if (await page.locator("#setup-choose").count()) await page.click(`#setup-type-${type}`);
+  await page.waitForSelector("#setup-name", { timeout: 10000 });
+}
 /** The boss dashboard after signing in: agree to the Marlon terms (and, if asked, the Pro terms) for the company. */
 const acceptBossTerms = (page, { pro = false, timeout = 15000 } = {}) => settleAgreeing(page, ["#boss-reps", ".boss-error", ".gate"], pro ? ["marlon", "pro"] : ["marlon"], timeout)
   .then(async (a) => { if (pro && await page.locator("#terms-agree-pro").count()) { await agreeTo(page, "pro"); return true; } return a; });
@@ -89,4 +96,4 @@ const TEST_KEY = "0123456789abcdef0123456789abcdef";
 /** The app's address as a buyer first opens it: their personal link. */
 const appUrl = (srv, extra = "") => `${srv.url}/?${extra ? extra + "&" : ""}k=${TEST_KEY}`;
 
-module.exports = { BUSINESS, setUp, acceptTerms, acceptBossTerms, agreeTo, TEST_KEY, appUrl };
+module.exports = { BUSINESS, setUp, acceptTerms, chooseType, acceptBossTerms, agreeTo, TEST_KEY, appUrl };

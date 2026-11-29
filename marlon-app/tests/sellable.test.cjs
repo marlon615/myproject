@@ -10,7 +10,7 @@
  */
 const { chromium } = require("playwright");
 const { start } = require("./serve.cjs");
-const { BUSINESS, setUp, appUrl, acceptTerms } = require("./fixture.cjs");
+const { BUSINESS, setUp, appUrl, acceptTerms, chooseType } = require("./fixture.cjs");
 const fs = require("fs"), path = require("path");
 
 const PORT = 8798, OUT = path.join(__dirname, "output"), PUBLIC = path.join(__dirname, "..", "public");
@@ -68,7 +68,9 @@ const dbCount = (page, store) => page.evaluate((s) => new Promise((ok) => {
     const gone = await page.evaluate(() => performance.now());
     check(gone <= 2200, "…and goes into the app quickly", `${gone.toFixed(0)}ms after opening`);
     check(await acceptTerms(page), "a new solo phone shows the Marlon terms to agree to first");
-    check(await page.locator("#setup-name").isVisible() && await page.locator("#invoice-screen").isHidden(), "…then the setup screen (not a blank page, not someone else's invoice)");
+    check(await page.locator("#setup-choose").isVisible() && await page.locator("#setup-name").count() === 0 && await page.locator("#invoice-screen").isHidden(), "…then only 'What kind of business are you?' (not a blank page, not someone else's invoice)");
+    await chooseType(page, "deliveries");
+    check(await page.locator("#setup-name").isVisible() && await page.locator("#invoice-screen").isHidden(), "…tapping Deliveries opens the setup screen");
     check(await page.title() === "Marlon", "the page is just 'Marlon' until the business names itself", await page.title());
     check(await dbCount(page, "products") === 0 && await dbCount(page, "invoices") === 0, "starts completely blank: no products, no invoices");
     check(!OWNER.test(await page.locator("body").innerText()), "nothing of the owner's anywhere on screen");
