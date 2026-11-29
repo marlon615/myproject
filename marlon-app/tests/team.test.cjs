@@ -165,6 +165,8 @@ const markPaid = (page, store) => page.evaluate(async (s) => {
     check(await countOf() === 0 && await A.textContent("#grand-amount") === "$3,000.00", "offline: the invoice is made and saved on the phone; nothing is sent yet");
     await A.reload();
     await A.waitForFunction(() => window.__appReady === true);
+    // (app:ready fires before the saved invoice is put back on screen, a few ms later: wait for it, don't race it)
+    await A.waitForFunction(() => document.getElementById("store")?.value === "Bay Market", null, { timeout: 5000 }).catch(() => {});
     check(await A.inputValue("#store") === "Bay Market", "…it's still there after closing and opening the app offline");
     await ctxA.setOffline(false);
     await A.evaluate(() => window.dispatchEvent(new Event("online")));
