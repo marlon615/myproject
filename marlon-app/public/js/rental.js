@@ -1,6 +1,6 @@
 /**
  * Rental mode on the invoice screen (only for companies whose business type is Rentals, or who have the Rentals add-on).
- * Delivery invoices never see any of this: every screen piece here stays hidden unless the open invoice is a rental.
+ * Invoices for deliveries never see any of this: every screen piece here stays hidden unless the open invoice is a rental.
  *
  *   - Out date, due-back date and deposit on the invoice. The customer signs at drop-off (the invoice's own signature).
  *   - Pickup: tick off each item as it comes back, note missing or damaged ones; Marlon works out the missing, damage

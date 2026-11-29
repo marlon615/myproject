@@ -11,7 +11,7 @@
  * added as ordinary invoice lines (productId "rc:missing:…", "rc:damage:…", "rc:late"), so every total, receipt, PDF,
  * QR page and the boss's numbers include them with no extra sums. The deposit is then taken off: balance = total − deposit
  * (a negative balance is money to give back).
- * Delivery invoices have no `rental` and nothing here touches them.
+ * Invoices for deliveries have no `rental` and nothing here touches them.
  */
 import { money, parseAmount, parseISODate, prettyDate, toCents } from "./util.js";
 

@@ -7,7 +7,7 @@ import { setupPro } from "./pro.js";
 import { startCatalogSync } from "./catalog.js";
 import { runSetup } from "./setup.js";
 import { track } from "./usage.js";
-import { chooseBusinessType, ensureAccess, ensureTerms } from "./license.js";
+import { businessTypes, chooseBusinessType, ensureAccess, ensureTerms } from "./license.js";
 import { setupRental, newRental } from "./rental.js";
 import { isChargeLine, rentalMoney, typesFrom } from "./rental-calc.js";
 import { startTeamSync, syncNow } from "./team.js";
@@ -128,6 +128,8 @@ async function start() {
   rental = setupRental({ state, types, changed: () => changed(), draft: () => draft(), savePickup, sharePdf: (btn) => output(btn, shareInvoicePdf), refresh: () => renderSignState() });
   // The maker switched the second business type on or off: the Delivery / Rental switch appears or goes.
   document.addEventListener("license:types", (e) => { Object.assign(types, typesFrom(e.detail)); rental.render(); });
+  // The first check may have brought news (e.g. the add-on) before this listener existed: read what the phone knows now.
+  businessTypes().then((t) => { if (t.businessType && (t.businessType !== types.primary || t.bothTypes !== types.both)) { Object.assign(types, typesFrom(t)); rental.render(); } }).catch(() => {});
 
   const currentId = await settings.get("currentId", null);
   const current = currentId ? await invoices.get(currentId) : null;

@@ -10,7 +10,7 @@
  *   [ ~ credit ]  only when a credit note's credit comes off the invoice (Marlon Pro): amount "," numbers ("3.4")
  *                 Invoices without a credit keep exactly the 10 fields above.
  *   [ ~ rental ]  Rentals only, always last: "R" out "." due "." deposit "." returned   (dates YYYYMMDD; returned = the
- *                 return date, or empty while the items are still out). Delivery invoices never have it.
+ *                 return date, or empty while the items are still out). Invoices for deliveries never have it.
  * Every business has its own products, so they travel by name. (Version 1 links, without the phone, still read.)
  * Text QR: invoiceToText() — a plain-text invoice for phones with no internet.
  */
