@@ -1266,6 +1266,7 @@ function businessSection() {
 function rentalSettingsSection() {
   const fee = h("input", { type: "text", id: "set-late-fee", inputmode: "decimal", autocomplete: "off", placeholder: "e.g. 25.00", "aria-label": "Late fee per day" });
   const terms = h("textarea", { id: "set-terms", rows: "6", maxlength: "2000", "aria-label": "Rental terms" });
+  terms.value = DEFAULT_TERMS; // shown at once; replaced by the owner's own terms as soon as they're read
   Promise.all([settings.get("rentalLateFee", null), settings.get("rentalTerms", null)]).then(([f, t]) => {
     fee.value = parseAmount(f) === null ? "" : priceInputText(parseAmount(f));
     terms.value = String(t || "").trim() || DEFAULT_TERMS;

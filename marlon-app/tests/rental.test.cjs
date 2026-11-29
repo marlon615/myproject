@@ -147,6 +147,7 @@ const savedInvoice = (page) => page.evaluate(async () => { const db = await impo
     await openDashboard(A, true);
     await A.click("#dash-tab-settings");
     await A.waitForSelector("#rental-settings");
+    await A.waitForTimeout(300); // (the saved settings are read from the phone's storage)
     check(/I pay its cost-if-lost amount/.test(await A.inputValue("#set-terms")) && /deposit can be kept against any charges/.test(await A.inputValue("#set-terms")) && /Late fees apply/.test(await A.inputValue("#set-terms")),
       "Settings → Rentals has standard terms: cost-if-lost for lost or damaged items, late fees, deposit kept against charges");
     await A.fill("#set-late-fee", "30");
