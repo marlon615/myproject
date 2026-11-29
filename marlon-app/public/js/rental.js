@@ -352,7 +352,7 @@ export function setupRental(deps) {
     const close = () => { dlg.close(); dlg.remove(); };
     const body = h("div", { class: "pro-body" }), foot = h("div", { class: "pro-foot" });
     dlg.append(h("header", { class: "pro-head" },
-      h("div", {}, h("p", { class: "pro-kicker" }, "Rental"), h("h2", { id: titleId, tabindex: "-1" }, "Pickup"),
+      h("div", {}, h("p", { class: "pro-kicker" }, "Rental"), h("h2", { id: titleId, tabindex: "-1" }, "Return check"),
         h("p", { class: "pro-lead" }, `Mark what ${d.store || "the customer"} gives back and each item's condition. Marlon adds the missing, damage and late charges (add any other charge per item), then the customer signs.`)),
       h("button", { type: "button", class: "btn btn-icon btn-ghost pro-x", "aria-label": "Close", onclick: close }, "×")), body, foot);
 

@@ -708,7 +708,7 @@ function rentalSection() {
   return h("section", { class: "dash-section rental-board", id: "rental-board", "aria-labelledby": "dash-h-rentals" },
     h("h2", { class: "section-title", id: "dash-h-rentals" }, "Rentals out now"),
     h("p", { class: `dash-caption rental-board-summary${b.overdue ? " is-overdue" : ""}` }, summary),
-    b.out.length ? h("ul", { class: "card dash-list rental-board-list" }, b.out.map((r) => {
+    b.out.length ? h("ul", { class: "card dash-rows rental-board-list" }, b.out.map((r) => {
       const items = (r.inv.rental && r.inv.items || []).filter((it) => !String(it.productId || "").startsWith("rc:"));
       return h("li", { class: `rental-board-row is-${r.status}`, dataset: { id: r.inv.id } },
         h("button", { type: "button", class: "dash-row rental-board-btn", onclick: () => callHook("openInvoice", r.inv.id) },
