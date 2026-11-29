@@ -57,12 +57,29 @@ const fakeKV = () => { const m = new Map(); return { m, get: async (k, t) => (m.
   // The robots.txt reason is written to the log, once per site.
   const origFetch = globalThis.fetch;
   globalThis.fetch = async (u) => (String(u).includes("blocked.example") ? new Response("User-agent: *\nDisallow: /\n", { status: 200 }) : new Response("nope", { status: 503 }));
-  const st = { log: [] };
+  const st = { log: [], robotsRetryMs: 0 };
   const allow = P.__robotsAllowForTest;
   if (allow) {
     await allow(st, "https://blocked.example/api/x"); await allow(st, "https://blocked.example/api/y"); await allow(st, "https://down.example/api");
-    check(st.log.filter((l) => /blocked\.example: its robots\.txt disallows "\/"/.test(l.msg)).length === 1 && st.log.some((l) => /down\.example: its robots\.txt couldn't be read \(the site answered 503\)/.test(l.msg)),
+    check(st.log.filter((l) => /blocked\.example: its robots\.txt disallows "\/"/.test(l.msg)).length === 1 && st.log.some((l) => /down\.example: its robots\.txt couldn't be read \(the site answered 503, also after a second try\)/.test(l.msg)),
       "a robots.txt refusal is logged with the exact reason (disallowed, or the HTTP status), once per site", st.log.map((l) => l.msg).join(" | "));
+
+    // Nov 29: Stack Exchange answered 429 ("too many requests") once, and the whole source was skipped. Now: try again.
+    let calls = 0;
+    globalThis.fetch = async () => (++calls === 1 ? new Response("slow down", { status: 429 }) : new Response("User-agent: *\nAllow: /\n", { status: 200 }));
+    const kvR = fakeKV(), st2 = { log: [], robotsRetryMs: 0 };
+    check(await allow(st2, "https://api.stackexchange.com/2.3/search?q=x", kvR) === true && calls === 2 && kvR.m.has("robots:https://api.stackexchange.com"),
+      "a temporary 429 on robots.txt is tried again, and the good copy is kept for later nights", `${calls} fetches`);
+    globalThis.fetch = async () => new Response("slow down", { status: 429 });
+    const st3 = { log: [], robotsRetryMs: 0 };
+    check(await allow(st3, "https://api.stackexchange.com/2.3/search?q=y", kvR) === true && st3.log.some((l) => /couldn't be read tonight \(the site answered 429\), so the copy read on \d{4}-\d{2}-\d{2} was used/.test(l.msg)),
+      "if it's still busy, the copy kept from an earlier night is used (and the log says so)", st3.log.map((l) => l.msg).join(" | "));
+    globalThis.fetch = async () => new Response("User-agent: *\nDisallow: /\n", { status: 200 });
+    const st4 = { log: [], robotsRetryMs: 0 };
+    check(await allow(st4, "https://api.stackexchange.com/2.3/search?q=z", kvR) === false, "a real 'disallow' is still obeyed (a kept copy never overrides it)");
+    globalThis.fetch = async () => new Response("slow down", { status: 429 });
+    const st5 = { log: [], robotsRetryMs: 0 };
+    check(await allow(st5, "https://never-seen.example/x", fakeKV()) === false && st5.log.some((l) => /no recent copy was kept/.test(l.msg)), "busy with no kept copy: skipped, with the exact reason");
   } else check(false, "robots check is reachable for tests");
   globalThis.fetch = origFetch;
 

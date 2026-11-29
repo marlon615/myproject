@@ -229,19 +229,19 @@ async function fetchTask(env, st, task, seenDocs, now, date) {
     if (task.type === "hn") docs = await hackerNews(env, task.q, { since: now - (task.days || HN_DAYS) * 86400000, hits: HN_HITS });
     else if (GATED[task.type]) { // asked only if the site's robots.txt allows it
       const [key, real, p] = GATED[task.type], u = `${env.ALLOW_TEST === "1" && env[key] ? env[key] : real}${p}`;
-      if (!(await robotsAllow(st, u))) { note(st, `${sourceName(task)} “${task.q}” skipped: its site rules (robots.txt) don't allow it, or couldn't be read.`); return; }
+      if (!(await robotsAllow(st, u, env.SCOUT))) { note(st, `${sourceName(task)} “${task.q}” skipped: its site rules (robots.txt) don't allow it, or couldn't be read.`); return; }
       docs = task.type === "stack" ? await stackExchange(env, task.q) : task.type === "stacksearch" ? await stackSearch(env, task.site, task.q, { fromdate: now - STACK_SEARCH_DAYS * 86400000 })
         : task.type === "remoteok" ? await remoteOk(env) : await workingNomads(env);
     }
     else if (task.type === "applist") return await appList(env, st, now);
     else if (task.type === "appreviews") {
-      if (!(await robotsAllow(st, `${itunesRoot(env)}/us/rss/customerreviews/page=1/id=${task.app.id}/sortby=mostrecent/json`))) { note(st, `App Store reviews of ${task.q} skipped: Apple's site rules (robots.txt) don't allow it, or couldn't be read.`); return 0; }
+      if (!(await robotsAllow(st, `${itunesRoot(env)}/us/rss/customerreviews/page=1/id=${task.app.id}/sortby=mostrecent/json`, env.SCOUT))) { note(st, `App Store reviews of ${task.q} skipped: Apple's site rules (robots.txt) don't allow it, or couldn't be read.`); return 0; }
       docs = await appReviews(env, task.app, { since: now - APP_DAYS * 86400000 });
     }
     else if (task.type === "himalayas") docs = await himalayas(env, task.q);
     else if (task.type === "remotive") docs = await remotive(env, task.q);
     else if (task.type === "wwr") docs = await weWorkRemotely(env, task.q);
-    else if (task.type === "reddit") { const r = await reddit(env, task.q, (u) => robotsAllow(st, u)); if (r.skipped) { st.notes.push(r.skipped); note(st, r.skipped); return; } docs = r.docs; }
+    else if (task.type === "reddit") { const r = await reddit(env, task.q, (u) => robotsAllow(st, u, env.SCOUT)); if (r.skipped) { st.notes.push(r.skipped); note(st, r.skipped); return; } docs = r.docs; }
     // Every job ad found is queued for the permanent database, even ones already read before or over tonight's limit.
     const at = new Date(now).toISOString();
     const pendingUrls = new Set(st.jobsPending.map((x) => x.url));
@@ -268,7 +268,7 @@ async function appList(env, st, now) {
   const root = itunesRoot(env);
   let list = await getJSON(env.SCOUT, "apps:list");
   if (!list?.apps?.length || now - Date.parse(list.at) > APP_LIST_DAYS * 86400000) {
-    if (!(await robotsAllow(st, `${root}/search?term=invoice`))) { note(st, "App Store skipped: Apple's site rules (robots.txt) don't allow its search, or couldn't be read."); return 0; }
+    if (!(await robotsAllow(st, `${root}/search?term=invoice`, env.SCOUT))) { note(st, "App Store skipped: Apple's site rules (robots.txt) don't allow its search, or couldn't be read."); return 0; }
     const per = [];
     for (const [cat, term] of APP_CATEGORIES) {
       try { per.push((await appSearch(env, term)).map((a) => ({ ...a, category: cat }))); } catch (e) { per.push([]); note(st, `App Store search “${term}” failed: ${String(e?.message || e).slice(0, 100)}`); }
@@ -449,15 +449,50 @@ async function pastIdeas(env, kv, past) {
 
 // ── Site rules (checked before Reddit) ────────────────────────────────────────────────────────────────
 const UA_TOKEN = "nightagentscout";
-async function robotsAllow(st, url) {
+const ROBOTS_KEEP_DAYS = 7;
+const ROBOTS_RETRY_MS = 2500;
+const busy = (status) => status === 429 || status >= 500;
+/**
+ * Does the site's robots.txt let us read `url`? Read once per site per night. A temporary answer (429 "too many requests",
+ * a 5xx or a network error) is tried once more after a short wait; if it still fails, the last copy read successfully in the
+ * past ROBOTS_KEEP_DAYS days is used (kept in KV as robots:<origin>). Only with no copy at all is the site skipped.
+ */
+async function robotsAllow(st, url, kv = null) {
   let u; try { u = new URL(url); } catch { return false; }
   st.robots ||= {};
   if (!(u.origin in st.robots)) {
-    try {
-      const res = await fetch(`${u.origin}/robots.txt`, { headers: { "user-agent": "NightAgentScout/1.0" }, signal: AbortSignal.timeout(6000) });
-      st.robots[u.origin] = res.status === 404 || res.status === 410 ? [] : res.ok ? robotsRules((await res.text()).slice(0, 60000)) : null;
-      if (!st.robots[u.origin]) robotsWhy(st, u.origin, `its robots.txt couldn't be read (the site answered ${res.status})`);
-    } catch (e) { st.robots[u.origin] = null; robotsWhy(st, u.origin, `its robots.txt couldn't be read (${String(e?.message || e).slice(0, 80)})`); }
+    let status = 0, err = "";
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(`${u.origin}/robots.txt`, { headers: { "user-agent": "NightAgentScout/1.0" }, signal: AbortSignal.timeout(6000) });
+        status = res.status; err = "";
+        if (res.status === 404 || res.status === 410) { st.robots[u.origin] = []; break; }
+        if (res.ok) {
+          st.robots[u.origin] = robotsRules((await res.text()).slice(0, 60000));
+          // Kept for nights when the site is busy. Written only when it changed or is over 3 days old (KV writes are limited).
+          if (kv) {
+            let old = null; try { old = JSON.parse((await kv.get(`robots:${u.origin}`)) || "null"); } catch { old = null; }
+            const same = old && JSON.stringify(old.rules) === JSON.stringify(st.robots[u.origin]) && Date.now() - Date.parse(old.at) < 3 * 86400000;
+            if (!same) await kv.put(`robots:${u.origin}`, JSON.stringify({ at: new Date().toISOString(), rules: st.robots[u.origin] }), { expirationTtl: ROBOTS_KEEP_DAYS * 86400 }).catch(() => {});
+          }
+          break;
+        }
+        if (!busy(res.status)) break;
+      } catch (e) { status = 0; err = String(e?.message || e).slice(0, 80); }
+      if (attempt === 0) await new Promise((ok) => setTimeout(ok, st.robotsRetryMs ?? ROBOTS_RETRY_MS));
+    }
+    if (!(u.origin in st.robots)) {
+      const why = status ? `the site answered ${status}` : err;
+      let kept = null;
+      if (kv && (busy(status) || !status)) { try { kept = JSON.parse((await kv.get(`robots:${u.origin}`)) || "null"); } catch { kept = null; } }
+      if (kept?.rules && Date.now() - Date.parse(kept.at) <= ROBOTS_KEEP_DAYS * 86400000) {
+        st.robots[u.origin] = kept.rules;
+        note(st, `${u.host}: its robots.txt couldn't be read tonight (${why}), so the copy read on ${String(kept.at).slice(0, 10)} was used.`);
+      } else {
+        st.robots[u.origin] = null;
+        robotsWhy(st, u.origin, `its robots.txt couldn't be read (${why}${busy(status) ? ", also after a second try" : ""}) and no recent copy was kept`);
+      }
+    }
   }
   const rules = st.robots[u.origin];
   if (!rules) return false;
@@ -597,4 +632,4 @@ export async function savePool(kv, st) {
     .sort((a, b) => (b.date || "").localeCompare(a.date || "")).slice(0, POOL_MAX);
   await putJSON(kv, "evidence-pool", keep);
 }
-export const __robotsAllowForTest = (st, url) => robotsAllow(st, url);
+export const __robotsAllowForTest = (st, url, kv = null) => robotsAllow(st, url, kv);

@@ -118,7 +118,8 @@ function memoryKV() {
   const comp = hv.competitors;
   check(comp.length === 1 && comp[0].name === "Jobber" && comp[0].price === "$69/month" && comp[0].sources[0].url === "https://news.ycombinator.com/item?id=2001" && /can't be timed/.test(comp[0].dislikes), "competitors come from posts that mention them, with the quote and link; a price only when it's written there; an invented tool is dropped", JSON.stringify(comp.map((c) => [c.name, c.price])));
   check(r.leads.length === 9 && r.leads.every((l) => l.sources[0].url.startsWith("https://")) && r.leads.filter((l) => l.kind === "job").length === 4, "leads: up to 10 public posts and job ads with links (here 9 — never padded)");
-  check(kv.writes <= 40, "few KV writes a night (free plan: 1,000 a day)", `${kv.writes} writes`);
+  // (+ at most one kept robots.txt copy per checked site, refreshed every 3 days: a handful of writes)
+  check(kv.writes <= 45, "few KV writes a night (free plan: 1,000 a day)", `${kv.writes} writes`);
   const cpu = n.steps.map((s) => s.cpuMs).sort((a, b) => b - a);
   console.log(`      CPU per step, own work (Node, this machine): max ${cpu[0].toFixed(1)} ms, median ${cpu[Math.floor(cpu.length / 2)].toFixed(1)} ms`);
   check(cpu.every((x) => x < 10), "each step's own work stays under 10 ms of CPU here (Cloudflare free plan: 10 ms per run)", cpu.map((x) => x.toFixed(1)).join(", "));
