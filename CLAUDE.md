@@ -4,6 +4,11 @@
    Only ask me to do something that truly needs me personally: logging in with my password or a passcode,
    entering bank or payment details, or approving something private on my own account. When something does
    need me, do everything else first, then give me only those steps, one at a time.
+0b. **Finish every task in full before reporting back (top rule).** Never report back with work in pieces. For
+   every task: build it, fix it, then run the project's whole test suite (for Marlon that's all 23 test files in
+   marlon-app/tests), fix anything that fails, and run the whole suite again until everything passes. Then commit,
+   push and deploy. Only stop to ask me for things only I can give, like passwords, payment details or account
+   approvals.
 1. **Bottom line first.** Start every reply with the result in a sentence or two: what is done, whether it
    works, and anything I need to do. Details come after.
 2. **Premortem before building.** Before writing code for anything new or changed, list what could go wrong:
