@@ -18,7 +18,40 @@ import { money, parseAmount, parseISODate, prettyDate, toCents } from "./util.js
 export const BUSINESS_TYPES = Object.freeze(["deliveries", "rentals"]);
 export const TYPE_NAMES = Object.freeze({ deliveries: "Deliveries", rentals: "Rentals" });
 export const CHARGE_PREFIX = "rc:";
-export const DEFAULT_DAMAGE_PCT = 50;
+// The agreement says the customer pays the cost-if-lost amount for a lost or damaged item, so damage defaults to 100 %.
+export const DEFAULT_DAMAGE_PCT = 100;
+/** The rental terms the customer ticks "I agree" to (the owner can change them in Settings). */
+export const DEFAULT_TERMS = [
+  "I am responsible for the items listed until they are returned.",
+  "If an item is lost or damaged, I pay its cost-if-lost amount shown above.",
+  "Late fees apply for every day after the due-back date, at the rate shown above.",
+  "The deposit can be kept against any charges.",
+].join("\n");
+export const CONDITIONS = Object.freeze(["Good", "Fair", "Worn", "Damaged"]);
+const EMAIL = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[A-Za-z]{2,}$/;
+const TIME = /^\d{2}:\d{2}$/;
+
+/**
+ * What still has to be filled in before the customer can sign the agreement (empty list = ready). The ID photo is
+ * optional and never listed. inv: the invoice as it stands (store, address, items, rental).
+ */
+export function agreementMissing(inv) {
+  const r = inv.rental || {}, out = [];
+  if (!String(inv.store || "").trim()) out.push("customer's full name");
+  if (!String(r.phone || "").replace(/\D/g, "").length || String(r.phone || "").replace(/\D/g, "").length < 7) out.push("phone number");
+  if (!EMAIL.test(String(r.email || "").trim())) out.push("email");
+  if (!String(inv.address || "").trim()) out.push("address");
+  if (!rentItems(inv).length) out.push("at least one item");
+  if (!DAY.test(r.out || "") || !TIME.test(r.outTime || "")) out.push("out date and time");
+  if (!DAY.test(r.due || "") || !TIME.test(r.dueTime || "")) out.push("due date and time");
+  else if (daysBetween(r.out, r.due) < 0 || (r.out === r.due && String(r.dueTime) <= String(r.outTime))) out.push("a due time after the out time");
+  if (parseAmount(r.deposit) === null) out.push("deposit (0 if none)");
+  if (!r.agreedAt) out.push("the customer ticking “I agree” to the terms");
+  return out;
+}
+
+/** The late fee per day for a rental: the one saved on it when signed, else the owner's (null = one day's rent). */
+export const lateFeeOf = (r, ownerFee = null) => (parseAmount(r?.lateFee) ?? parseAmount(ownerFee));
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const cents = (n) => toCents(n);
@@ -92,8 +125,14 @@ export function autoCharges(inv, check, returnDate, costs = {}, opts = {}) {
   const fee = parseAmount(opts.lateFee);
   const each = fee !== null ? fee : dollars(Math.round(cents(rentSubtotal(inv)) / rentalDays(r)));
   const late = { days, each: days ? each : 0, total: days ? dollars(cents(days * each)) : 0 };
-  const totalCents = [...missing, ...damaged].reduce((t, x) => t + cents(x.total), 0) + cents(late.total);
-  return { missing, damaged, late, totalCents };
+  // Anything else staff charge for an item at the return check (cleaning, a broken part…).
+  const extra = [];
+  for (const c of check || []) {
+    const e = parseAmount(c.extra);
+    if (e !== null && e > 0) extra.push({ productId: c.productId, name: c.name, qty: 1, each: e, total: dollars(cents(e)), why: String(c.extraWhy || "").trim() });
+  }
+  const totalCents = [...missing, ...damaged, ...extra].reduce((t, x) => t + cents(x.total), 0) + cents(late.total);
+  return { missing, damaged, extra, late, totalCents };
 }
 
 /** The charges as invoice lines (only the ones with an amount above zero or a count). */
@@ -101,6 +140,7 @@ export function chargeItems(ch) {
   const out = [];
   for (const m of ch.missing) out.push({ productId: `${CHARGE_PREFIX}missing:${m.productId}`, name: `Missing: ${m.name}`, qty: m.qty, unit: "each", price: m.each });
   for (const d of ch.damaged) out.push({ productId: `${CHARGE_PREFIX}damage:${d.productId}`, name: `Damaged: ${d.name}`, qty: d.qty, unit: "each", price: d.each });
+  for (const e of ch.extra || []) out.push({ productId: `${CHARGE_PREFIX}extra:${e.productId}`, name: `Charge: ${e.name}${e.why ? ` (${e.why})` : ""}`, qty: 1, unit: "each", price: e.each });
   if (ch.late.days > 0) out.push({ productId: `${CHARGE_PREFIX}late`, name: `Late return: ${ch.late.days} day${ch.late.days === 1 ? "" : "s"}`, qty: ch.late.days, unit: "each", price: ch.late.each });
   return out;
 }
@@ -129,11 +169,15 @@ export function cleanRental(raw) {
   const int = (v) => Math.max(0, Math.min(1e6, Math.floor(Number(v) || 0)));
   const txt = (v, n) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
   return {
-    out: day(raw.out), due: day(raw.due), deposit: num(raw.deposit), returned: Boolean(raw.returned),
+    out: day(raw.out), due: day(raw.due), outTime: TIME.test(raw.outTime || "") ? raw.outTime : null, dueTime: TIME.test(raw.dueTime || "") ? raw.dueTime : null,
+    phone: txt(raw.phone, 40), email: txt(raw.email, 120), lateFee: num(raw.lateFee), agreed: Boolean(raw.agreedAt || raw.agreed), idPhoto: Boolean(raw.idPhoto),
+    items: (Array.isArray(raw.items) ? raw.items.slice(0, 300) : []).map((x) => ({ name: txt(x?.name, 80), lost: num(x?.lost), condition: txt(x?.condition, 20), note: txt(x?.note, 200), photo: Boolean(x?.photo) })),
+    deposit: num(raw.deposit), returned: Boolean(raw.returned),
     returnDate: day(raw.returnDate), lateDays: int(raw.lateDays),
     pickupSigned: Boolean(raw.pickupSignature || raw.pickupSigned),
     check: (Array.isArray(raw.check) ? raw.check.slice(0, 300) : []).map((c) => ({
       name: txt(c?.name, 80), qty: int(c?.qty), back: int(c?.back), missing: int(c?.missing), damaged: int(c?.damaged), note: txt(c?.note, 200),
+      condition: txt(c?.condition, 20), extra: num(c?.extra),
     })),
   };
 }
@@ -184,5 +228,13 @@ export function rentalPrint(t) {
     returnText: r.returned ? `Returned ${r.returnDate ? prettyDate(r.returnDate) : ""}${r.lateDays ? ` (${r.lateDays} day${r.lateDays === 1 ? "" : "s"} late)` : ""}`.trim() : "",
     balanceLabel: m.refund > 0 ? "REFUND DUE" : "BALANCE DUE", balanceText: money(m.refund > 0 ? m.refund : m.balance),
     pickupSignature: r.pickupSignature || null, pickupBy: r.pickupName ? `Signed at pickup by ${r.pickupName}` : r.returned ? "Signed at pickup" : "",
+    outWhen: [r.out ? prettyDate(r.out) : "", r.outTime || ""].filter(Boolean).join(" "), dueWhen: [r.due ? prettyDate(r.due) : "", r.dueTime || ""].filter(Boolean).join(" "),
+    phone: r.phone || "", email: r.email || "", idPhoto: r.idPhoto || null,
+    lateFeeText: parseAmount(r.lateFee) !== null ? `${money(parseAmount(r.lateFee))} per day` : "",
+    terms: r.terms || "", agreedText: r.agreedAt ? `✓ I agree — ticked by the customer before signing` : "",
+    items: (rentItems(t)).map((it) => { const a = (r.items || []).find((x) => x.productId === it.productId) || {};
+      return { name: it.name, qtyText: String(it.qty ?? ""), priceText: it.price === null || it.price === undefined ? "" : money(it.price), lostText: parseAmount(a.lost) !== null ? money(parseAmount(a.lost)) : "—",
+        condition: [a.condition, a.note].filter(Boolean).join(": ") || "—", photo: a.photo || null }; }),
+    check: (r.check || []).map((c) => ({ name: c.name, text: `${c.back} of ${c.qty} back${c.missing ? `, ${c.missing} missing` : ""}${c.damaged ? `, ${c.damaged} damaged` : ""}`, condition: [c.condition, c.note].filter(Boolean).join(": ") })),
   };
 }

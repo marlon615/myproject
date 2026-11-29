@@ -17,7 +17,7 @@ import { cachedCatalog, catalogApi, syncCatalog } from "./catalog.js";
 import { myProductsSection } from "./myproducts.js";
 import { agreeTerms, termsAgreed } from "./license.js";
 import { termsScreen } from "./terms.js";
-import { dueBackText, rentalBoard, typesFrom } from "./rental-calc.js";
+import { DEFAULT_TERMS, dueBackText, rentalBoard, typesFrom } from "./rental-calc.js";
 import {
   UNITS, UNIT_NAMES, business, parseAmount, priceInputText, setBusiness, h, invoiceNo, money, monthLabel, normalizeUnit, parseISODate, prettyDate, qtyText, qtyWithUnit, storeKey, tidy, toCents, todayISO,
   weekStartISO, withTotals, signedByText,
@@ -711,10 +711,9 @@ function rentalSection() {
     b.out.length ? h("ul", { class: "card dash-list rental-board-list" }, b.out.map((r) => {
       const items = (r.inv.rental && r.inv.items || []).filter((it) => !String(it.productId || "").startsWith("rc:"));
       return h("li", { class: `rental-board-row is-${r.status}`, dataset: { id: r.inv.id } },
-        h("button", { type: "button", class: "dash-row", onclick: () => callHook("openInvoice", r.inv.id) },
-          h("span", { class: "dash-row-main" },
-            h("span", { class: "dash-row-store" }, r.inv.store || "No customer name"),
-            h("span", { class: "dash-row-meta" }, `No. ${invoiceNo(r.inv.number)} · ${items.map((it) => `${qtyText(it.qty)} ${it.name}`).join(", ") || "no items"}`)),
+        h("button", { type: "button", class: "dash-row rental-board-btn", onclick: () => callHook("openInvoice", r.inv.id) },
+          h("span", { class: "dash-row-store" }, r.inv.store || "No customer name"), " ",
+          h("span", { class: "dash-row-meta" }, `No. ${invoiceNo(r.inv.number)} · ${items.map((it) => `${qtyText(it.qty)} ${it.name}`).join(", ") || "no items"}`),
           h("span", { class: `rental-due-chip is-${r.status}` }, dueBackText(r))));
     })) : null);
 }
@@ -1225,7 +1224,7 @@ async function deleteInvoice(inv) {
 // ── Settings ─────────────────────────────────────────────────────────────
 
 function settingsView() {
-  return [businessSection(), productsSection(), printerSection(), backupSection(), storageSection(), usageSection(), pinSection(), eraseSection(),
+  return [businessSection(), ...(data.rentals ? [rentalSettingsSection()] : []), productsSection(), printerSection(), backupSection(), storageSection(), usageSection(), pinSection(), eraseSection(),
     h("p", { class: "dash-terms" }, h("a", { href: "/terms", target: "_blank", rel: "noopener" }, "Terms and conditions"),
       data.pro ? [" · ", h("a", { href: "/pro-terms", target: "_blank", rel: "noopener", class: "dash-pro-terms" }, "Marlon Pro terms")] : null)];
 }
@@ -1261,6 +1260,36 @@ function businessSection() {
       repField, field("Company name", name), field("Address", address), field("Phone", phone),
       h("p", { class: "dash-help" }, "Shown at the top of the app and on every new receipt, PDF and QR page. Invoices already written keep the details they had."),
       h("button", { type: "submit", class: "btn btn-primary" }, "Save")));
+}
+
+/** Rentals: the late fee per day and the terms customers agree to on every new rental agreement. */
+function rentalSettingsSection() {
+  const fee = h("input", { type: "text", id: "set-late-fee", inputmode: "decimal", autocomplete: "off", placeholder: "e.g. 25.00", "aria-label": "Late fee per day" });
+  const terms = h("textarea", { id: "set-terms", rows: "6", maxlength: "2000", "aria-label": "Rental terms" });
+  Promise.all([settings.get("rentalLateFee", null), settings.get("rentalTerms", null)]).then(([f, t]) => {
+    fee.value = parseAmount(f) === null ? "" : priceInputText(parseAmount(f));
+    terms.value = String(t || "").trim() || DEFAULT_TERMS;
+  }, () => {});
+  const save = async (e) => {
+    e.preventDefault();
+    const f = fee.value.trim() === "" ? null : parseAmount(fee.value);
+    if (fee.value.trim() !== "" && f === null) { toast("Type the late fee as a number, like 25 or 12.50."); fee.focus(); return; }
+    const t = terms.value.split("\n").map((x) => x.trim()).filter(Boolean).join("\n");
+    if (!t) { toast("Type at least one line of terms (or tap “Use the standard terms”)."); terms.focus(); return; }
+    await settings.set("rentalLateFee", f);
+    await settings.set("rentalTerms", t === DEFAULT_TERMS ? null : t);
+    document.dispatchEvent(new Event("rental:settings"));
+    toast("Rental settings saved. New rental agreements use them.");
+  };
+  return settingsSection("dash-h-rentals", "Rentals",
+    h("form", { class: "dash-business dash-rental-settings", id: "rental-settings", onsubmit: save },
+      h("label", { class: "dash-field" }, h("span", { class: "dash-field-label" }, "Late fee per day"), h("span", { class: "money-input" }, h("span", { "aria-hidden": "true" }, "$"), fee)),
+      h("p", { class: "dash-help" }, "Charged for each day an item comes back after its due date. Left empty, it's one day's rent."),
+      h("label", { class: "dash-field" }, h("span", { class: "dash-field-label" }, "Rental terms (one per line)"), terms),
+      h("p", { class: "dash-help" }, "The customer ticks “I agree” to these before signing. Agreements already signed keep the terms they were signed with."),
+      h("div", { class: "dash-actions" },
+        h("button", { type: "submit", class: "btn btn-primary", id: "rental-settings-save" }, "Save"),
+        h("button", { type: "button", class: "btn btn-ghost", id: "rental-terms-reset", onclick: () => { terms.value = DEFAULT_TERMS; } }, "Use the standard terms"))));
 }
 
 /** Anonymous counts for the app's maker, and the switch to turn them off. */

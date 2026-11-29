@@ -137,14 +137,37 @@
     <section class="block rental-block" id="rental-block" aria-labelledby="rental-title" hidden>
       <h2 class="section-title" id="rental-title">Rental</h2>
       <div class="card fields rental-fields">
+        <p class="rental-sub">Customer details (required)</p>
+        <div class="field">
+          <label for="rental-phone">Phone</label>
+          <input id="rental-phone" type="tel" inputmode="tel" autocomplete="off" maxlength="40" placeholder="e.g. 876 555 0123">
+        </div>
+        <div class="field">
+          <label for="rental-email">Email</label>
+          <input id="rental-email" type="email" inputmode="email" autocomplete="off" autocapitalize="off" maxlength="120" placeholder="name@example.com">
+        </div>
+        <div class="rental-id" id="rental-id">
+          <p class="rental-sub">Customer ID photo <span class="rental-optional">optional</span></p>
+          <div class="rental-id-box" id="rental-id-box"></div>
+        </div>
         <div class="field-row">
           <div class="field">
             <label for="rental-out">Out date</label>
             <input id="rental-out" type="date" data-guard>
           </div>
           <div class="field">
+            <label for="rental-out-time">Out time</label>
+            <input id="rental-out-time" type="time" data-guard>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
             <label for="rental-due">Due back</label>
             <input id="rental-due" type="date" data-guard>
+          </div>
+          <div class="field">
+            <label for="rental-due-time">Due time</label>
+            <input id="rental-due-time" type="time" data-guard>
           </div>
         </div>
         <div class="field">
@@ -152,6 +175,7 @@
           <span class="money-input"><span aria-hidden="true">$</span><input id="rental-deposit" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" data-guard></span>
         </div>
         <p class="rental-days" id="rental-days"></p>
+        <p class="rental-late-fee" id="rental-late-fee"></p>
       </div>
       <div class="rental-pickup" id="rental-pickup" hidden></div>
     </section>
@@ -179,6 +203,21 @@
           <strong class="grand-amount num" id="grand-amount">$0.00</strong>
         </div>
         <div class="rental-rows" id="rental-rows" hidden></div>
+      </div>
+    </section>
+
+    <!-- Rentals only (js/rental.js): the agreement the customer reads and agrees to before signing. -->
+    <section class="block rental-agreement" id="rental-agreement" aria-labelledby="agreement-title" hidden>
+      <h2 class="section-title" id="agreement-title">Rental agreement</h2>
+      <div class="card agreement-card">
+        <ul class="agreement-items" id="agreement-items"></ul>
+        <div class="agreement-summary" id="agreement-summary"></div>
+        <div class="agreement-terms" id="agreement-terms"></div>
+        <label class="agreement-agree" for="agreement-agree">
+          <input type="checkbox" id="agreement-agree">
+          <span>I agree to these terms</span>
+        </label>
+        <p class="agreement-missing" id="agreement-missing" role="status"></p>
       </div>
     </section>
 

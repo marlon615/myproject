@@ -172,6 +172,16 @@ Same app, no separate version: Pro features appear only for companies with **Pro
   remembered), damaged = 50% of the cost if lost, late = days late × one day's rent. The customer signs again, then the
   final invoice, receipt, PDF and QR page show the deposit taken off ("Balance due" or "Refund due") and the invoice is
   locked. The payment page asks for the balance.
+- **Rental agreement (the sign-out page):** customer full name, phone, email and address (required); a customer ID
+  photo box (always shown, optional, never blocks); each item with quantity, rental price, cost if lost and condition
+  going out (optional photo); out and due date and time; deposit; the late fee per day and short terms set by the owner
+  in Settings → Rentals. The customer ticks "I agree"; the signature box stays locked until all of that is filled in.
+  The agreement keeps the late fee and terms it was signed with. After each signature, "Text" / "Email" open the phone's
+  own Messages or Mail with the customer's copy (and its link) filled in, and "Share PDF" sends the full agreement.
+- **Return check:** each item's count back, damaged count, condition back, note and any other charge (e.g. cleaning).
+  Missing and damaged items are charged at their cost if lost (as the terms say), plus the agreed late fee.
+- The PDF shows everything: contact, items with cost if lost, condition and photos, ID photo, late fee, terms with the
+  "I agree" tick, the return check and both signatures.
 - **Boss dashboards:** "Rentals out now" in the owner dashboard (solo) and the team boss dashboard: what's out and when
   it's due back, overdue first and in red. Team reps' rentals reach the boss with dates and deposit (never signatures).
 - Delivery invoices have no `rental` field and none of the rental screens; their QR links are byte-for-byte unchanged.

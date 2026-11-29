@@ -129,8 +129,10 @@ export async function renderReceiptCanvas(inv, { paper = 58, scale = 2, includeQ
   if (m.address) text(m.address, font.body, { color: SOFT });
   if (m.rental) {
     gap(4);
-    if (m.rental.outText) lr("Out", m.rental.outText, font.body);
-    if (m.rental.dueText) lr("Due back", m.rental.dueText, font.body);
+    if (m.rental.phone) text(`Tel: ${m.rental.phone}`, font.body, { color: SOFT });
+    if (m.rental.email) text(m.rental.email, font.body, { color: SOFT });
+    if (m.rental.outWhen) lr("Out", m.rental.outWhen, font.body);
+    if (m.rental.dueWhen) lr("Due back", m.rental.dueWhen, font.body);
     if (m.rental.returned) text(m.rental.returnText, font.body, { color: SOFT });
   }
   rule();
@@ -148,6 +150,15 @@ export async function renderReceiptCanvas(inv, { paper = 58, scale = 2, includeQ
   text(itemCountText(m.itemCount), font.small, { color: SOFT });
   if (m.rental?.returned) { gap(6); if (m.rental.deposit > 0) lr("Deposit paid", `-${m.rental.depositText}`, font.body); lr(m.rental.balanceLabel, m.rental.balanceText, font.total); }
   else if (m.rental?.deposit > 0) { gap(6); lr("Deposit held", m.rental.depositText, font.body); text("Taken off the final invoice at pickup", font.small, { color: SOFT }); }
+  if (m.rental) {
+    rule();
+    text("Rental agreement", font.bold);
+    for (const it of m.rental.items) { text(it.name, font.body); text(`  If lost ${it.lostText} · out: ${it.condition}`, font.small, { color: SOFT }); }
+    lr("Late fee", m.rental.lateFeeText || "1 day's rent/day", font.body);
+    if (m.rental.terms) for (const [i, t] of m.rental.terms.split("\n").filter(Boolean).entries()) text(`${i + 1}. ${t}`, font.small, { color: SOFT });
+    if (m.rental.agreedText) text(m.rental.agreedText, font.small);
+    if (m.rental.returned) for (const c of m.rental.check) text(`Back: ${c.name}: ${c.text}${c.condition ? ` (${c.condition})` : ""}`, font.small, { color: SOFT });
+  }
 
   // Signature
   gap(16);

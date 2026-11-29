@@ -66,6 +66,23 @@ async function openDashboard(page, create) {
   if (create) { await page.getByRole("button", { name: "Continue" }).click(); await page.waitForSelector("text=Enter the same PIN again"); await pin(); }
   await page.waitForSelector(".dash-kpi", { timeout: 8000 });
 }
+/** A small real JPEG made in the browser, as an upload (a stand-in for a phone photo). */
+async function photoFile(page, color) {
+  const b64 = await page.evaluate((c) => { const k = document.createElement("canvas"); k.width = 640; k.height = 480; const x = k.getContext("2d"); x.fillStyle = c; x.fillRect(0, 0, 640, 480); x.fillStyle = "#fff"; x.fillRect(200, 150, 240, 180); return k.toDataURL("image/jpeg", 0.8).split(",")[1]; }, color);
+  return { name: "photo.jpg", mimeType: "image/jpeg", buffer: Buffer.from(b64, "base64") };
+}
+/** Fills in a rental agreement's required parts (everything except "I agree"). */
+async function fillAgreement(page, { name, due, items, deposit = "50", out = null }) {
+  await page.fill("#store", name);
+  await page.fill("#address", "1 Test Lane, Kingston");
+  await page.fill("#rental-phone", "876 555 0100");
+  await page.fill("#rental-email", "customer@example.com");
+  if (out) { await page.fill("#rental-out", out); await page.locator("#rental-out").dispatchEvent("change"); }
+  await page.fill("#rental-due", due); await page.locator("#rental-due").dispatchEvent("change");
+  await page.fill("#rental-deposit", deposit);
+  for (const [n, qty] of items) { await page.locator(".prod-row", { hasText: n }).first().locator(".prod-check").click(); await page.locator(".prod-row", { hasText: n }).first().locator(".qty-input").fill(String(qty)); }
+  await page.waitForTimeout(700);
+}
 const savedInvoice = (page) => page.evaluate(async () => { const db = await import("/js/db.js"); const id = await db.settings.get("currentId"); return id ? db.invoices.get(id) : null; });
 
 (async () => {
@@ -126,49 +143,109 @@ const savedInvoice = (page) => page.evaluate(async () => { const db = await impo
     check(await A.locator("#type-switch").isHidden(), "one business type: no Delivery / Rental switch");
     check(await A.inputValue("#rental-out") === today && await A.inputValue("#rental-due") === dayOff(1), "a new rental starts out today, due back tomorrow", `${await A.inputValue("#rental-out")} → ${await A.inputValue("#rental-due")}`);
 
-    // A rental that went out 3 days ago, due back yesterday: 50 chairs, 1 tent, 2 tables; $200 deposit.
+    // ── Settings → Rentals: the owner's late fee per day and terms ──────────────────────────────────────────────
+    await openDashboard(A, true);
+    await A.click("#dash-tab-settings");
+    await A.waitForSelector("#rental-settings");
+    check(/I pay its cost-if-lost amount/.test(await A.inputValue("#set-terms")) && /deposit can be kept against any charges/.test(await A.inputValue("#set-terms")) && /Late fees apply/.test(await A.inputValue("#set-terms")),
+      "Settings → Rentals has standard terms: cost-if-lost for lost or damaged items, late fees, deposit kept against charges");
+    await A.fill("#set-late-fee", "30");
+    await A.fill("#set-terms", (await A.inputValue("#set-terms")) + "\nItems must be returned clean.");
+    await A.click("#rental-settings-save");
+    await A.waitForTimeout(300);
+    check((await A.evaluate(async () => (await import("/js/db.js")).settings.get("rentalLateFee"))) === 30, "the owner sets the late fee per day ($30) and edits the terms in Settings");
+    await A.click(".dash-back");
+    await A.waitForSelector("#invoice-screen:not([hidden])");
+
+    // ── The rental agreement: out 3 days ago, due back yesterday: 50 chairs, 1 tent, 2 tables; $200 deposit ──────
+    check(await A.locator("#rental-agreement").isVisible() && await A.locator("#rental-id").isVisible() && /optional/i.test(await A.textContent("#rental-id")),
+      "the sign-out page shows the rental agreement, and the customer ID photo box marked 'optional'");
+    check(await A.locator("#sign-card.is-locked").count() === 1 && /Fill in the rental agreement above first/.test(await A.textContent("#sign-tip")),
+      "the signature box is locked until the agreement is complete");
+    const missing0 = await A.textContent("#agreement-missing");
+    check(/customer's full name/.test(missing0) && /phone/.test(missing0) && /email/.test(missing0) && /address/.test(missing0) && /I agree/.test(missing0) && !/ID/.test(missing0),
+      "it lists what's still needed (name, phone, email, address, I agree) and never the ID photo", missing0);
     await A.fill("#store", "Andrea Campbell");
+    await A.fill("#address", "12 Hope Road, Kingston");
+    await A.fill("#rental-phone", "876 555 0142");
+    await A.fill("#rental-email", "andrea@example.com");
     await A.fill("#rental-out", dayOff(-3)); await A.locator("#rental-out").dispatchEvent("change");
+    await A.fill("#rental-out-time", "09:30"); await A.locator("#rental-out-time").dispatchEvent("change");
     await A.fill("#rental-due", dayOff(-1)); await A.locator("#rental-due").dispatchEvent("change");
+    await A.fill("#rental-due-time", "17:00"); await A.locator("#rental-due-time").dispatchEvent("change");
     await A.fill("#rental-deposit", "200");
     for (const [n, qty] of [["Folding chair", 50], ["Tent 20x20", 1], ["Table", 2]]) { await row(A, n).locator(".prod-check").click(); await row(A, n).locator(".qty-input").fill(String(qty)); }
     await A.waitForTimeout(1100);
     check((await A.textContent("#grand-amount")).trim() === "$420.00", "rent: 50 × $2 + $300 + 2 × $10 = $420.00");
     check(/Deposit held\s*\$200\.00/.test(await A.textContent("#rental-rows")), "under the total: 'Deposit held $200.00' (taken off at pickup)");
     check(/2 days rental/.test(await A.textContent("#rental-days")), "it says how long the rental is (2 days)");
+    const ag = (n) => A.locator(".ag-item", { hasText: n });
+    check(await A.locator(".ag-item").count() === 3 && /50 × \$2\.00/.test(await ag("Folding chair").locator(".ag-head").textContent()) && Number((await ag("Folding chair").locator(".ag-lost").inputValue()).replace(/,/g, "")) === 25
+      && Number((await ag("Tent 20x20").locator(".ag-lost").inputValue()).replace(/,/g, "")) === 1500,
+      "the agreement lists each item with quantity, rental price and cost if lost (from setup)", await ag("Tent 20x20").locator(".ag-lost").inputValue());
+    await ag("Folding chair").locator(".ag-cond").selectOption("Fair");
+    await ag("Folding chair").locator(".ag-note").fill("a few scuffs");
+    await ag("Tent 20x20").locator("input[type=file]").setInputFiles(await photoFile(A, "#3a7d44"));
+    await A.waitForSelector('.ag-item:has-text("Tent 20x20") .ag-photo-img');
+    check(true, "an item's condition going out can have a photo (optional)");
+    const sumTxt = (await A.textContent("#agreement-summary")).replace(/\s+/g, " ");
+    check(/Out.*09:30/.test(sumTxt) && /Due back.*17:00/.test(sumTxt) && /Deposit\$200\.00/.test(sumTxt) && /Late fee per day\$30\.00/.test(sumTxt),
+      "out and due date and time, deposit, and the owner's late fee ($30 a day) are on the agreement", sumTxt);
+    const termsTxt = await A.textContent("#agreement-terms");
+    check(/cost-if-lost/.test(termsTxt) && /Items must be returned clean/.test(termsTxt), "the agreement shows the owner's terms (edited in Settings)");
+    check(await A.locator("#sign-card.is-locked").count() === 1 && /I agree/.test(await A.textContent("#agreement-missing")), "still locked until the customer ticks 'I agree'");
+    await A.check("#agreement-agree");
+    await A.waitForTimeout(300);
+    check(await A.locator("#sign-card.is-locked").count() === 0 && /Ready/.test(await A.textContent("#agreement-missing")), "with everything filled in and 'I agree' ticked, the signature box opens (no ID photo needed)");
     check(await A.locator("#rental-pickup").isHidden() && await A.locator("#send-sign-btn").isHidden(), "before drop-off: no pickup yet, and no 'send for signature' (rentals are signed in person)");
+    await A.screenshot({ path: path.join(OUT, "rental-2a-agreement.png"), fullPage: true });
     await signOn(A, "#sign-canvas");
     await A.waitForTimeout(900);
     await A.click("#sign-done").catch(() => {});
     await A.waitForTimeout(2600);
     await A.waitForSelector("#rental-pickup-btn");
     const st = await A.textContent("#rental-pickup .rental-status");
-    check(/Overdue 1 day/.test(st), "signed at drop-off and past the due-back date: 'Overdue 1 day' with a Pick up button", st);
+    check(/Overdue 1 day/.test(st), "signed at drop-off and past the due-back date: 'Overdue 1 day' with a Return check button", st);
     check(await A.locator("#finish-btn").isHidden(), "no payment page yet: a rental is finished after pickup");
+    const sms = await A.getAttribute("#rental-send-sms", "href"), mail = await A.getAttribute("#rental-send-email", "href");
+    const smsBody = decodeURIComponent(sms.split("body=")[1] || "");
+    check(sms.startsWith("sms:8765550142?") && /rental agreement No\. 0001/.test(smsBody) && /\/v#2~/.test(smsBody) && /Late fee \$30\.00 per day/.test(smsBody),
+      "after signing: 'Text' opens Messages to the customer's number with their copy (and its link)", smsBody.replace(/\n/g, " | ").slice(0, 160));
+    check(mail.startsWith("mailto:andrea%40example.com?subject=") && /Rental%20agreement/.test(mail) && await A.locator("#rental-send-pdf").count() === 1,
+      "'Email' opens Mail to the customer's email with the copy; 'Share PDF' sends the full agreement");
     let inv = await savedInvoice(A);
-    check(inv.rental.out === dayOff(-3) && inv.rental.due === dayOff(-1) && inv.rental.deposit === 200 && Boolean(inv.signature) && !inv.rental.returned,
-      "saved on the phone: out date, due-back date, deposit and the drop-off signature", JSON.stringify(inv.rental));
+    check(inv.rental.out === dayOff(-3) && inv.rental.outTime === "09:30" && inv.rental.due === dayOff(-1) && inv.rental.dueTime === "17:00" && inv.rental.deposit === 200 && Boolean(inv.signature) && !inv.rental.returned
+      && inv.rental.phone === "876 555 0142" && inv.rental.email === "andrea@example.com" && inv.rental.lateFee === 30 && /returned clean/.test(inv.rental.terms) && Boolean(inv.rental.agreedAt)
+      && inv.rental.items.find((x) => x.name === "Folding chair").condition === "Fair" && inv.rental.items.find((x) => x.name === "Tent 20x20").photo?.startsWith("data:image/jpeg"),
+      "saved on the phone: the whole agreement (contact, times, deposit, late fee, terms agreed, conditions, photo) and the signature");
+    const outPng = await A.evaluate(async () => { const db = await import("/js/db.js"); const L = await import("/js/letter.js"); const c = await L.renderLetterCanvas(await db.invoices.get(await db.settings.get("currentId"))); return c.toDataURL("image/png"); });
+    fs.writeFileSync(path.join(OUT, "rental-2b-agreement-pdf.png"), Buffer.from(outPng.split(",")[1], "base64"));
     await A.screenshot({ path: path.join(OUT, "rental-2-out.png"), fullPage: true });
 
-    // A second rental, due in 3 days (not overdue).
+    // A second rental, due in 3 days (not overdue), with an ID photo this time.
     await A.click("#new-btn");
     await A.waitForTimeout(400);
     check(await A.locator("dialog.pay[open]").count() === 0, "'New invoice' after a drop-off doesn't ask for payment (that comes at pickup)");
-    await A.fill("#store", "Rohan Bailey");
-    await A.fill("#rental-due", dayOff(3)); await A.locator("#rental-due").dispatchEvent("change");
-    await row(A, "Table").locator(".prod-check").click(); await row(A, "Table").locator(".qty-input").fill("6");
-    await A.waitForTimeout(800);
+    await fillAgreement(A, { name: "Rohan Bailey", due: dayOff(3), items: [["Table", 6]] });
+    await A.locator("#rental-id-file").setInputFiles(await photoFile(A, "#c9b48a"));
+    await A.waitForSelector(".rental-id-img");
+    await A.check("#agreement-agree");
+    await A.waitForTimeout(300);
     await signOn(A, "#sign-canvas");
     await A.waitForTimeout(1200);
+    check(Boolean((await savedInvoice(A)).rental.idPhoto), "the ID photo is kept with the agreement when one is taken");
 
     // ── Owner dashboard: what's out now and due back, overdue in red ──────────────────────────────────────────────
-    await openDashboard(A, true);
+    await openDashboard(A, false);
+    if (await A.locator("#dash-tab-overview").count()) await A.click("#dash-tab-overview");
     await A.waitForSelector("#rental-board");
     const board = (await A.textContent("#rental-board")).replace(/\s+/g, " ");
     const rowsTxt = await A.locator(".rental-board-row").allTextContents();
     check(/2 rentals out now · 1 overdue/.test(board), "owner dashboard: 'Rentals out now' — 2 out, 1 overdue", board.slice(0, 120));
     check(rowsTxt.length === 2 && /Andrea Campbell/.test(rowsTxt[0]) && /Overdue 1 day/.test(rowsTxt[0]) && /Rohan Bailey/.test(rowsTxt[1]) && /Due back in 3 days/.test(rowsTxt[1]),
       "overdue first, then by due-back date", rowsTxt.map((t) => t.replace(/\s+/g, " ").slice(0, 70)).join(" | "));
+    const gapOk = await A.evaluate(() => { const r = document.querySelector(".rental-board-row"); const a = r.querySelector(".dash-row-store").getBoundingClientRect(), b = r.querySelector(".dash-row-meta").getBoundingClientRect(); return { sep: b.top - a.bottom, text: r.textContent }; });
+    check(gapOk.sep >= 2 && /Andrea Campbell No\. 0001/.test(gapOk.text), "the customer's name and the invoice number are apart (own lines, with a space)", JSON.stringify({ sep: Math.round(gapOk.sep), text: gapOk.text.slice(0, 40) }));
     const red = await A.evaluate(() => getComputedStyle(document.querySelector(".rental-board-row.is-overdue .rental-due-chip")).backgroundColor);
     check(red === "rgb(179, 38, 30)", "the overdue one is in red", red);
     await A.screenshot({ path: path.join(OUT, "rental-3-dashboard.png"), fullPage: true });
@@ -176,26 +253,30 @@ const savedInvoice = (page) => page.evaluate(async () => { const db = await impo
     await A.waitForSelector("#rental-pickup-btn");
     check((await A.inputValue("#store")) === "Andrea Campbell", "tapping it opens that rental");
 
-    // ── Pickup ──────────────────────────────────────────────────────────────────────────────────────────────────
+    // ── Return check ────────────────────────────────────────────────────────────────────────────────────────────
     await A.click("#rental-pickup-btn");
     await A.waitForSelector("dialog.rental-sheet[open]");
     const item = (n) => A.locator(".pickup-item", { hasText: n });
-    check(await A.locator(".pickup-item").count() === 3 && (await item("Folding chair").locator(".pickup-back").inputValue()) === "50", "pickup lists each rented item, all ticked as back to start");
-    check(/1 day late/.test(await A.textContent("#pickup-late")), "it knows it's 1 day late");
+    check(await A.locator(".pickup-item").count() === 3 && (await item("Folding chair").locator(".pickup-back").inputValue()) === "50" && /went out Fair/.test(await item("Folding chair").textContent()),
+      "return check lists each item, all back to start, with how it went out");
+    check(/1 day late/.test(await A.textContent("#pickup-late")) && Number(await A.inputValue("#pickup-late-fee")) === 30, "it knows it's 1 day late, at the agreed $30 a day");
     await item("Folding chair").locator(".pickup-back").fill("47");
     await item("Folding chair").locator(".pickup-damaged").fill("2");
     await item("Folding chair").locator(".pickup-note").fill("2 chairs with bent legs");
-    await item("Table").locator(".pickup-all").uncheck(); // one table didn't come back, and it has no cost saved yet
+    await item("Folding chair").locator(".pickup-cond").selectOption("Damaged");
+    await item("Tent 20x20").locator(".pickup-charge-in").fill("15");
+    await item("Tent 20x20").locator(".pickup-charge-why").fill("cleaning");
+    await item("Table").locator(".pickup-all").uncheck(); // one table didn't come back, and it has no cost if lost yet
     await A.waitForTimeout(200);
-    check(/Type the cost if lost for Table/.test(await A.textContent("#pickup-why")) && await A.locator("#pickup-finish").isDisabled(), "a missing item with no cost saved: it asks for the cost first");
+    check(/Type the cost if lost for Table/.test(await A.textContent("#pickup-why")) && await A.locator("#pickup-finish").isDisabled(), "a missing item with no cost if lost: it asks for the cost first");
     await item("Table").locator(".pickup-cost").fill("80");
     await A.waitForTimeout(200);
     const charges = (await A.locator(".pickup-charge").allTextContents()).map((t) => t.replace(/\s+/g, " "));
-    // 3 chairs × $25 = $75 · 2 damaged × 50% of $25 = $25 · 1 table × $80 = $80 · 1 day late × one day's rent ($420 / 2 days = $210)
-    check(charges.join(" | ") === "Missing: Folding chair × 3$75.00 | Missing: Table$80.00 | Damaged: Folding chair × 2$25.00 | Late return: 1 day$210.00",
-      "charges added automatically: missing chairs, missing table, damaged chairs, 1 day late (one day's rent)", charges.join(" | "));
+    // 3 chairs × $25 = $75 · 1 table × $80 · 2 damaged chairs × their $25 cost if lost = $50 · tent cleaning $15 · 1 day × $30
+    check(charges.join(" | ") === "Missing: Folding chair × 3$75.00 | Missing: Table$80.00 | Damaged: Folding chair × 2$50.00 | Charge: Tent 20x20 (cleaning)$15.00 | Late return: 1 day$30.00",
+      "charges: missing and damaged items at their cost if lost, staff's own charge, late fee from Settings", charges.join(" | "));
     const sum = (await A.textContent("#pickup-sum")).replace(/\s+/g, " ");
-    check(/Rent\$420\.00/.test(sum) && /Charges\$390\.00/.test(sum) && /Deposit paid-\$200\.00/.test(sum) && /Balance due\$610\.00/.test(sum), "rent $420 + charges $390 − deposit $200 = balance due $610", sum);
+    check(/Rent\$420\.00/.test(sum) && /Charges\$250\.00/.test(sum) && /Deposit paid-\$200\.00/.test(sum) && /Balance due\$470\.00/.test(sum), "rent $420 + charges $250 − deposit $200 = balance due $470", sum);
     check(/The customer signs below/.test(await A.textContent("#pickup-why")), "the customer must sign again at pickup");
     await A.fill("#pickup-signer", "Andrea Campbell");
     await signOn(A, "#pickup-canvas");
@@ -208,11 +289,14 @@ const savedInvoice = (page) => page.evaluate(async () => { const db = await impo
     const names = inv.items.map((it) => it.name);
     check(inv.rental.returned && inv.rental.pickupSignature?.startsWith("data:image/png") && inv.rental.pickupName === "Andrea Campbell" && inv.rental.lateDays === 1 && Boolean(inv.signature),
       "saved: returned, both signatures (drop-off and pickup), 1 day late");
-    check(names.includes("Missing: Folding chair") && names.includes("Damaged: Folding chair") && names.includes("Late return: 1 day") && inv.total === 810,
-      "the charges are on the invoice as lines; total $810.00", `${names.join(", ")} · $${inv.total}`);
-    check(inv.rental.check.find((c) => c.name === "Folding chair").note === "2 chairs with bent legs", "the note about the damaged items is kept");
+    check(names.includes("Missing: Folding chair") && names.includes("Damaged: Folding chair") && names.includes("Charge: Tent 20x20 (cleaning)") && names.includes("Late return: 1 day") && inv.total === 670,
+      "the charges are on the invoice as lines; total $670.00", `${names.join(", ")} · $${inv.total}`);
+    const chairBack = inv.rental.check.find((c) => c.name === "Folding chair");
+    check(chairBack.note === "2 chairs with bent legs" && chairBack.condition === "Damaged", "the return check keeps each item's condition back and the note");
     const rowsNow = (await A.textContent("#rental-rows")).replace(/\s+/g, " ");
-    check((await A.textContent("#grand-amount")).trim() === "$810.00" && /Deposit paid-\$200\.00/.test(rowsNow) && /Balance due\$610\.00/.test(rowsNow), "invoice screen: total $810.00, deposit −$200.00, balance due $610.00", rowsNow);
+    check((await A.textContent("#grand-amount")).trim() === "$670.00" && /Deposit paid-\$200\.00/.test(rowsNow) && /Balance due\$470\.00/.test(rowsNow), "invoice screen: total $670.00, deposit −$200.00, balance due $470.00", rowsNow);
+    const fsms = decodeURIComponent((await A.getAttribute("#rental-send-final #rental-send-sms", "href")).split("body=")[1] || "");
+    check(/final rental invoice/.test(fsms) && /balance due \$470\.00/.test(fsms), "after the return signature: text or email the customer their final invoice", fsms.replace(/\n/g, " | ").slice(0, 140));
     const remembered = await A.evaluate(async () => (await (await import("/js/db.js")).products.all()).find((p) => p.name === "Table").replace);
     check(remembered === 80, "the table's cost typed at pickup is remembered for next time");
     await row(A, "Tent 20x20").locator(".prod-check").click();
@@ -220,7 +304,7 @@ const savedInvoice = (page) => page.evaluate(async () => { const db = await impo
     check(/This rental is closed/.test(await A.textContent("dialog.sheet[open]")), "after pickup the invoice is locked");
     await A.locator("dialog.sheet[open] button").click();
     const model = await A.evaluate(async () => { const db = await import("/js/db.js"); const r = await import("/js/receipt.js"); return r.receiptModel(await db.invoices.get(await db.settings.get("currentId"))).rental; });
-    check(model.returned && model.balanceLabel === "BALANCE DUE" && model.balanceText === "$610.00" && model.depositText === "$200.00" && /Signed at pickup by Andrea Campbell/.test(model.pickupBy),
+    check(model.returned && model.balanceLabel === "BALANCE DUE" && model.balanceText === "$470.00" && model.depositText === "$200.00" && /Signed at pickup by Andrea Campbell/.test(model.pickupBy),
       "receipt / PDF: deposit, balance due and 'Signed at pickup by …'", JSON.stringify({ ...model, pickupSignature: model.pickupSignature ? "…" : null }).slice(0, 160));
     const [pdf] = await Promise.all([A.waitForEvent("download"), A.click("#rental-final-pdf")]);
     const pdfBytes = fs.readFileSync(await pdf.path());
@@ -228,15 +312,19 @@ const savedInvoice = (page) => page.evaluate(async () => { const db = await impo
     const png = await A.evaluate(async () => { const db = await import("/js/db.js"); const L = await import("/js/letter.js"); const c = await L.renderLetterCanvas(await db.invoices.get(await db.settings.get("currentId"))); return c.toDataURL("image/png"); });
     fs.writeFileSync(path.join(OUT, "rental-5-final-invoice.png"), Buffer.from(png.split(",")[1], "base64"));
     check(png.length > 50000, "the final invoice page draws (saved as tests/output/rental-5-final-invoice.png)");
+    const pm = await A.evaluate(async () => { const db = await import("/js/db.js"); const r = await import("/js/receipt.js"); const m = r.receiptModel(await db.invoices.get(await db.settings.get("currentId"))).rental; return { phone: m.phone, email: m.email, fee: m.lateFeeText, agreed: m.agreedText, terms: m.terms, items: m.items.map((i) => [i.name, i.lostText, i.condition, Boolean(i.photo)]), check: m.check, id: Boolean(m.idPhoto) }; });
+    check(pm.phone === "876 555 0142" && pm.email === "andrea@example.com" && pm.fee === "$30.00 per day" && /I agree/.test(pm.agreed) && /returned clean/.test(pm.terms)
+      && JSON.stringify(pm.items[0]) === JSON.stringify(["Folding chair", "$25.00", "Fair: a few scuffs", false]) && pm.items[1][3] === true && /Condition back|Damaged/.test(JSON.stringify(pm.check)),
+      "the PDF has everything: contact, items with cost if lost and condition (and photo), late fee, terms agreed, return check", JSON.stringify(pm).slice(0, 200));
     const link = await A.evaluate(async () => { const db = await import("/js/db.js"); const c = await import("/js/codec.js"); return c.invoiceToUrl(await db.invoices.get(await db.settings.get("currentId"))); });
     const V = await (await browser.newContext({ ...PHONE })).newPage();
     await V.goto(link);
     const vt = (await V.textContent("body")).replace(/\s+/g, " ");
-    check(/Rented to/.test(vt) && /Deposit paid-\$200\.00/.test(vt) && /Balance due\$610\.00/.test(vt), "the customer's QR page shows the deposit taken off and the balance due", vt.slice(vt.indexOf("Rented"), vt.indexOf("Rented") + 60));
+    check(/Rented to/.test(vt) && /Deposit paid-\$200\.00/.test(vt) && /Balance due\$470\.00/.test(vt), "the customer's QR page shows the deposit taken off and the balance due", vt.slice(vt.indexOf("Rented"), vt.indexOf("Rented") + 60));
     await V.close();
     await A.click("#finish-btn");
     await A.waitForSelector("dialog.pay[open]");
-    check(/\$610\.00/.test(await A.textContent("dialog.pay .pay-total")), "the payment page asks for the balance ($610.00), not the whole total");
+    check(/\$470\.00/.test(await A.textContent("dialog.pay .pay-total")), "the payment page asks for the balance ($470.00), not the whole total");
     await A.click("dialog.pay .pay-option[data-choice='cash']");
     await A.waitForTimeout(500);
 
@@ -329,19 +417,16 @@ const savedInvoice = (page) => page.evaluate(async () => { const db = await impo
     await chooseType(R, "rentals");
     await R.fill("#setup-rep", "Dana Reid");
     await setUp(R, { ...RENTALS, name: "Coast Rentals" });
-    await R.fill("#store", "Beach Wedding");
-    await R.fill("#rental-due", dayOff(-2)); await R.locator("#rental-due").dispatchEvent("change");
-    await R.fill("#rental-out", dayOff(-4)); await R.locator("#rental-out").dispatchEvent("change");
-    await R.fill("#rental-deposit", "100");
-    await row(R, "Folding chair").locator(".prod-check").click(); await row(R, "Folding chair").locator(".qty-input").fill("80");
-    await R.waitForTimeout(900);
+    await fillAgreement(R, { name: "Beach Wedding", out: dayOff(-4), due: dayOff(-2), deposit: "100", items: [["Folding chair", 80]] });
+    await R.check("#agreement-agree");
+    await R.waitForTimeout(400);
     await signOn(R, "#sign-canvas");
     await R.waitForTimeout(1500);
     await R.evaluate(() => window.__teamSync?.());
     await R.evaluate(() => window.__teamSync?.());
     const bd = await (await fetch(`${BASE}/api/boss/data`, { headers: { Authorization: `Bearer ${bt}` } })).json();
     const synced = bd.invoices.find((x) => x.store === "Beach Wedding");
-    check(bd.businessType === "rentals" && synced?.rental?.deposit === 100 && synced.rental.due === dayOff(-2) && !JSON.stringify(synced).includes("data:image"),
+    check(bd.businessType === "rentals" && synced?.rental?.deposit === 100 && synced.rental.due === dayOff(-2) && !JSON.stringify(synced).includes("data:image") && synced.rental.agreed === true && synced.rental.phone === "876 555 0100",
       "the rep's rental reaches the boss (dates and deposit, never a signature picture)", JSON.stringify(synced?.rental || null).slice(0, 120));
     const B = await (await browser.newContext({ ...PHONE })).newPage();
     watch(B, "boss");

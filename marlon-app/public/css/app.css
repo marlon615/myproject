@@ -683,3 +683,37 @@ dialog.pro-sheet::backdrop { background: rgba(10, 12, 9, .55); }
 .rental-due-chip { flex: none; padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 750; background: var(--bg); color: var(--ink-2); white-space: nowrap; }
 .rental-due-chip.is-overdue { background: var(--danger); color: #fff; }
 .rental-board-row.is-overdue .dash-row-store { color: var(--danger); }
+
+/* Rental agreement */
+.rental-sub { margin: 4px 0 0; font-size: 13px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); }
+.rental-optional { margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--bg); font-size: 11px; letter-spacing: .04em; color: var(--muted); }
+.rental-id-box, .ag-photo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rental-id-img { width: 120px; height: 80px; object-fit: cover; border-radius: var(--radius-sm); border: 1px solid var(--line); }
+.ag-photo-img { width: 72px; height: 54px; object-fit: cover; border-radius: var(--radius-sm); border: 1px solid var(--line); }
+.rental-late-fee { margin: 0; font-size: 14px; color: var(--ink-2); font-weight: 600; }
+.agreement-card { padding: 14px; display: grid; gap: 12px; }
+.agreement-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.ag-item { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper-2, var(--paper)); }
+.ag-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin: 0; }
+.ag-fields, .pickup-cond-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ag-mini { display: grid; gap: 4px; font-size: .78rem; font-weight: 700; color: var(--ink-2); min-width: 0; }
+.ag-mini select, .ag-mini input { min-width: 0; width: 100%; }
+.ag-empty { color: var(--muted); }
+.agreement-summary { display: grid; gap: 4px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--bg); }
+.agreement-summary p { display: flex; justify-content: space-between; gap: 12px; margin: 0; font-size: 15px; }
+.agreement-terms ol { margin: 4px 0 0; padding-left: 20px; display: grid; gap: 4px; font-size: 14.5px; line-height: 1.4; }
+.agreement-terms-title { margin: 0; font-weight: 800; }
+.agreement-agree { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1.5px solid var(--line-strong); border-radius: var(--radius); font-weight: 750; }
+.agreement-agree input { width: 24px; height: 24px; accent-color: var(--brand); flex: none; }
+.agreement-missing { margin: 0; font-size: 14px; color: var(--danger); font-weight: 650; }
+.agreement-missing.is-ready { color: var(--brand); }
+.agreement-missing:empty { display: none; }
+.sign-card.is-locked .sign-pad { opacity: .45; border-style: dashed; }
+.rental-send { display: grid; gap: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+.rental-send-btns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.rental-send-btns .btn { justify-content: center; text-decoration: none; }
+.pickup-charge-why { width: 100%; }
+#dashboard .dash-row.rental-board-btn { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "store chip" "meta chip"; row-gap: 6px; }
+#dashboard .dash-row.rental-board-btn .rental-due-chip { grid-area: chip; align-self: center; }
+.ag-cond, .pickup-cond { min-height: 46px; font-size: 16px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--paper); color: var(--ink); padding: 0 10px; }
+.card.fields input[type="time"] { min-width: 0; }

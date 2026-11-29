@@ -28,10 +28,10 @@ const check = (ok, name, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  
   const check1 = [{ productId: "chair", name: "Folding chair", qty: 50, back: 47, damaged: 2 }, { productId: "tent", name: "Tent 20x20", qty: 1, back: 1, damaged: 0 }];
   const ch = R.autoCharges(inv, check1, "2026-12-01", { chair: 25, tent: 1500 }, {});
   check(ch.missing.length === 1 && ch.missing[0].qty === 3 && ch.missing[0].total === 75, "3 chairs missing × $25 cost if lost = $75", JSON.stringify(ch.missing));
-  check(ch.damaged.length === 1 && ch.damaged[0].qty === 2 && ch.damaged[0].each === 12.5 && ch.damaged[0].total === 25, "2 damaged chairs at 50% of $25 = $25", JSON.stringify(ch.damaged));
+  check(ch.damaged.length === 1 && ch.damaged[0].qty === 2 && ch.damaged[0].each === 25 && ch.damaged[0].total === 50, "2 damaged chairs at their $25 cost if lost = $50 (as the terms say)", JSON.stringify(ch.damaged));
   check(ch.late.days === 2 && ch.late.each === 200 && ch.late.total === 400, "2 days late × one day's rent ($400 rent over 2 days = $200 a day) = $400", JSON.stringify(ch.late));
-  const fixedFee = R.autoCharges(inv, check1, "2026-12-01", { chair: 25 }, { lateFee: 35, damagePct: 100 });
-  check(fixedFee.late.total === 70 && fixedFee.damaged[0].each === 25, "a set late fee ($35/day) and damage % (100%) are used when the business sets them");
+  const fixedFee = R.autoCharges(inv, check1, "2026-12-01", { chair: 25 }, { lateFee: 35, damagePct: 50 });
+  check(fixedFee.late.total === 70 && fixedFee.damaged[0].each === 12.5, "a set late fee ($35/day) and damage % (50%) are used when the business sets them");
   const noCost = R.autoCharges(inv, check1, "2026-11-29", {}, {});
   check(noCost.missing[0].needsCost && noCost.late.days === 0 && noCost.late.total === 0, "no cost if lost saved: flagged so the pickup asks for it; back on time: no late charge");
 
@@ -40,8 +40,18 @@ const check = (ok, name, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  
     "charges become invoice lines (Missing, Damaged, Late return), marked as charges", lines.map((l) => l.name).join(" | "));
   const fin = U.withTotals({ ...inv, items: [...inv.items, ...lines], rental: { ...inv.rental, returned: true } });
   const m = R.rentalMoney(fin);
-  check(fin.total === 900 && m.rent === 400 && m.charges === 500 && m.deposit === 200 && m.balance === 700 && m.refund === 0,
-    "final invoice: rent $400 + charges $500 = $900, deposit −$200 → balance due $700", JSON.stringify(m));
+  check(fin.total === 925 && m.rent === 400 && m.charges === 525 && m.deposit === 200 && m.balance === 725 && m.refund === 0,
+    "final invoice: rent $400 + charges $525 = $925, deposit −$200 → balance due $725", JSON.stringify(m));
+  const withExtra = R.autoCharges(inv, [{ ...check1[1], extra: "15", extraWhy: "cleaning" }], "2026-11-29", {}, {});
+  check(withExtra.extra[0].total === 15 && R.chargeItems(withExtra)[0].name === "Charge: Tent 20x20 (cleaning)", "staff can add their own charge for an item at the return check");
+
+  // The agreement: what must be filled in before the customer signs (never the ID photo).
+  const full = { store: "Andrea Campbell", address: "12 Hope Road", items: inv.items, rental: { out: "2026-11-27", outTime: "09:00", due: "2026-11-29", dueTime: "17:00", deposit: 0, phone: "876 555 0142", email: "a@example.com", agreedAt: "2026-11-27T09:00:00Z" } };
+  check(R.agreementMissing(full).length === 0, "a complete agreement (deposit 0, no ID photo) is ready to sign", R.agreementMissing(full).join(", "));
+  const gaps = R.agreementMissing({ ...full, address: "", rental: { ...full.rental, email: "nope", agreedAt: null, dueTime: "" } });
+  check(gaps.join("|") === "email|address|due date and time|the customer ticking “I agree” to the terms", "missing parts are listed: bad email, address, due time, I agree", gaps.join(", "));
+  check(R.agreementMissing({ ...full, rental: { ...full.rental, due: "2026-11-27", dueTime: "08:00" } }).includes("a due time after the out time"), "the due time must be after the out time");
+  check(/cost-if-lost amount/.test(R.DEFAULT_TERMS) && /Late fees apply/.test(R.DEFAULT_TERMS) && /deposit can be kept against any charges/.test(R.DEFAULT_TERMS), "the standard terms cover cost-if-lost, late fees and keeping the deposit");
   const easy = R.rentalMoney(U.withTotals({ ...inv, items: [{ productId: "chair", name: "Folding chair", qty: 50, price: 2 }], rental: { ...inv.rental, deposit: 150, returned: true } }));
   check(easy.balance === 0 && easy.refund === 50, "everything back on time with a bigger deposit: $50 to refund, nothing due", JSON.stringify(easy));
 

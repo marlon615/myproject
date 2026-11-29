@@ -335,8 +335,10 @@ export function buildEscPos(model, { paper = 58, signatureRaster = null, qrRaste
   if (model.store) for (const l of wrap(`${model.rental ? "Customer" : "Store"}: ${model.store}`)) line(l);
   if (model.address) for (const l of wrap(model.address)) line(l);
   if (model.rental) {
-    if (model.rental.outText) lr("Out", model.rental.outText);
-    if (model.rental.dueText) lr("Due back", model.rental.dueText);
+    if (model.rental.phone) for (const l of wrap(`Tel: ${model.rental.phone}`)) line(l);
+    if (model.rental.email) for (const l of wrap(model.rental.email)) line(l);
+    if (model.rental.outWhen) lr("Out", model.rental.outWhen);
+    if (model.rental.dueWhen) lr("Due back", model.rental.dueWhen);
     if (model.rental.returned) for (const l of wrap(model.rental.returnText)) line(l);
   }
   rule();
@@ -359,6 +361,15 @@ export function buildEscPos(model, { paper = 58, signatureRaster = null, qrRaste
     if (model.rental.deposit > 0) lr("Deposit paid", `-${model.rental.depositText}`);
     bold(true); lr(model.rental.balanceLabel, model.rental.balanceText); bold(false);
   } else if (model.rental?.deposit > 0) { lr("Deposit held", model.rental.depositText); line("Taken off the final invoice at pickup"); }
+  if (model.rental) {
+    rule();
+    line("Rental agreement");
+    for (const it of model.rental.items) { for (const l of wrap(it.name)) line(l); for (const l of wrap(`  If lost ${it.lostText}, out: ${it.condition}`)) line(l); }
+    lr("Late fee", model.rental.lateFeeText || "1 day's rent/day");
+    if (model.rental.terms) for (const [i, t] of model.rental.terms.split("\n").filter(Boolean).entries()) for (const l of wrap(`${i + 1}. ${t}`)) line(l);
+    if (model.rental.agreedText) for (const l of wrap("[x] Customer agreed to the terms")) line(l);
+    if (model.rental.returned) for (const c of model.rental.check) for (const l of wrap(`Back: ${c.name}: ${c.text}${c.condition ? ` (${c.condition})` : ""}`)) line(l);
+  }
   line();
   line("Customer signature:");
   if (signatureRaster) { align(1); raster(signatureRaster); align(0); }

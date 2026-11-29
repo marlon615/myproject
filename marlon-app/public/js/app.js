@@ -125,7 +125,8 @@ async function start() {
   state.products = await products.all();
   pad = new SignaturePad(el.signCanvas, { onChange: onSigned, baseArea: signatureArea });
   thanks = new SignThanks({ pad: el.signPad, canvas: el.signCanvas, signature: pad, name: () => el.store.value, onChange: () => renderSignState() });
-  rental = setupRental({ state, types, changed: () => changed(), draft: () => draft(), savePickup, sharePdf: (btn) => output(btn, shareInvoicePdf), refresh: () => renderSignState() });
+  rental = setupRental({ state, types, changed: () => changed(), draft: () => draft(), savePickup, sharePdf: (btn) => output(btn, shareInvoicePdf), refresh: () => renderSignState(),
+    products: () => state.products, allowChange: () => allowChange(), gate: (missing) => applyGate(missing) });
   // The maker switched the second business type on or off: the Delivery / Rental switch appears or goes.
   document.addEventListener("license:types", (e) => { Object.assign(types, typesFrom(e.detail)); rental.render(); });
   // The first check may have brought news (e.g. the add-on) before this listener existed: read what the phone knows now.
@@ -614,6 +615,16 @@ function renderSignState() {
   }
   rental?.renderPickup();
   rental?.applyLabels();
+  applyGate(rental?.missing() || []);
+}
+
+/** Rentals: the signature box stays locked until the rental agreement above it is complete (the ID photo is optional). */
+function applyGate(missing) {
+  const locked = Boolean(state.inv.rental && !state.inv.signature && missing.length);
+  el.signCard.classList.toggle("is-locked", locked);
+  pad?.setDisabled(locked || remoteLocked());
+  if (locked) el.signTip.textContent = "Fill in the rental agreement above first. The signature box opens when it's complete.";
+  else if (state.inv.rental && !state.inv.signature) el.signTip.textContent = "Ask the customer to sign here at drop-off.";
 }
 
 /** On a signed invoice, any change first asks; yes clears the signature. */
