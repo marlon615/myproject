@@ -324,7 +324,7 @@ const markPaid = (page, store) => page.evaluate(async (s) => {
     }
     S.once("dialog", (d) => d.accept());
     await S.click(".gate-switch");
-    await S.waitForSelector("#setup-rep", { timeout: 10000 });
+    await chooseType(S);
     check(await S.inputValue("#setup-name") === "Big Team Ltd" && await S.getAttribute("#setup-name", "readonly") !== null && await S.locator(".prod-row").count() === 0,
       "after switching: it opens as a rep of the team (company filled in and locked), with Test Company's products gone");
     await S.fill("#setup-rep", "Carla Reid");

@@ -13,7 +13,7 @@
 const { spawn, spawnSync } = require("child_process");
 const fs = require("fs"), os = require("os"), path = require("path"), crypto = require("crypto");
 const { chromium } = require("playwright");
-const { setUp, BUSINESS } = require("./fixture.cjs");
+const { setUp, BUSINESS, chooseType } = require("./fixture.cjs");
 
 const PORT = 8821, BASE = `http://localhost:${PORT}`;
 const APP = path.join(__dirname, ".."), OUT = path.join(__dirname, "output");
@@ -93,7 +93,7 @@ const recheck = async (page) => { await page.reload(); await page.waitForFunctio
     check(await S.locator("#terms-agree-marlon").count() === 0 && await S.locator("#pro-bar:not([hidden])").count() === 0, "it isn't asked again, and with no Pro there's no Pro bar");
     // A second phone of the same business: already agreed for the business, so not asked.
     const S2 = await (await browser.newContext({ ...PHONE })).newPage(); watch(S2, "solo phone 2");
-    await S2.goto(soloLink); await S2.waitForSelector("#setup-name, #terms-agree-marlon");
+    await S2.goto(soloLink); await S2.waitForSelector("#setup-name, #setup-choose, #terms-agree-marlon");
     check(await S2.locator("#terms-agree-marlon").count() === 0, "the business's second phone isn't asked again (the business already agreed)");
 
     // ── Pro switched on: the Pro terms, before any Pro feature ─────────────────────────────────────────────────
@@ -144,7 +144,7 @@ const recheck = async (page) => { await page.reload(); await page.waitForFunctio
     await OF.waitForFunction(() => !document.querySelector(".terms-loading"));
     await octx.setOffline(true);
     await agree(OF, "marlon");
-    await OF.waitForSelector("#setup-name");
+    await chooseType(OF);
     check(!(await buyers()).find((x) => x.id === solo3.buyer.id).termsAt && Boolean((await lic(OF)).termsPending), "offline: agreeing opens Marlon and is kept on the phone");
     await octx.setOffline(false);
     await OF.evaluate(() => window.dispatchEvent(new Event("online")));
@@ -156,7 +156,7 @@ const recheck = async (page) => { await page.reload(); await page.waitForFunctio
     const team = (await (await post("/api/console/buyers", { name: "Sample Team (test)", devices: 2, amount: 158, kind: "team" }, token)).json());
     const R = await (await browser.newContext({ ...PHONE })).newPage(); watch(R, "rep");
     await R.goto(team.repLinks[0]);
-    await R.waitForSelector("#terms-wait, #setup-name");
+    await R.waitForSelector("#terms-wait, #setup-name, #setup-choose");
     check(await R.locator("#terms-wait").count() === 1 && await R.locator("#setup-name").isVisible().catch(() => false) === false && /boss needs to accept the Marlon terms/.test(await R.textContent("#terms-wait")),
       "a team rep's phone is blocked, “Waiting for your boss”, until the company's boss accepts the Marlon terms");
     await R.click("#terms-wait-check");
@@ -174,7 +174,7 @@ const recheck = async (page) => { await page.reload(); await page.waitForFunctio
     await B.waitForSelector("#boss-reps");
     check(Boolean((await buyers()).find((x) => x.id === team.buyer.id).termsAt), "the boss agreeing saves the company's date");
     await R.click("#terms-wait-check");
-    await R.waitForSelector("#setup-rep", { timeout: 8000 });
+    await chooseType(R);
     check(true, "once the boss has agreed, the rep's phone opens (setup)");
     await R.fill("#setup-rep", "Sample Rep");
     await setUp(R, { ...BUSINESS, name: "Sample Team (test)" });

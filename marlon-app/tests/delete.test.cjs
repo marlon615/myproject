@@ -9,7 +9,7 @@
 const { spawn, spawnSync } = require("child_process");
 const fs = require("fs"), os = require("os"), path = require("path");
 const { chromium } = require("playwright");
-const { setUp, acceptBossTerms } = require("./fixture.cjs");
+const { setUp, acceptBossTerms, chooseType } = require("./fixture.cjs");
 
 const PORT = 8805, BASE = `http://localhost:${PORT}`;
 const APP = path.join(__dirname, ".."), OUT = path.join(__dirname, "output");
@@ -58,7 +58,7 @@ function startWorker(stateDir) {
     await B.goto(team.bossLink);
     await B.fill("#boss-pass", "boss-secret-1"); await B.fill("#boss-pass2", "boss-secret-1"); await B.click("button[type=submit]");
     await acceptBossTerms(B);
-    await R.goto(team.repLinks[0]); await R.waitForSelector("#setup-rep"); await R.fill("#setup-rep", "Andre");
+    await R.goto(team.repLinks[0]); await chooseType(R); await R.fill("#setup-rep", "Andre");
     await setUp(R, { name: "Test Team", address: "", phone: "", products: [{ name: "Mango Juice", price: "250", unit: "each" }] });
     await R.fill("#store", "Bay Market");
     await R.locator(".prod-row", { hasText: "Mango Juice" }).first().locator(".prod-check").click();
