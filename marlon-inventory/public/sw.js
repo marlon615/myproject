@@ -1,6 +1,6 @@
 /* Marlon Inventory offline: the app's files are kept on the phone, so it opens and works with no signal.
    /api/ always goes to the network (changes are saved in the app's own storage and sent by sync.js). */
-const VERSION = "c297f04e7cbe";
+const VERSION = "6631d040e817";
 const CACHE = `marlon-inv-${VERSION}`;
 const PRECACHE = [
   "/",
@@ -10,6 +10,10 @@ const PRECACHE = [
   "/js/db.js",
   "/js/sync.js",
   "/js/scan.js",
+  "/js/ui.js",
+  "/js/screens.js",
+  "/js/files.js",
+  "/js/pdf.js",
   "/vendor/zxing.min.js",
   "/icons/icon.svg",
   "/icons/icon-192.png",

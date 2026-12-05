@@ -1,4 +1,4 @@
-/** The Maker's Console for Marlon Inventory: create stores, links, paid switch, link switch-off / new link, product import. */
+/** The Maker's Console for Marlon Inventory: create stores, the owner link (switch off / new link), paid switch, product import. */
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const app = $("#app");
@@ -38,20 +38,19 @@ async function load(msg = "") {
   };
   app.querySelectorAll("[data-act]").forEach((b) => (b.onclick = () => act(b)));
 }
-const linkRow = (s, which, label) => {
-  const key = which === "owner" ? s.ownerKey : s.staffKey, off = which === "owner" ? s.ownerOff : s.staffOff;
-  return `<div class="lk${off ? " isoff" : ""}"><div><b>${label}</b>${off ? ' <em>switched off</em>' : ""}<code>${esc(link(key))}</code></div>
-    <div class="btns"><button class="btn small" data-act="copy" data-v="${esc(link(key))}">Copy</button>
-    <button class="btn small ghost" data-act="${which}Off" data-id="${s.id}" data-on="${off ? 0 : 1}">${off ? "Switch on" : "Switch off"}</button>
-    <button class="btn small ghost" data-act="new${which === "owner" ? "Owner" : "Staff"}" data-id="${s.id}">New link</button></div></div>`;
-};
+const CHECKOUTS = { square: "Square", shopify: "Shopify POS", lightspeed: "Lightspeed", loyverse: "Loyverse", clover: "Clover", marlon: "Marlon", api: "API", file: "Sales file" };
+const linkRow = (s) => `<div class="lk${s.ownerOff ? " isoff" : ""}"><div><b>Owner link</b>${s.ownerOff ? ' <em>switched off</em>' : ""}<code>${esc(link(s.ownerKey))}</code></div>
+    <div class="btns"><button class="btn small" data-act="copy" data-v="${esc(link(s.ownerKey))}">Copy</button>
+    <button class="btn small ghost" data-act="ownerOff" data-id="${s.id}" data-on="${s.ownerOff ? 0 : 1}">${s.ownerOff ? "Switch on" : "Switch off"}</button>
+    <button class="btn small ghost" data-act="newOwner" data-id="${s.id}">New link</button></div></div>`;
 const storeCard = (s) => `<section class="store" data-store="${s.id}">
   <div class="sh"><h3>${esc(s.name)}</h3><span class="pill ${s.paid ? "paid" : "unpaid"}">${s.paid ? "Paid" : "Unpaid"}</span></div>
-  <p class="sub">${s.products} products · ${s.units} units in stock · ${s.low} low · ${s.moves} stock moves · created ${day(s.created)} · last used ${day(s.lastActive)}</p>
+  <p class="sub">${s.products.toLocaleString()} products · ${Number(s.units).toLocaleString()} units in stock · ${s.locations} location${s.locations === 1 ? "" : "s"} · checkout: ${esc(CHECKOUTS[s.checkout] || "not set")} · ${s.moves.toLocaleString()} stock moves · created ${day(s.created)} · last used ${day(s.lastActive)}</p>
   <button class="btn small ${s.paid ? "ghost" : "primary"}" data-act="paid" data-id="${s.id}" data-on="${s.paid ? 0 : 1}">${s.paid ? "Mark unpaid" : "Mark paid (US$149)"}</button>
-  ${linkRow(s, "owner", "Owner link")}${linkRow(s, "staff", "Staff link")}
+  ${linkRow(s)}
   <details><summary>Import products</summary>
-    <p class="sub">One product per line: name and count (e.g. "iPhone 13 case black 12"). Prices stay blank; the owner adds them. A name already in the store gets its count set to the new number.</p>
+    <p class="sub">One product per line: name and count (e.g. "iPhone 13 case black 12"). A name already in the store gets its count at that location set to the new number.</p>
+    <input data-loc="${s.id}" placeholder="Location (blank = the main one)" maxlength="80">
     <textarea rows="8" data-imp="${s.id}" placeholder="Samsung A15 charger 20&#10;Screen protector iPhone 14, 35"></textarea>
     <button class="btn small primary" data-act="import" data-id="${s.id}">Load into ${esc(s.name)}</button><p class="msg" data-res="${s.id}"></p>
   </details></section>`;
@@ -61,15 +60,15 @@ async function act(b) {
   try {
     if (a === "copy") { await navigator.clipboard.writeText(b.dataset.v); b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500); return; }
     if (a === "paid") { await call("set", { id, paid: b.dataset.on === "1" }); return load(); }
-    if (a === "ownerOff" || a === "staffOff") { await call("set", { id, [a]: b.dataset.on === "1" }); return load(); }
-    if (a === "newOwner" || a === "newStaff") {
+    if (a === "ownerOff") { await call("set", { id, [a]: b.dataset.on === "1" }); return load(); }
+    if (a === "newOwner") {
       if (!confirm("Make a new link? The old link stops working at once; send the new one to the store.")) return;
       await call("set", { id, [a]: true }); return load("New link made. Copy it and send it to the store.");
     }
     if (a === "import") {
       const text = $(`[data-imp="${id}"]`).value, res = $(`[data-res="${id}"]`);
-      const r = await call("import", { id, text });
-      res.textContent = `Loaded ${r.lines} products: ${r.added} new, ${r.updated} count changed, ${r.same} unchanged. The store now has ${r.store.products} products, ${r.store.units} units.`
+      const r = await call("import", { id, text, location: $(`[data-loc="${id}"]`).value });
+      res.textContent = `Loaded ${r.lines} products into ${r.location}: ${r.added} new, ${r.updated} count changed, ${r.same} unchanged. The store now has ${r.store.products} products, ${r.store.units} units.`
         + (r.noCount.length ? ` No count found (loaded as 0): ${r.noCount.join(", ")}.` : "");
       $(`[data-imp="${id}"]`).value = "";
       setTimeout(() => load(res.textContent), 50);

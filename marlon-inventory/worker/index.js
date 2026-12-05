@@ -1,243 +1,223 @@
 /**
- * Marlon Inventory: a store's stock book. A separate product (its own Worker), built like Marlon Pay.
+ * Marlon Inventory: a full inventory system for stores and chains (its own Worker; it works without Marlon).
+ * It has no checkout of its own: sales come in from the store's checkout and take stock off automatically.
  *
- * One Durable Object (SQLite), InvHub, keeps every store's data; every request is checked against the store's own link,
- * so a store only ever sees its own. Each store has two links:
- *   · the owner link: everything (prices, add/edit items, correct counts, low-stock alerts, history);
- *   · the staff link: the item list, stock in / stock out, the barcode scanner (staff may teach an item its barcode).
- * The maker can switch either link off or replace it with a new one (the old one stops working). A store can only be
- * used once the maker has marked it paid (US$149 one-time); new stores start unpaid.
- *
- *   POST /api/open { key }  → { ok, role: "owner"|"staff", store: { name } } | { ok: false, reason }
- *   POST /api/sync { key, cursor, products: [{ id, ...changed fields }], moves: [{ id, productId, delta, kind, who, at }] }
- *        → { ok, stored: { products, moves }, rejected: { products, moves }, cursor, more, changes: { products, moves } }
- *        Counts only ever change through moves (stock in, stock out, the owner's count corrections, imports), each
- *        applied once by its id, so phones that were offline add up correctly when they come back.
- *
- *   POST /api/console/<action> { ck, ... }   the Maker's Console (page at /console), checked against CONSOLE_KEY.
+ * Owner (one owner link per store, the boss):
+ *   POST /api/open    { key }                      → { ok, store }
+ *   POST /api/sync    { key, cursor, ops }         → { ok, done, failed, cursor, more, changes, settings }   (works offline: ops queue on the phone)
+ *   POST /api/history { key, item?, loc?, source?, before? } → 100 stock changes at a time, newest first
+ *   POST /api/report  { key, from, to, loc?, idleDays? }     → money report
+ *   POST /api/conn    { key, newApiKey?, secrets? }          → checkout connection details (keys are kept encrypted)
+ * Checkouts (with the store's API key):
+ *   POST /api/v1/sales  Authorization: Bearer <API key>   { id, type?, location?, at?, lines: [{ sku|barcode|name, quantity, price? }] }
+ *   POST /hook/<shopify|square|lightspeed|loyverse|clover|marlon>/<API key>   each POS's own webhook
+ * Maker's Console: page /console, API /api/console/<action> { ck } (CONSOLE_KEY secret).
  */
-import { DurableObject } from "cloudflare:workers";
 import { FILES, RULES } from "./assets.generated.js";
 import { parseList } from "./parse.mjs";
+import { fromApi, fromCloverOrder, fromFile, fromLightspeed, fromLoyverse, fromMarlon, fromShopify, fromSquareOrder } from "./pos.mjs";
+
+export { InvHub } from "./hub.js";
 
 const PRICE_USD = 149;
-const hex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
-const randomHex = (n) => hex(crypto.getRandomValues(new Uint8Array(n)));
 const hex32 = (v) => (typeof v === "string" && /^[0-9a-f]{32}$/.test(v) ? v : null);
 const oid = (v) => (typeof v === "string" && /^[A-Za-z0-9_-]{4,64}$/.test(v) ? v : null);
-const ISO = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/;
 const txt = (v, n) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
-const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
-const intOrNull = (v, max) => (v === null || v === "" ? null : Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= max ? Number(v) : undefined);
-
-export class InvHub extends DurableObject {
-  constructor(ctx, env) {
-    super(ctx, env);
-    this.sql = ctx.storage.sql;
-    this.sql.exec(`CREATE TABLE IF NOT EXISTS stores (id TEXT PRIMARY KEY, name TEXT NOT NULL, owner_key TEXT NOT NULL UNIQUE, staff_key TEXT NOT NULL UNIQUE,
-      owner_off INTEGER NOT NULL DEFAULT 0, staff_off INTEGER NOT NULL DEFAULT 0, paid INTEGER NOT NULL DEFAULT 0, paid_at TEXT, created TEXT NOT NULL,
-      last_at TEXT, seq INTEGER NOT NULL DEFAULT 0)`);
-    this.sql.exec(`CREATE TABLE IF NOT EXISTS products (store TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0,
-      price_cents INTEGER, barcode TEXT NOT NULL DEFAULT '', low INTEGER, archived INTEGER NOT NULL DEFAULT 0, updated TEXT NOT NULL, seq INTEGER NOT NULL,
-      PRIMARY KEY (store, id))`);
-    this.sql.exec(`CREATE TABLE IF NOT EXISTS moves (store TEXT NOT NULL, id TEXT NOT NULL, product TEXT NOT NULL, delta INTEGER NOT NULL, kind TEXT NOT NULL,
-      who TEXT NOT NULL, at TEXT NOT NULL, received TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (store, id))`);
-  }
-  #store(id) { return this.sql.exec("SELECT * FROM stores WHERE id = ?", id).toArray()[0] || null; }
-  #seq(store) { this.sql.exec("UPDATE stores SET seq = seq + 1 WHERE id = ?", store); return this.#store(store).seq; }
-  #who(key) {
-    const o = this.sql.exec("SELECT * FROM stores WHERE owner_key = ?", key).toArray()[0];
-    const s = o || this.sql.exec("SELECT * FROM stores WHERE staff_key = ?", key).toArray()[0];
-    if (!s) return { error: "unknown" };
-    const role = o ? "owner" : "staff";
-    if (role === "owner" ? s.owner_off : s.staff_off) return { error: "off" };
-    if (!s.paid) return { error: "unpaid" };
-    this.sql.exec("UPDATE stores SET last_at = ? WHERE id = ?", new Date().toISOString(), s.id);
-    return { store: s, role };
-  }
-  open(key) {
-    const w = this.#who(key);
-    return w.error ? { ok: false, reason: w.error } : { ok: true, role: w.role, store: { name: w.store.name } };
-  }
-  #product(store, id) { return this.sql.exec("SELECT * FROM products WHERE store = ? AND id = ?", store, id).toArray()[0] || null; }
-  /** A barcode belongs to one item only: giving it to an item takes it off any other. */
-  #takeBarcode(store, barcode, id) {
-    if (!barcode) return;
-    for (const r of this.sql.exec("SELECT id FROM products WHERE store = ? AND barcode = ? AND id != ?", store, barcode, id).toArray())
-      this.sql.exec("UPDATE products SET barcode = '', updated = ?, seq = ? WHERE store = ? AND id = ?", new Date().toISOString(), this.#seq(store), store, r.id);
-  }
-  #move(store, m, productId) {
-    if (this.sql.exec("SELECT 1 FROM moves WHERE store = ? AND id = ?", store, m.id).toArray().length) return "dup";
-    const now = new Date().toISOString();
-    this.sql.exec("INSERT INTO moves (store, id, product, delta, kind, who, at, received, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      store, m.id, productId, m.delta, m.kind, m.who, m.at, now, this.#seq(store));
-    this.sql.exec("UPDATE products SET count = count + ?, updated = ?, seq = ? WHERE store = ? AND id = ?", m.delta, now, this.#seq(store), store, productId);
-    return "ok";
-  }
-
-  sync(key, body) {
-    const w = this.#who(key);
-    if (w.error) return { error: w.error };
-    const store = w.store.id, owner = w.role === "owner", now = () => new Date().toISOString();
-    const stored = { products: [], moves: [] }, rejected = { products: [], moves: [] };
-    for (const p of body.products) {
-      const cur = this.#product(store, p.id);
-      if (!owner) { // staff: only teach an existing item its barcode
-        if (!cur || p.barcode === undefined || Object.keys(p).some((k) => !["id", "barcode"].includes(k))) { rejected.products.push({ id: p.id, reason: "owner" }); continue; }
-      }
-      if (!cur && !p.name) { rejected.products.push({ id: p.id, reason: "invalid" }); continue; }
-      if (p.barcode) this.#takeBarcode(store, p.barcode, p.id);
-      if (!cur) this.sql.exec("INSERT INTO products (store, id, name, price_cents, barcode, low, archived, updated, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        store, p.id, p.name, p.priceCents ?? null, p.barcode || "", p.low ?? null, p.archived ? 1 : 0, now(), this.#seq(store));
-      else {
-        const v = { name: p.name ?? cur.name, price: p.priceCents !== undefined ? p.priceCents : cur.price_cents, barcode: p.barcode ?? cur.barcode,
-          low: p.low !== undefined ? p.low : cur.low, archived: p.archived !== undefined ? (p.archived ? 1 : 0) : cur.archived };
-        this.sql.exec("UPDATE products SET name = ?, price_cents = ?, barcode = ?, low = ?, archived = ?, updated = ?, seq = ? WHERE store = ? AND id = ?",
-          v.name, v.price, v.barcode, v.low, v.archived, now(), this.#seq(store), store, p.id);
-      }
-      stored.products.push(p.id);
-    }
-    for (const m of body.moves) {
-      if ((m.kind === "adjust") && !owner) { rejected.moves.push({ id: m.id, reason: "owner" }); continue; }
-      if (!this.#product(store, m.productId)) { rejected.moves.push({ id: m.id, reason: "unknown" }); continue; }
-      this.#move(store, m, m.productId);
-      stored.moves.push(m.id);
-    }
-    // What changed since this phone last asked, in windows of 2000 changes (the phone asks again while "more").
-    const since = Number.isInteger(body.cursor) && body.cursor >= 0 ? body.cursor : 0, top = this.#store(store).seq, upto = Math.min(top, since + 2000);
-    const changes = {
-      products: this.sql.exec("SELECT * FROM products WHERE store = ? AND seq > ? AND seq <= ? ORDER BY seq", store, since, upto).toArray().map((r) => ({
-        id: r.id, name: r.name, count: r.count, priceCents: r.price_cents, barcode: r.barcode, low: r.low, archived: Boolean(r.archived), updatedAt: r.updated })),
-      moves: this.sql.exec("SELECT * FROM moves WHERE store = ? AND seq > ? AND seq <= ? ORDER BY seq", store, since, upto).toArray().map((r) => ({
-        id: r.id, productId: r.product, delta: r.delta, kind: r.kind, who: r.who, at: r.at })),
-    };
-    return { ok: true, role: w.role, store: { name: w.store.name }, stored, rejected, cursor: upto, more: upto < top, changes };
-  }
-
-  // ── The Maker's Console ─────────────────────────────────────────────────────────────────────────────────────────
-  adminStores() {
-    const n = (sql, ...a) => this.sql.exec(sql, ...a).toArray()[0].n;
-    return { price: PRICE_USD, stores: this.sql.exec("SELECT * FROM stores ORDER BY created DESC").toArray().map((s) => ({
-      id: s.id, name: s.name, created: s.created, paid: Boolean(s.paid), paidAt: s.paid_at, ownerKey: s.owner_key, staffKey: s.staff_key,
-      ownerOff: Boolean(s.owner_off), staffOff: Boolean(s.staff_off), lastActive: s.last_at,
-      products: n("SELECT COUNT(*) AS n FROM products WHERE store = ? AND archived = 0", s.id),
-      units: n("SELECT COALESCE(SUM(count), 0) AS n FROM products WHERE store = ? AND archived = 0", s.id),
-      low: n("SELECT COUNT(*) AS n FROM products WHERE store = ? AND archived = 0 AND low IS NOT NULL AND count <= low", s.id),
-      moves: n("SELECT COUNT(*) AS n FROM moves WHERE store = ?", s.id),
-    })) };
-  }
-  #one(id) { return this.adminStores().stores.find((s) => s.id === id); }
-  adminCreate(name) {
-    const id = randomHex(16);
-    this.sql.exec("INSERT INTO stores (id, name, owner_key, staff_key, created) VALUES (?, ?, ?, ?, ?)", id, name, randomHex(16), randomHex(16), new Date().toISOString());
-    return { ok: true, store: this.#one(id) };
-  }
-  adminSet(id, c) {
-    const s = this.#store(id);
-    if (!s) return { error: "unknown" };
-    if (c.paid !== undefined) this.sql.exec("UPDATE stores SET paid = ?, paid_at = ? WHERE id = ?", c.paid ? 1 : 0, c.paid ? (s.paid_at || new Date().toISOString()) : null, id);
-    if (c.ownerOff !== undefined) this.sql.exec("UPDATE stores SET owner_off = ? WHERE id = ?", c.ownerOff ? 1 : 0, id);
-    if (c.staffOff !== undefined) this.sql.exec("UPDATE stores SET staff_off = ? WHERE id = ?", c.staffOff ? 1 : 0, id);
-    if (c.newOwner) this.sql.exec("UPDATE stores SET owner_key = ?, owner_off = 0 WHERE id = ?", randomHex(16), id);
-    if (c.newStaff) this.sql.exec("UPDATE stores SET staff_key = ?, staff_off = 0 WHERE id = ?", randomHex(16), id);
-    return { ok: true, store: this.#one(id) };
-  }
-  /** Loads a product list into a store: new names are added with their count (price blank); a name the store already
-   *  has gets its count set to the list's count (recorded in its history as "Import"). */
-  adminImport(id, items) {
-    if (!this.#store(id)) return { error: "unknown" };
-    let added = 0, updated = 0, same = 0;
-    const at = new Date().toISOString();
-    const byName = new Map(this.sql.exec("SELECT id, name, count FROM products WHERE store = ? AND archived = 0", id).toArray().map((r) => [r.name.toLowerCase(), r]));
-    for (const it of items) {
-      const cur = byName.get(it.name.toLowerCase());
-      let pid = cur?.id, delta = it.count - (cur?.count || 0);
-      if (!cur) {
-        pid = "p_" + randomHex(8);
-        this.sql.exec("INSERT INTO products (store, id, name, updated, seq) VALUES (?, ?, ?, ?, ?)", id, pid, it.name, at, this.#seq(id));
-        byName.set(it.name.toLowerCase(), { id: pid, name: it.name, count: 0 });
-        added++;
-      } else if (delta) updated++; else same++;
-      if (delta) { this.#move(id, { id: "m_" + randomHex(8), delta, kind: "import", who: "Import", at }, pid); byName.get(it.name.toLowerCase()).count = it.count; }
-    }
-    return { ok: true, added, updated, same, store: this.#one(id) };
-  }
-}
-
+const DAY = /^\d{4}-\d{2}-\d{2}/;
+const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "content-type, authorization", "Access-Control-Max-Age": "86400" };
+const json = (data, status = 200, extra = {}) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...extra } });
 const hub = (env) => env.HUB.get(env.HUB.idFromName("hub"));
 const REASON = {
-  unknown: "This link isn't valid. Ask the store owner for the current link.",
-  off: "This link has been switched off. Ask the store owner for the new link.",
-  unpaid: "Marlon Inventory isn't active for this store yet, because payment hasn't been completed. Store owner: please contact us at marlonapp.sales@gmail.com.",
-  owner: "Only the store owner can do that.",
+  unknown: "This link isn't valid. Ask for the current link.",
+  off: "This link has been switched off.",
+  unpaid: "Marlon Inventory isn't active for this store yet, because payment hasn't been completed. Please contact us at marlonapp.sales@gmail.com.",
 };
 
-async function readBody(request, limit) {
-  if (request.method !== "POST" || !/^application\/json\b/i.test(request.headers.get("content-type") || "")) throw new Error("bad");
+// ── Encrypted keys (the store's POS access tokens and signing secrets), AES-256-GCM with ENCRYPTION_KEY ──────────
+const KEY_OK = (env) => typeof env?.ENCRYPTION_KEY === "string" && /^[A-Za-z0-9+/]{43}=$/.test(env.ENCRYPTION_KEY);
+let aes = null;
+const aesKey = async (env) => (aes ||= await crypto.subtle.importKey("raw", Uint8Array.from(atob(env.ENCRYPTION_KEY), (c) => c.charCodeAt(0)), "AES-GCM", false, ["encrypt", "decrypt"]));
+const b64 = (u8) => { let s = ""; for (const b of u8) s += String.fromCharCode(b); return btoa(s); };
+async function seal(env, text) {
+  const iv = crypto.getRandomValues(new Uint8Array(12)), ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await aesKey(env), new TextEncoder().encode(text)));
+  const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12); return "v1:" + b64(out);
+}
+async function unseal(env, v) {
+  if (!v || !String(v).startsWith("v1:")) return v || "";
+  const raw = Uint8Array.from(atob(v.slice(3)), (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: raw.slice(0, 12) }, await aesKey(env), raw.slice(12)));
+}
+async function hmacB64(secret, data) {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return b64(new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(data))));
+}
+const same = async (a, b) => {
+  const [x, y] = await Promise.all([a, b].map((s) => crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(s)))));
+  const u = new Uint8Array(x), v = new Uint8Array(y); let d = 0; for (let i = 0; i < u.length; i++) d |= u[i] ^ v[i]; return d === 0;
+};
+
+async function readJson(request, limit) {
   const text = await request.text();
   if (text.length > limit) throw new Error("too big");
   const v = JSON.parse(text);
   if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("bad");
   return v;
 }
-const sameKey = async (a, b) => { // constant-time compare via hashes
-  const [x, y] = await Promise.all([a, b].map((s) => crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(s)))));
-  const u = new Uint8Array(x), v = new Uint8Array(y); let d = 0; for (let i = 0; i < u.length; i++) d |= u[i] ^ v[i]; return d === 0;
-};
 
+// ── The owner's app ──────────────────────────────────────────────────────────────────────────────────────────────
+const OPS = new Set(["item.save", "stock.adjust", "count.commit", "supplier.save", "location.save", "settings.save", "po.save", "po.receive", "transfer.send", "transfer.receive", "unmatched.link", "file.import"]);
+const n = (v, lo, hi) => (Number.isFinite(Number(v)) && Number(v) >= lo && Number(v) <= hi ? Number(v) : null);
+const centsOrNull = (v) => (v === null || v === "" ? null : Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 1e11 ? Number(v) : undefined);
+/** Each change from the phone, checked and trimmed before it reaches the store's data. */
+function cleanOp(op) {
+  if (!op || !oid(op.id) || !OPS.has(op.type)) return null;
+  const d = op.data || {}, at = typeof op.at === "string" && Date.parse(op.at) <= Date.now() + 5 * 60000 ? new Date(op.at).toISOString() : new Date().toISOString();
+  const lines = (arr, max = 5000) => (Array.isArray(arr) ? arr.slice(0, max) : []).map((l) => ({ item: oid(l?.item), qty: n(l?.qty, 0, 1e7), cost: centsOrNull(l?.cost ?? null), expected: n(l?.expected, -1e7, 1e7), counted: n(l?.counted, 0, 1e7) }));
+  let data;
+  switch (op.type) {
+    case "item.save": {
+      if (!oid(d.id)) return null;
+      data = { id: d.id };
+      for (const [k, max] of [["name", 120], ["sku", 64], ["barcode", 64], ["supplier", 64]]) if (d[k] !== undefined) data[k] = txt(d[k], max);
+      for (const k of ["cost", "price"]) if (d[k] !== undefined) { const v = centsOrNull(d[k]); if (v === undefined) return null; data[k] = v; }
+      if (d.low !== undefined) data.low = d.low === null || d.low === "" ? null : n(d.low, 0, 1e7);
+      if (d.archived !== undefined) data.archived = Boolean(d.archived);
+      if (d.qty !== undefined) { data.qty = n(d.qty, 0, 1e7) || 0; data.loc = oid(d.loc); }
+      if (data.name === "") return null;
+      break;
+    }
+    case "stock.adjust": data = { item: oid(d.item), loc: oid(d.loc), delta: n(d.delta, -1e7, 1e7), reason: txt(d.reason, 80) }; if (!data.item || !data.loc || !data.delta) return null; break;
+    case "count.commit": data = { loc: oid(d.loc), lines: lines(d.lines, 20000).filter((l) => l.item && l.expected !== null && l.counted !== null) }; if (!data.loc) return null; break;
+    case "supplier.save": data = { id: oid(d.id), ...Object.fromEntries(["name", "phone", "email", "notes"].filter((k) => d[k] !== undefined).map((k) => [k, txt(d[k], k === "notes" ? 500 : 120)])) }; if (d.archived !== undefined) data.archived = Boolean(d.archived); if (!data.id) return null; break;
+    case "location.save": data = { id: oid(d.id), name: d.name !== undefined ? txt(d.name, 80) : undefined, archived: Boolean(d.archived) }; if (!data.id || data.name === "") return null; break;
+    case "settings.save": data = { checkout: d.checkout !== undefined ? txt(d.checkout, 20) : undefined, salesLoc: oid(d.salesLoc) }; break;
+    case "po.save": data = { id: oid(d.id), supplier: oid(d.supplier), loc: oid(d.loc), status: txt(d.status, 12), note: txt(d.note, 500), lines: lines(d.lines).filter((l) => l.item && l.qty) }; if (!data.id) return null; break;
+    case "po.receive": data = { po: oid(d.po), lines: lines(d.lines).filter((l) => l.item && l.qty) }; if (!data.po) return null; break;
+    case "transfer.send": data = { id: oid(d.id), src: oid(d.src), dst: oid(d.dst), lines: lines(d.lines).filter((l) => l.item && l.qty) }; if (!data.id) return null; break;
+    case "transfer.receive": data = { id: oid(d.id), lines: lines(d.lines).filter((l) => l.item && l.qty) }; if (!data.id) return null; break;
+    case "unmatched.link": data = { akey: txt(d.akey, 120), item: oid(d.item) }; if (!data.akey || !data.item) return null; break;
+    case "file.import": {
+      const rows = Array.isArray(d.rows) ? d.rows.slice(0, 20000) : [];
+      data = { loc: oid(d.loc) || "", sale: fromFile(d.fileId || op.id, txt(d.name, 60), rows) };
+      if (!data.sale.lines.length) return null;
+      break;
+    }
+  }
+  return { id: op.id, type: op.type, at, data };
+}
+
+async function ownerApi(request, env, path) {
+  let body;
+  try { body = await readJson(request, 6_000_000); } catch { return json({ error: "That was too big or not readable." }, 400); }
+  const key = hex32(body.key);
+  if (!key) return json({ ok: false, reason: "unknown", error: REASON.unknown }, 403);
+  const h = hub(env), fail = (r) => json({ ok: false, reason: r, error: REASON[r] || "That didn't work." }, 403);
+  let r;
+  if (path === "/api/open") r = await h.open(key);
+  else if (path === "/api/sync") {
+    const ops = (Array.isArray(body.ops) ? body.ops.slice(0, 300) : []).map(cleanOp);
+    r = await h.sync(key, ops.filter(Boolean), body.cursor);
+    if (r.ok) for (const [i, o] of ops.entries()) if (!o && body.ops[i]?.id) r.failed.push({ id: String(body.ops[i].id).slice(0, 64), error: "not readable" });
+  } else if (path === "/api/history") r = await h.history(key, { item: oid(body.item), loc: oid(body.loc), source: txt(body.source, 20), before: Number.isInteger(body.before) ? body.before : undefined });
+  else if (path === "/api/report") {
+    if (!DAY.test(body.from || "") || !DAY.test(body.to || "")) return json({ error: "Choose the dates." }, 400);
+    r = await h.report(key, { from: body.from, to: body.to, loc: oid(body.loc), idleDays: n(body.idleDays, 1, 3650) || 30 });
+  } else if (path === "/api/conn") {
+    const secrets = {};
+    if (body.secrets && typeof body.secrets === "object") {
+      if (!KEY_OK(env)) return json({ error: "Saving POS keys isn't set up on the server yet." }, 503);
+      for (const k of ["shopifySecret", "squareKey", "squareToken", "cloverToken", "cloverMerchant", "lightspeedSecret"]) if (body.secrets[k] !== undefined) {
+        const v = txt(body.secrets[k], 400);
+        secrets[k] = v ? (k === "cloverMerchant" ? v : await seal(env, v)) : "";
+      }
+    }
+    r = await h.conn(key, { newApiKey: Boolean(body.newApiKey), secrets: Object.keys(secrets).length ? secrets : null });
+  } else return json({ error: "Not found" }, 404);
+  if (r.error) return fail(r.error);
+  if (r.ok === false) return fail(r.reason);
+  return json(r);
+}
+
+// ── Checkouts: our API and each POS's webhook ────────────────────────────────────────────────────────────────────
+async function checkoutApi(request, env) {
+  const apiKey = hex32((request.headers.get("authorization") || "").replace(/^Bearer\s+/i, ""));
+  if (!apiKey) return json({ error: "Send the store's API key: Authorization: Bearer <key>." }, 401, CORS);
+  let body;
+  try { body = await readJson(request, 1_000_000); } catch { return json({ error: "Send JSON." }, 400, CORS); }
+  const list = Array.isArray(body.sales) ? body.sales.slice(0, 100) : [body], sales = [];
+  for (const b of list) { const s = fromApi(b); if (s.error) return json({ error: s.error }, 400, CORS); sales.push(s); }
+  const r = await hub(env).sale(apiKey, "api", sales);
+  if (r.error) return json({ error: "This API key isn't valid (or the store isn't active)." }, 403, CORS);
+  return json({ ok: true, results: r.results }, 200, CORS);
+}
+
+async function webhook(request, env, provider, apiKey, url) {
+  const raw = await request.text();
+  if (raw.length > 2_000_000) return json({ error: "too big" }, 413);
+  const h = hub(env), info = await h.secretsFor(apiKey);
+  if (!info) return json({ error: "unknown" }, 404, provider === "marlon" ? CORS : {});
+  const sec = async (k) => (KEY_OK(env) ? unseal(env, info.secrets[k]).catch(() => "") : "");
+  const bad = async (why) => { await h.hookNote(apiKey, provider, `Refused: ${why}`); return json({ error: why }, 401); };
+  let body = {};
+  try { body = provider === "lightspeed" && !raw.trim().startsWith("{") ? JSON.parse(new URLSearchParams(raw).get("payload") || "{}") : JSON.parse(raw || "{}"); } catch { return json({ error: "not readable" }, 400); }
+  let sales = [];
+  if (provider === "marlon") { const s = fromMarlon(body); if (s) sales = [s]; }
+  else if (provider === "shopify") {
+    const secret = await sec("shopifySecret");
+    if (secret && !(await same(request.headers.get("x-shopify-hmac-sha256") || "", await hmacB64(secret, raw)))) return await bad("Shopify signature didn't match");
+    const s = fromShopify(request.headers.get("x-shopify-topic") || "orders/create", body); if (s) sales = [s];
+  } else if (provider === "loyverse") sales = fromLoyverse(body);
+  else if (provider === "lightspeed") { const s = fromLightspeed(body); if (s) sales = [s]; }
+  else if (provider === "square") {
+    const key = await sec("squareKey");
+    if (key && !(await same(request.headers.get("x-square-hmacsha256-signature") || "", await hmacB64(key, url.href + raw)))) return await bad("Square signature didn't match");
+    const orderId = body?.data?.object?.order_updated?.order_id || body?.data?.object?.order_created?.order_id || body?.data?.object?.payment?.order_id || (body?.data?.type === "order" ? body.data.id : null);
+    const token = await sec("squareToken");
+    if (orderId && token) {
+      const r = await fetch(`https://connect.squareup.com/v2/orders/${encodeURIComponent(orderId)}`, { headers: { Authorization: `Bearer ${token}`, "Square-Version": "2025-01-23", "Content-Type": "application/json" } });
+      if (!r.ok) { await h.hookNote(apiKey, provider, `Square order ${orderId}: Square answered ${r.status}`); return json({ ok: false }, 200); }
+      const s = fromSquareOrder((await r.json()).order); if (s) sales = [s];
+    } else if (orderId) { await h.hookNote(apiKey, provider, "Square: save your Square access token in Checkout settings"); return json({ ok: false }, 200); }
+  } else if (provider === "clover") {
+    if (body.verificationCode) { await h.hookNote(apiKey, "clover", `Clover verification code: ${txt(body.verificationCode, 80)}`); return json({ ok: true }); }
+    const token = await sec("cloverToken"), mid = info.secrets.cloverMerchant;
+    if (!token || !mid) { await h.hookNote(apiKey, provider, "Clover: save your Clover API token and merchant ID in Checkout settings"); return json({ ok: false }, 200); }
+    for (const u of body?.merchants?.[mid] || []) {
+      const m = /^O:(.+)$/.exec(u.objectId || ""); if (!m) continue;
+      const r = await fetch(`https://api.clover.com/v3/merchants/${encodeURIComponent(mid)}/orders/${encodeURIComponent(m[1])}?expand=lineItems`, { headers: { Authorization: `Bearer ${token}` } });
+      if (r.ok) { const s = fromCloverOrder(await r.json()); if (s) sales.push(s); } else await h.hookNote(apiKey, provider, `Clover order ${m[1]}: Clover answered ${r.status}`);
+    }
+  } else return json({ error: "Not found" }, 404);
+  if (!sales.length) return json({ ok: true, note: "nothing to apply" }, 200, provider === "marlon" ? CORS : {});
+  const r = await h.sale(apiKey, provider, sales);
+  return json(r.error ? { error: r.error } : { ok: true, results: r.results }, r.error ? 403 : 200, provider === "marlon" ? CORS : {});
+}
+
+// ── Maker's Console ──────────────────────────────────────────────────────────────────────────────────────────────
 async function consoleApi(request, env, action) {
   let body;
-  try { body = await readBody(request, 400000); } catch { return json({ error: "bad request" }, 400); }
-  if (!hex32(env.CONSOLE_KEY) || !hex32(body.ck) || !(await sameKey(body.ck, env.CONSOLE_KEY))) return json({ error: "This console link isn't valid." }, 403);
+  try { body = await readJson(request, 2_000_000); } catch { return json({ error: "bad request" }, 400); }
+  if (!hex32(env.CONSOLE_KEY) || !hex32(body.ck) || !(await same(body.ck, env.CONSOLE_KEY))) return json({ error: "This console link isn't valid." }, 403);
   const h = hub(env), id = hex32(body.id);
-  if (action === "stores") return json(await h.adminStores());
-  if (action === "create") { const n = txt(body.name, 80); return n ? json(await h.adminCreate(n)) : json({ error: "Type the store's name." }, 400); }
+  if (action === "stores") return json(await h.adminStores(PRICE_USD));
+  if (action === "create") { const nm = txt(body.name, 80); return nm ? json(await h.adminCreate(nm, PRICE_USD)) : json({ error: "Type the store's name." }, 400); }
   if (!id) return json({ error: "unknown store" }, 400);
   if (action === "set") {
     const c = {};
-    for (const k of ["paid", "ownerOff", "staffOff", "newOwner", "newStaff"]) if (body[k] !== undefined) c[k] = Boolean(body[k]);
-    return json(await h.adminSet(id, c));
+    for (const k of ["paid", "ownerOff", "newOwner"]) if (body[k] !== undefined) c[k] = Boolean(body[k]);
+    return json(await h.adminSet(id, c, PRICE_USD));
   }
   if (action === "import") {
     const { items, noCount } = parseList(body.text);
     if (!items.length) return json({ error: "No products found. Put one product per line: name and count." }, 400);
-    if (items.length > 5000) return json({ error: "That's more than 5,000 products at once." }, 400);
-    const r = await h.adminImport(id, items);
+    if (items.length > 20000) return json({ error: "That's more than 20,000 products at once." }, 400);
+    const r = await h.adminImport(id, items, txt(body.location, 80), PRICE_USD);
     return json({ ...r, lines: items.length, noCount });
   }
   return json({ error: "Not found" }, 404);
 }
 
-async function api(request, env, path) {
-  let body;
-  try { body = await readBody(request, 1_000_000); } catch { return json({ error: "That was too big or not readable." }, 400); }
-  const key = hex32(body.key);
-  if (!key) return json({ ok: false, reason: "unknown", error: REASON.unknown }, 403);
-  const fail = (reason) => json({ ok: false, reason, error: REASON[reason] || "That didn't work." }, 403);
-  if (path === "/api/open") { const r = await hub(env).open(key); return r.ok ? json(r) : fail(r.reason); }
-  if (path === "/api/sync") {
-    const list = (v, n) => (Array.isArray(v) ? v.slice(0, n) : []);
-    const products = [];
-    for (const raw of list(body.products, 500)) {
-      const id = oid(raw?.id); if (!id) continue;
-      const p = { id };
-      if (raw.name !== undefined) { p.name = txt(raw.name, 120); if (!p.name) continue; }
-      if (raw.priceCents !== undefined) { const v = intOrNull(raw.priceCents, 1e10); if (v === undefined) continue; p.priceCents = v; }
-      if (raw.low !== undefined) { const v = intOrNull(raw.low, 1e6); if (v === undefined) continue; p.low = v; }
-      if (raw.barcode !== undefined) p.barcode = txt(raw.barcode, 64);
-      if (raw.archived !== undefined) p.archived = Boolean(raw.archived);
-      products.push(p);
-    }
-    const moves = list(body.moves, 500).map((m) => ({ id: oid(m?.id), productId: oid(m?.productId), delta: Number(m?.delta), kind: m?.kind, who: txt(m?.who, 60) || "Staff",
-      at: ISO.test(m?.at || "") && Date.parse(m.at) <= Date.now() + 5 * 60000 ? m.at : new Date().toISOString() }))
-      .filter((m) => m.id && m.productId && Number.isInteger(m.delta) && m.delta !== 0 && Math.abs(m.delta) <= 1e6 && ["in", "out", "adjust"].includes(m.kind)
-        && (m.kind !== "in" || m.delta > 0) && (m.kind !== "out" || m.delta < 0));
-    const r = await hub(env).sync(key, { cursor: body.cursor, products, moves });
-    return r.error ? fail(r.error) : json(r);
-  }
-  return json({ error: "Not found" }, 404);
-}
-
+// ── Files ────────────────────────────────────────────────────────────────────────────────────────────────────────
 const matches = (pattern, path) => pattern === path || (pattern.endsWith("*") && path.startsWith(pattern.slice(0, -1)));
 const bodyOf = (f) => (f.text !== undefined ? f.text : Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0)));
 function respond(request, path, f, status = 200) {
@@ -250,12 +230,22 @@ function respond(request, path, f, status = 200) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url), path = url.pathname;
+    const isHook = path.startsWith("/hook/"), isV1 = path === "/api/v1/sales";
+    if (request.method === "OPTIONS" && (isHook || isV1)) return new Response(null, { status: 204, headers: CORS });
     try {
-      if (path.startsWith("/api/console/")) return await consoleApi(request, env, path.slice(13));
-      if (path.startsWith("/api/")) return await api(request, env, path);
-    } catch { return json({ error: "Something went wrong. Your changes are safe on this phone." }, 500); }
+      if (isV1) return request.method === "POST" ? await checkoutApi(request, env) : json({ error: "POST sales here." }, 405, CORS);
+      if (isHook) {
+        const m = /^\/hook\/([a-z]+)\/([0-9a-f]{32})$/.exec(path);
+        if (!m || request.method !== "POST") return json({ error: "Not found" }, 404, CORS);
+        return await webhook(request, env, m[1], m[2], url);
+      }
+      if (path.startsWith("/api/console/")) return request.method === "POST" ? await consoleApi(request, env, path.slice(13)) : json({ error: "Not found" }, 404);
+      if (path.startsWith("/api/")) {
+        if (request.method !== "POST" || !/^application\/json\b/i.test(request.headers.get("content-type") || "")) return json({ error: "Not found" }, 404);
+        return await ownerApi(request, env, path);
+      }
+    } catch (e) { return json({ error: "Something went wrong. Your changes are safe on this phone." }, 500, isHook || isV1 ? CORS : {}); }
     if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405 });
-    // The home-screen app keeps its link: "/manifest.webmanifest?k=…" starts at "/?k=…".
     const k = url.searchParams.get("k");
     if (path === "/manifest.webmanifest" && hex32(k)) {
       const m = JSON.parse(FILES[path].text);
