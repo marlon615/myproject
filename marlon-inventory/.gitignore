@@ -1,0 +1,4 @@
+.dev.vars
+.wrangler/
+tests/output-*.png
+worker/assets.generated.js

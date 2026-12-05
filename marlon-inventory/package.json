@@ -1,0 +1,13 @@
+{
+  "name": "marlon-inventory",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "Marlon Inventory: a store's stock book (a separate product from Marlon and Marlon Pay).",
+  "scripts": {
+    "build": "node scripts/build.cjs",
+    "dev": "npm run build && ../chief-of-staff/node_modules/.bin/wrangler dev --port 8860",
+    "deploy": "npm run build && ../chief-of-staff/node_modules/.bin/wrangler deploy",
+    "test": "node tests/inventory.test.cjs"
+  }
+}
