@@ -293,6 +293,17 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await own.waitForSelector("#cnt", { timeout: 15000 });
     check((await own.textContent(".sheet h2")) === "20W charger", "known barcode opens the item");
     await own.click("[data-close]");
+    // Take a photo (any browser; here the live camera is refused): a real product photo is read in the app
+    await own.click('[data-tab="items"]');
+    await own.evaluate(() => { navigator.mediaDevices.getUserMedia = async () => { throw Object.assign(new Error("no"), { name: "NotAllowedError" }); }; });
+    await own.click('[data-tab="scan"]');
+    await own.waitForSelector(".camtip:not([hidden])");
+    const camTip = await own.textContent(".camtip"); await shot(own, "scan-tab");
+    await own.setInputFiles(".camfile", path.join(__dirname, "fixtures", "barcodes", "ean13-2-b.webp"));
+    await own.waitForSelector("text=Which item is this?", { timeout: 15000 });
+    check(/isn't allowed/.test(camTip) && (await own.textContent("#sheet")).includes("9780140013993"), "camera refused → Take a photo: real product photo read in the app (9780140013993)", camTip);
+    await shot(own, "photo-scan");
+    await own.click("[data-close]");
     await own.screenshot({ path: path.join(__dirname, "output-owner.png") });
 
     // Owner link off / new link
