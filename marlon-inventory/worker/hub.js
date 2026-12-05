@@ -203,7 +203,7 @@ export class InvHub extends DurableObject {
           const l = lines.find((x) => x.item === r.item); if (!l || !(r.qty > 0)) continue;
           l.received = (l.received || 0) + r.qty;
           if (l.cost != null) this.sql.exec("UPDATE items SET cost = ?, seq = ? WHERE store = ? AND id = ?", l.cost, this.#seq(store), store, l.item); // latest cost price
-          this.#move(store, l.item, po.loc, r.qty, "po", `PO ${po.number} received`, { at });
+          this.#move(store, l.item, po.loc, r.qty, "po", `PO-${String(po.number).padStart(4, "0")} received`, { at });
         }
         const status = lines.every((l) => (l.received || 0) >= l.qty) ? "received" : lines.some((l) => l.received) ? "partial" : po.status;
         this.sql.exec("UPDATE pos SET lines = ?, status = ?, updated = ?, seq = ? WHERE store = ? AND id = ?", JSON.stringify(lines), status, now(), this.#seq(store), store, po.id);

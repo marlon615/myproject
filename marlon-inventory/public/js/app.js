@@ -203,13 +203,13 @@ export function editItem(id, preset = {}) {
 
 // ── Scan ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 function scanView(v) {
-  v.innerHTML = `<div class="scanbox"><video id="vid" playsinline muted></video><div class="aim"></div></div><p class="sub center" id="smsg">Point the camera at a barcode.</p>
+  v.innerHTML = `<div class="scanbox"><video id="vid" playsinline muted></video><div class="aim"></div></div><p class="sub center" id="smsg">Hold the barcode inside the box, about a hand's width away.</p>
     <form id="tf" class="bar"><input id="typed" inputmode="numeric" placeholder="Or type the barcode" autocomplete="off"><button class="btn">Find</button></form>
     <button class="btn ghost wide" id="again" hidden>Scan again</button>`;
   $("#tf").onsubmit = (e) => { e.preventDefault(); const c = $("#typed").value.trim(); if (c) gotCode(c); };
   $("#again").onclick = () => cam();
   const cam = async () => {
-    $("#again").hidden = true; $("#smsg").textContent = "Point the camera at a barcode.";
+    $("#again").hidden = true; $("#smsg").textContent = "Hold the barcode inside the box, about a hand's width away.";
     try { S.stopScan = await startScanner($("#vid"), (code) => { S.stopScan = null; $("#again").hidden = false; gotCode(code); }); }
     catch (e) { $("#smsg").textContent = e?.name === "NotAllowedError" ? "The camera isn't allowed. Allow it in the browser settings, or type the barcode." : e.message || "The camera couldn't start. Type the barcode."; $("#again").hidden = false; }
   };

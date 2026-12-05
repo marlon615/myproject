@@ -11,6 +11,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 input, textarea, select { width: 100%; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
 input:focus, textarea:focus { outline: 2px solid var(--green); outline-offset: -1px; }
 .btn { border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 11px 14px; font-weight: 600; cursor: pointer; }
+a.btn { display: block; text-align: center; text-decoration: none; color: var(--dark); margin-top: 8px; }
 .btn.primary { background: var(--green); border-color: var(--green); color: #fff; }
 .btn.ghost { background: transparent; } .btn.small { padding: 7px 10px; font-size: 14px; } .btn.wide { width: 100%; margin-top: 8px; }
 .btn.danger { color: var(--red); border-color: #ecc; }

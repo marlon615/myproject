@@ -2,7 +2,7 @@
  * The owner's other screens: purchase orders, suppliers, transfers, low stock, stock counts, history, money reports,
  * the checkout connection, unmatched sales, the sales file import, and locations.
  */
-import { S, change, editItem, gotCode, isLow, itemOf, itemSheet, locName, locSelect, openView, qtyAt, render, supName } from "./app.js";
+import { S, change, editItem, gotCode, isLow, itemOf, itemSheet, locName, locSelect, openView, qtyAt, refresh, render, supName } from "./app.js";
 import { meta, newId } from "./db.js";
 import { api, syncNow } from "./sync.js";
 import { startScanner } from "./scan.js";
@@ -46,7 +46,7 @@ export function ordersView(v) {
   const ob = $("#ob", v);
   if (sub === "po") {
     const open = S.snap.pos.filter((p) => !["received", "cancelled"].includes(p.status)), closed = S.snap.pos.filter((p) => ["received", "cancelled"].includes(p.status));
-    const row = (p) => `<li><button data-po="${p.id}"><b>${p.number ? "PO " + p.number : "New order"} · ${esc(supName(p.supplier) || "No supplier")}</b>
+    const row = (p) => `<li><button data-po="${p.id}"><b>${p.number ? poNo(p.number) : "New order"} · ${esc(supName(p.supplier) || "No supplier")}</b>
       <small>${STATUS[p.status] || p.status} · ${p.lines.length} item${p.lines.length === 1 ? "" : "s"} · ${esc(locName(p.loc))} · ${when(p.created)}</small><span>›</span></button></li>`;
     ob.innerHTML = `<button class="btn primary wide" id="newpo">+ New purchase order</button>
       ${open.length ? `<h2 class="h">Open</h2><ul class="menu">${open.map(row).join("")}</ul>` : `<p class="empty">No open orders. Tap + New purchase order, or More → Low stock to order what's running out.</p>`}
@@ -110,13 +110,99 @@ export async function draftOrder(items, loc) {
   S.tab = "orders"; S.osub = "po"; $$("[data-tab]").forEach((b) => b.classList.toggle("on", b.dataset.tab === "orders"));
   openPo(po.id);
 }
-const poText = (p) => `Purchase order ${p.number ? "PO " + p.number : ""}\n${supName(p.supplier)}\nDeliver to: ${locName(p.loc)}\n\n` +
-  p.lines.map((l) => `${qtyText(l.qty)} × ${itemOf(l.item)?.name || "?"}${itemOf(l.item)?.sku ? ` (${itemOf(l.item).sku})` : ""}${l.cost != null ? ` @ ${money(l.cost)}` : ""}`).join("\n") +
-  (p.lines.some((l) => l.cost != null) ? `\n\nTotal: ${money(p.lines.reduce((t, l) => t + (l.cost || 0) * l.qty, 0))}` : "") + (p.note ? `\n\n${p.note}` : "");
+// ── The purchase order as the supplier sees it: WhatsApp message, email and PDF ───────────────────────────────
+export const poNo = (n) => (n ? `PO-${String(n).padStart(4, "0")}` : "PO (number given when online)");
+const longDate = (iso) => new Date(iso || Date.now()).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+/** Everything about one order the messages need, in one place. */
+async function orderDoc(po) {
+  const biz = (await meta.get("storeName", "")) || "Our store", sup = S.snap.suppliers.find((x) => x.id === po.supplier) || { name: supName(po.supplier) };
+  const lines = po.lines.map((l, i) => { const it = itemOf(l.item); return { n: i + 1, name: it?.name || "Item", sku: it?.sku || "", qty: l.qty, cost: l.cost ?? null, amount: l.cost != null ? Math.round(l.cost * l.qty) : null }; });
+  const total = lines.reduce((t, l) => t + (l.amount || 0), 0), units = lines.reduce((t, l) => t + l.qty, 0), noPrice = lines.filter((l) => l.cost == null).length;
+  return { biz, sup, no: poNo(po.number), date: longDate(po.created), deliver: locName(po.loc), where: [biz, locName(po.loc)].filter((x, i, a) => x && a.indexOf(x) === i).join(", "), note: po.note || "", lines, total, units, noPrice };
+}
+/** WhatsApp: bold with *stars*, one item per block, easy to read on a phone. */
+export function poWhatsApp(d) {
+  return [`*PURCHASE ORDER ${d.no}*`, `*${d.biz}*`, `Date: ${d.date}`, `To: ${d.sup.name}`, `Deliver to: ${d.where}`, "",
+    ...d.lines.map((l) => `${l.n}. *${l.name}*${l.sku ? ` (${l.sku})` : ""}\n    ${qtyText(l.qty)} × ${l.cost != null ? money(l.cost) : "price to confirm"}${l.amount != null ? ` = ${money(l.amount)}` : ""}`), "",
+    `*Total: ${money(d.total)}*`, `${d.lines.length} item${d.lines.length === 1 ? "" : "s"}, ${qtyText(d.units)} units${d.noPrice ? ` · ${d.noPrice} price${d.noPrice === 1 ? "" : "s"} to confirm` : ""}`,
+    ...(d.note ? ["", `Note: ${d.note}`] : []), "", "Please confirm the delivery date and quantities. Thank you.", `${d.biz}`].join("\n");
+}
+/** Email: plain text with ruled sections (email apps show stars as stars). */
+export function poEmail(d) {
+  const rule = "────────────────────────────";
+  return [`PURCHASE ORDER ${d.no}`, d.biz, rule, `Date:        ${d.date}`, `Supplier:    ${d.sup.name}`, `Deliver to:  ${d.where}`, rule,
+    ...d.lines.map((l) => `${l.n}. ${l.name}${l.sku ? `  [${l.sku}]` : ""}\n   Qty ${qtyText(l.qty)}  ×  ${l.cost != null ? money(l.cost) : "price to confirm"}${l.amount != null ? `  =  ${money(l.amount)}` : ""}`), rule,
+    `TOTAL: ${money(d.total)}   (${d.lines.length} item${d.lines.length === 1 ? "" : "s"}, ${qtyText(d.units)} units${d.noPrice ? `, ${d.noPrice} price${d.noPrice === 1 ? "" : "s"} to confirm` : ""})`,
+    ...(d.note ? ["", `Note: ${d.note}`] : []), "", "Please confirm the delivery date and quantities by reply.", "", "Thank you,", d.biz].join("\n");
+}
+/** The PDF: a proper purchase order page (US Letter), as many pages as the lines need. */
+export async function poPdf(d) {
+  const W = 1224, H = 1584, M = 84, pages = [], green = "#17633f", ink = "#14201a", mute = "#5f6b64", line = "#e3ded2";
+  let ctx, y;
+  const font = (size, bold) => `${bold ? "700 " : ""}${size}px Helvetica, Arial, sans-serif`;
+  const text = (s, x, size, { bold = false, color = ink, align = "left" } = {}) => { ctx.font = font(size, bold); ctx.fillStyle = color; ctx.textAlign = align; ctx.fillText(String(s), x, y); };
+  const fit = (s, w, size, bold) => { s = String(s); ctx.font = font(size, bold); if (ctx.measureText(s).width <= w) return s; while (s.length > 1 && ctx.measureText(s + "…").width > w) s = s.slice(0, -1); return s + "…"; };
+  const cols = [{ k: "n", x: M, w: 50, h: "#" }, { k: "name", x: M + 50, w: 400, h: "Item" }, { k: "sku", x: M + 450, w: 170, h: "SKU" }, { k: "qty", x: M + 620, w: 90, h: "Qty", r: true },
+    { k: "cost", x: M + 710, w: 160, h: "Unit cost", r: true }, { k: "amount", x: M + 870, w: W - 2 * M - 870, h: "Amount", r: true }];
+  const cell = (l, c) => (c.k === "qty" ? qtyText(l.qty) : c.k === "cost" ? (l.cost != null ? money(l.cost) : "to confirm") : c.k === "amount" ? (l.amount != null ? money(l.amount) : "—") : c.k === "n" ? l.n : l[c.k]);
+  const page = () => {
+    const c = document.createElement("canvas"); c.width = W; c.height = H; ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, H); pages.push(c);
+    ctx.fillStyle = green; ctx.fillRect(0, 0, W, 14);
+    y = M + 30; text(fit(d.biz, 620, 40, true), M, 40, { bold: true }); text("PURCHASE ORDER", W - M, 30, { bold: true, color: green, align: "right" });
+    y += 44; text(d.no, W - M, 28, { bold: true, align: "right" }); text(`Date: ${d.date}`, M, 22, { color: mute });
+    y += 30; ctx.fillStyle = line; ctx.fillRect(M, y, W - 2 * M, 2); y += 50;
+  };
+  const head = () => {
+    ctx.fillStyle = "#f3f0e8"; ctx.fillRect(M, y - 30, W - 2 * M, 46);
+    for (const c of cols) text(c.h, c.r ? c.x + c.w - 10 : c.x + 10, 19, { bold: true, color: mute, align: c.r ? "right" : "left" });
+    y += 52;
+  };
+  page();
+  // Supplier and delivery blocks
+  const block = (x, title, rows) => { const y0 = y; text(title.toUpperCase(), x, 17, { bold: true, color: green }); y += 34; rows.filter(Boolean).forEach((r, i) => { text(fit(r, 470, i ? 21 : 25, !i), x, i ? 21 : 25, { bold: !i, color: i ? mute : ink }); y += 32; }); const h = y - y0; y = y0; return h; };
+  const h1 = block(M, "Supplier", [d.sup.name, d.sup.phone, d.sup.email]), h2 = block(M + 560, "Deliver to", [d.biz, d.deliver !== d.biz ? d.deliver : ""].filter(Boolean));
+  y += Math.max(h1, h2) + 30;
+  head();
+  d.lines.forEach((l, i) => {
+    if (y > H - M - 220) { page(); head(); }
+    if (i % 2) { ctx.fillStyle = "#faf8f3"; ctx.fillRect(M, y - 30, W - 2 * M, 44); }
+    for (const c of cols) text(c.k === "name" || c.k === "sku" ? fit(cell(l, c), c.w - 20, 21, c.k === "name") : cell(l, c), c.r ? c.x + c.w - 10 : c.x + 10, 21, { bold: c.k === "name", align: c.r ? "right" : "left", color: c.k === "n" || c.k === "sku" ? mute : ink });
+    y += 44;
+  });
+  ctx.fillStyle = line; ctx.fillRect(M, y - 18, W - 2 * M, 2); y += 26;
+  text(`${d.lines.length} item${d.lines.length === 1 ? "" : "s"} · ${qtyText(d.units)} units`, M + 10, 21, { color: mute });
+  text("Total", M + 790, 26, { bold: true, align: "right" }); text(money(d.total), W - M - 10, 30, { bold: true, align: "right", color: green }); y += 40;
+  if (d.noPrice) { text(`${d.noPrice} price${d.noPrice === 1 ? "" : "s"} to confirm with the supplier (not in the total).`, M + 10, 19, { color: "#9a5b00" }); y += 34; }
+  if (d.note) { y += 20; if (y > H - M - 120) page(); text("NOTE", M, 17, { bold: true, color: green }); y += 32; text(fit(d.note, W - 2 * M, 21), M, 21); y += 34; }
+  pages.forEach((c, i) => { ctx = c.getContext("2d"); y = H - M + 20; ctx.fillStyle = line; ctx.fillRect(M, y - 40, W - 2 * M, 2);
+    text("Please confirm the delivery date and quantities. Thank you.", M, 19, { color: mute }); text(`${d.no} · page ${i + 1} of ${pages.length}`, W - M, 19, { color: mute, align: "right" }); });
+  return pagesToPdfBlob(pages, { title: `Purchase order ${d.no} — ${d.biz}` });
+}
+const waNumber = (phone) => { const t = String(phone || "").trim(), dg = t.replace(/\D/g, ""); return t.startsWith("+") && dg.length >= 8 ? dg : dg.length >= 11 ? dg : ""; };
+/** Send to the supplier: share the PDF (WhatsApp, email…), a WhatsApp message, an email, save the PDF, or copy. */
+async function sendOrder(poId) {
+  await syncNow(); await refresh(false); // the order number comes from the server
+  const po = S.snap.pos.find((p) => p.id === poId); if (!po) return;
+  const d = await orderDoc(po), wa = poWhatsApp(d), em = poEmail(d), subject = `Purchase order ${d.no} from ${d.biz}`, fname = `${d.no} ${d.biz}`.replace(/[^\w -]+/g, "").trim() + ".pdf";
+  const card = sheet(`<h2>Send ${esc(d.no)} to ${esc(d.sup.name)}</h2>${po.number ? "" : '<p class="note">No internet: the order number is given when you\'re back online. Send it then, or send it now without a number.</p>'}
+    <pre class="pre" id="po-preview">${esc(em)}</pre>
+    <div class="stack"><button class="btn primary" id="sh-pdf">Share the PDF (WhatsApp, email…)</button>
+      <a class="btn" id="sh-wa" target="_blank" rel="noopener" href="https://wa.me/${waNumber(d.sup.phone)}?text=${encodeURIComponent(wa)}">WhatsApp message${waNumber(d.sup.phone) ? ` to ${esc(d.sup.phone)}` : ""}</a>
+      <a class="btn" id="sh-mail" href="mailto:${encodeURIComponent(d.sup.email || "")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(em)}">Email${d.sup.email ? ` ${esc(d.sup.email)}` : ""}</a>
+      <div class="two"><button class="btn ghost" id="sv-pdf">Save PDF</button><button class="btn ghost" id="cp">Copy text</button></div></div>`);
+  let pdf = null; const getPdf = async () => (pdf ||= new File([await poPdf(d)], fname, { type: "application/pdf" }));
+  $("#sh-pdf", card).onclick = async () => {
+    const f = await getPdf();
+    if (navigator.canShare?.({ files: [f] })) navigator.share({ files: [f], title: subject, text: `Purchase order ${d.no} from ${d.biz}` }).catch(() => {});
+    else { download(f, fname); toast("This phone can't share files here, so the PDF was saved"); }
+  };
+  $("#sv-pdf", card).onclick = async () => { download(await getPdf(), fname); toast("PDF saved"); };
+  $("#cp", card).onclick = () => navigator.clipboard?.writeText(wa).then(() => toast("Copied (WhatsApp layout)"), () => toast("Couldn't copy"));
+}
 
 export function poEdit(v) {
   const d = poEdit.draft; busy(v);
-  const b = head(v, d.number ? `PO ${d.number}` : "New purchase order", "Draft: nothing changes in stock until you receive it.");
+  const b = head(v, d.number ? poNo(d.number) : "New purchase order", "Draft: nothing changes in stock until you receive it.");
   const draw = () => {
     b.innerHTML = `<form class="stack" id="pf">
       <label>Supplier<span class="withbtn"><select id="p-sup"><option value="">Choose…</option>${S.snap.suppliers.map((s) => `<option value="${s.id}"${s.id === d.supplier ? " selected" : ""}>${esc(s.name)}</option>`).join("")}</select><button type="button" class="btn small" id="p-newsup">+ New</button></span></label>
@@ -150,29 +236,19 @@ export function poEdit(v) {
     $("#pf", b).onsubmit = async (e) => { e.preventDefault(); if (await save("draft")) { toast("Draft saved"); busy(v, false); S.view = null; render(); } };
     $("#p-send", b).onclick = async () => {
       const po = await save("sent"); if (!po) return;
-      const sup = S.snap.suppliers.find((s) => s.id === po.supplier), text = poText({ ...po, number: d.number });
       busy(v, false); poView.po = po.id; openView(poView);
-      shareText(`Purchase order for ${sup?.name || "supplier"}`, text, sup?.email);
+      sendOrder(po.id);
     };
     if ($("#p-cancel", b)) $("#p-cancel", b).onclick = async () => { if (!confirm("Cancel this order?")) return; sync(); await change("po.save", { ...d, status: "cancelled" }, { local: { pos: [{ ...d, status: "cancelled" }] } }); busy(v, false); S.view = null; render(); };
   };
   draw();
 }
-function shareText(title, text, email) {
-  const card = sheet(`<h2>Send it to the supplier</h2><pre class="pre">${esc(text)}</pre>
-    <div class="stack">${navigator.share ? '<button class="btn primary" id="sh">Share (WhatsApp, SMS, email…)</button>' : ""}
-    ${email ? `<a class="btn" href="mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(text)}">Email ${esc(email)}</a>` : ""}
-    <button class="btn" id="cp">Copy the order</button></div>`);
-  if ($("#sh", card)) $("#sh", card).onclick = () => navigator.share({ title, text }).catch(() => {});
-  $("#cp", card).onclick = () => navigator.clipboard?.writeText(text).then(() => toast("Copied"), () => toast("Couldn't copy"));
-}
-
 /** A sent order: what was ordered and received; receive a delivery (all or part) by ticking or scanning. */
 export function poView(v) {
   const po = S.snap.pos.find((p) => p.id === poView.po);
   if (!po) { S.view = null; return render(); }
   const open = !["received", "cancelled"].includes(po.status);
-  const b = head(v, `PO ${po.number || ""} · ${supName(po.supplier)}`, `${STATUS[po.status]} · deliver to ${esc(locName(po.loc))} · ${when(po.created)}`);
+  const b = head(v, `${poNo(po.number)} · ${supName(po.supplier)}`, `${STATUS[po.status]} · deliver to ${esc(locName(po.loc))} · ${when(po.created)}`);
   const recv = poView.recv && poView.recvFor === po.id ? poView.recv : (poView.recv = {});
   poView.recvFor = po.id;
   const left = (l) => Math.max(0, l.qty - (l.received || 0));
@@ -206,7 +282,7 @@ export function poView(v) {
       toast(status === "received" ? "Order received in full. Stock updated." : "Part received. Stock updated; the rest stays open.");
       render();
     };
-    $("#share", b).onclick = () => { const sup = S.snap.suppliers.find((s) => s.id === po.supplier); shareText(`Purchase order PO ${po.number || ""}`, poText(po), sup?.email); };
+    $("#share", b).onclick = () => sendOrder(po.id);
     if ($("#cancel", b)) $("#cancel", b).onclick = async () => { if (!confirm("Cancel this order?")) return; await change("po.save", { ...po, status: "cancelled" }, { local: { pos: [{ ...po, status: "cancelled" }] } }); S.view = null; render(); };
   };
   draw();
