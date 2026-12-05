@@ -23,10 +23,13 @@ export class InvHub extends DurableObject {
     q(`CREATE TABLE IF NOT EXISTS stores (id TEXT PRIMARY KEY, name TEXT NOT NULL, owner_key TEXT NOT NULL UNIQUE, staff_key TEXT NOT NULL UNIQUE,
       owner_off INTEGER NOT NULL DEFAULT 0, staff_off INTEGER NOT NULL DEFAULT 0, paid INTEGER NOT NULL DEFAULT 0, paid_at TEXT, created TEXT NOT NULL, last_at TEXT, seq INTEGER NOT NULL DEFAULT 0)`);
     for (const c of ["api_key TEXT", "settings TEXT NOT NULL DEFAULT '{}'", "secrets TEXT NOT NULL DEFAULT '{}'", "po_no INTEGER NOT NULL DEFAULT 0", "tr_no INTEGER NOT NULL DEFAULT 0",
-      "settings_seq INTEGER NOT NULL DEFAULT 0", "v2 INTEGER NOT NULL DEFAULT 0"]) { try { q(`ALTER TABLE stores ADD COLUMN ${c}`); } catch { /* there */ } }
+      "settings_seq INTEGER NOT NULL DEFAULT 0", "v2 INTEGER NOT NULL DEFAULT 0",
+      // Linked to a Marlon (invoicing) company: its id and name there, and when (one shared product list; invoices take stock off).
+      "marlon_buyer TEXT", "marlon_name TEXT", "marlon_at TEXT"]) { try { q(`ALTER TABLE stores ADD COLUMN ${c}`); } catch { /* there */ } }
     q(`CREATE TABLE IF NOT EXISTS locations (store TEXT, id TEXT, name TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL, PRIMARY KEY (store, id))`);
     q(`CREATE TABLE IF NOT EXISTS items (store TEXT, id TEXT, name TEXT NOT NULL, sku TEXT NOT NULL DEFAULT '', barcode TEXT NOT NULL DEFAULT '', cost INTEGER, price INTEGER, low INTEGER,
       supplier TEXT NOT NULL DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, updated TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (store, id))`);
+    try { q("ALTER TABLE items ADD COLUMN unit TEXT NOT NULL DEFAULT 'each'"); } catch { /* there */ } // the selling unit Marlon invoices use
     q("CREATE INDEX IF NOT EXISTS items_seq ON items (store, seq)"); q("CREATE INDEX IF NOT EXISTS items_bc ON items (store, barcode)"); q("CREATE INDEX IF NOT EXISTS items_sku ON items (store, sku)");
     q("CREATE INDEX IF NOT EXISTS items_name ON items (store, name COLLATE NOCASE)");
     q(`CREATE TABLE IF NOT EXISTS stock (store TEXT, item TEXT, loc TEXT, qty REAL NOT NULL DEFAULT 0, seq INTEGER NOT NULL, PRIMARY KEY (store, item, loc))`);
@@ -253,6 +256,7 @@ export class InvHub extends DurableObject {
   // ── Sales from checkouts ──────────────────────────────────────────────────────────────────────────────────────
   /** Which item a sale line is: an alias the owner linked, the barcode, the SKU, then the exact name. */
   #match(store, l) {
+    if (l.item) { const r = this.#one("SELECT id FROM items WHERE store = ? AND id = ?", store, l.item); if (r) return { item: r.id }; } // a linked Marlon product is the item itself
     const keys = [l.key, l.barcode && `bc:${l.barcode}`, l.sku && `sku:${norm(l.sku)}`, l.name && `name:${norm(l.name)}`].filter(Boolean);
     for (const k of keys) { const a = this.#one("SELECT item FROM aliases WHERE store = ? AND akey = ?", store, k); if (a && this.#item(store, a.item)) return { item: a.item }; }
     if (l.barcode) { const r = this.#one("SELECT id FROM items WHERE store = ? AND barcode = ? AND archived = 0", store, l.barcode); if (r) return { item: r.id }; }
@@ -303,6 +307,88 @@ export class InvHub extends DurableObject {
   /** Where a checkout connection reads its saved keys (index.js decrypts). */
   secretsFor(apiKey) { const s = this.#byApiKey(apiKey); return s ? { store: s.id, secrets: J(s.secrets, {}) } : null; }
   hookNote(apiKey, source, note) { const s = this.#byApiKey(apiKey); if (s) this.sale(apiKey, source, [], note); }
+
+  // ── Linked Marlon invoicing (Worker to Worker, see index.js InvLink): one product list, invoices take stock off ──
+  /** The store, only while it is linked to exactly this Marlon company (and active). */
+  #linked(storeId, buyerId) {
+    let s = this.#store(storeId);
+    if (!s || !buyerId || s.marlon_buyer !== buyerId || s.owner_off || !s.paid) return null;
+    return this.#ensure(s);
+  }
+  #salesLoc(s) { const st = this.#settings(s), locs = this.#locs(s.id); return locs.find((l) => l.id === st.salesLoc)?.id || locs[0]?.id; }
+  /** The shared product list with each item's stock at the location Marlon sells from. `version` changes with any change. */
+  linkProducts(storeId, buyerId, since = null) {
+    const s = this.#linked(storeId, buyerId);
+    if (!s) return { error: "notlinked" };
+    if (since !== null && Number(since) === s.seq) return { ok: true, version: s.seq, unchanged: true };
+    const loc = this.#salesLoc(s);
+    const qty = new Map(this.#all("SELECT item, qty FROM stock WHERE store = ? AND loc = ?", s.id, loc).map((r) => [r.item, r.qty]));
+    const products = this.#all("SELECT id, name, sku, barcode, price, unit FROM items WHERE store = ? AND archived = 0 ORDER BY name COLLATE NOCASE", s.id)
+      .map((i) => ({ id: i.id, name: i.name, sku: i.sku, barcode: i.barcode, priceCents: i.price, unit: i.unit || "each", stock: qty.get(i.id) || 0 }));
+    return { ok: true, version: s.seq, store: s.name, location: this.#locs(s.id).find((l) => l.id === loc)?.name || "", products };
+  }
+  /** A product added or changed in Marlon: saved in the store's list (the same item the Inventory app shows). */
+  linkSave(storeId, buyerId, p) {
+    const s = this.#linked(storeId, buyerId);
+    if (!s) return { error: "notlinked" };
+    const cur = p.id ? this.#item(s.id, p.id) : null;
+    if (p.id && (!cur || cur.archived)) return { error: "unknown" };
+    if (this.#one("SELECT id FROM items WHERE store = ? AND archived = 0 AND id != ? AND name = ? COLLATE NOCASE", s.id, p.id || "", p.name.trim())) return { error: "duplicate" };
+    const id = cur?.id || "p_" + randomHex(8), barcode = p.barcode !== undefined ? p.barcode : cur?.barcode || "";
+    if (barcode) for (const o of this.#all("SELECT id FROM items WHERE store = ? AND barcode = ? AND id != ?", s.id, barcode, id)) // a barcode belongs to one item
+      this.sql.exec("UPDATE items SET barcode = '', seq = ? WHERE store = ? AND id = ?", this.#seq(s.id), s.id, o.id);
+    this.sql.exec(`INSERT INTO items (store, id, name, barcode, price, unit, updated, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(store, id) DO UPDATE SET
+      name = excluded.name, barcode = excluded.barcode, price = excluded.price, unit = excluded.unit, updated = excluded.updated, seq = excluded.seq`,
+      s.id, id, p.name.trim(), barcode, p.priceCents ?? null, p.unit || "each", now(), this.#seq(s.id));
+    return { ok: true, id };
+  }
+  /** A product removed in Marlon: archived in Inventory (its stock history is kept). */
+  linkDelete(storeId, buyerId, id) {
+    const s = this.#linked(storeId, buyerId);
+    if (!s) return { error: "notlinked" };
+    if (!this.#item(s.id, id)) return { error: "unknown" };
+    this.sql.exec("UPDATE items SET archived = 1, updated = ?, seq = ? WHERE store = ? AND id = ?", now(), this.#seq(s.id), s.id, id);
+    return { ok: true };
+  }
+  /** A Marlon invoice (new, edited or deleted): only the difference from last time changes stock. */
+  linkSale(storeId, buyerId, sales) {
+    const s = this.#linked(storeId, buyerId);
+    if (!s) return { error: "notlinked" };
+    const out = sales.map((x) => this.#applySale(s.id, "marlon", x, this.#salesLoc(s)));
+    const n = (this.#one("SELECT MAX(n) AS n FROM hooklog WHERE store = ?", s.id)?.n || 0) + 1;
+    this.sql.exec("INSERT INTO hooklog (store, n, at, source, result) VALUES (?, ?, ?, ?, ?)", s.id, n, now(), "marlon",
+      `Linked Marlon: ${sales.length} invoice(s), ${out.reduce((a, r) => a + (r.matched || 0), 0)} lines matched, ${out.reduce((a, r) => a + (r.unmatched || 0), 0)} unmatched`);
+    this.sql.exec("DELETE FROM hooklog WHERE store = ? AND n <= ?", s.id, n - 50);
+    return { ok: true, results: out };
+  }
+  /** Marlon products merged into the store's list without duplicates: the same name (any case or spacing) or the same
+   *  barcode is the same product; it keeps its own details and only an empty price or barcode is filled in. */
+  linkMerge(storeId, buyerId, list) {
+    const s = this.#linked(storeId, buyerId);
+    if (!s) return { error: "notlinked" };
+    const rows = this.#all("SELECT id, name, barcode, price FROM items WHERE store = ? AND archived = 0", s.id);
+    const byName = new Map(rows.map((r) => [norm(r.name), r])), byBc = new Map(rows.filter((r) => r.barcode).map((r) => [r.barcode, r]));
+    let added = 0, matched = 0;
+    for (const p of list) {
+      const name = String(p.name || "").replace(/\s+/g, " ").trim();
+      if (!name) continue;
+      const hit = byName.get(norm(name)) || (p.barcode && byBc.get(p.barcode));
+      if (hit) {
+        matched++;
+        const fillPrice = hit.price == null && p.priceCents != null, fillBc = !hit.barcode && p.barcode && !byBc.has(p.barcode);
+        if (fillPrice || fillBc) {
+          this.sql.exec("UPDATE items SET price = ?, barcode = ?, updated = ?, seq = ? WHERE store = ? AND id = ?", fillPrice ? p.priceCents : hit.price, fillBc ? p.barcode : hit.barcode, now(), this.#seq(s.id), s.id, hit.id);
+          if (fillPrice) hit.price = p.priceCents; if (fillBc) { hit.barcode = p.barcode; byBc.set(p.barcode, hit); }
+        }
+        continue;
+      }
+      const r = { id: "p_" + randomHex(8), name, barcode: p.barcode && !byBc.has(p.barcode) ? p.barcode : "", price: p.priceCents ?? null };
+      this.sql.exec("INSERT INTO items (store, id, name, barcode, price, unit, updated, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", s.id, r.id, r.name, r.barcode, r.price, p.unit || "each", now(), this.#seq(s.id));
+      byName.set(norm(name), r); if (r.barcode) byBc.set(r.barcode, r);
+      added++;
+    }
+    return { ok: true, added, matched };
+  }
 
   // ── Owner-only, online: connections, history, reports ───────────────────────────────────────────────────────
   conn(key, change) {
@@ -362,6 +448,7 @@ export class InvHub extends DurableObject {
       units: n("SELECT COALESCE(SUM(qty), 0) AS n FROM stock WHERE store = ?", s.id),
       moves: n("SELECT COUNT(*) AS n FROM mv WHERE store = ?", s.id),
       checkout: this.#settings(s).checkout || "",
+      marlon: s.marlon_buyer ? { id: s.marlon_buyer, name: s.marlon_name || "", at: s.marlon_at } : null,
     })) };
   }
   adminCreate(name, price) {
@@ -376,6 +463,17 @@ export class InvHub extends DurableObject {
     if (c.paid !== undefined) this.sql.exec("UPDATE stores SET paid = ?, paid_at = ? WHERE id = ?", c.paid ? 1 : 0, c.paid ? (s.paid_at || now()) : null, id);
     if (c.ownerOff !== undefined) this.sql.exec("UPDATE stores SET owner_off = ? WHERE id = ?", c.ownerOff ? 1 : 0, id);
     if (c.newOwner) this.sql.exec("UPDATE stores SET owner_key = ?, owner_off = 0 WHERE id = ?", randomHex(16), id);
+    return { ok: true, store: this.adminStores(price).stores.find((x) => x.id === id) };
+  }
+  /** Links the store to a Marlon company (or unlinks it, with null). A company is linked to one store at a time. */
+  adminLink(id, buyer, price) {
+    const s = this.#store(id);
+    if (!s) return { error: "unknown" };
+    if (buyer) {
+      this.sql.exec("UPDATE stores SET marlon_buyer = NULL, marlon_name = NULL, marlon_at = NULL WHERE marlon_buyer = ? AND id != ?", buyer.id, id);
+      this.sql.exec("UPDATE stores SET marlon_buyer = ?, marlon_name = ?, marlon_at = ? WHERE id = ?", buyer.id, buyer.name, s.marlon_buyer === buyer.id ? s.marlon_at : now(), id);
+    } else this.sql.exec("UPDATE stores SET marlon_buyer = NULL, marlon_name = NULL, marlon_at = NULL WHERE id = ?", id);
+    this.#ensure(this.#store(id));
     return { ok: true, store: this.adminStores(price).stores.find((x) => x.id === id) };
   }
   /** A product list into a store's location: new names added with their count (and cost/price if given), a name the

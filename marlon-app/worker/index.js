@@ -67,8 +67,19 @@
  *   POST /api/business-type          { key, device, type } → { businessType, bothTypes }   only while none is chosen yet
  *   POST /api/console/business-type  (Bearer) { id, both, addonCents?, type? } → { buyer }   the add-on on/off and its
  *                                monthly price; `type` sets the main type only for a company that hasn't chosen one
+ *
+ * Linked Marlon Inventory (switched on per store in the Inventory Maker's Console, "Link Marlon invoicing"): the company
+ * and that store share ONE product list, kept in Marlon Inventory and reached Worker to Worker (INV service binding,
+ * Inventory's InvLink entrypoint; Inventory reaches this Worker's MarlonLink entrypoint). While linked:
+ *   POST /api/pro/products … works for every company phone whether or not it has Pro, answers { linked: true, store,
+ *                                version: "i<n>", products: [... barcode, stock] }, and with { since: version } only
+ *                                { unchanged: true } when nothing changed (phones ask every 15 seconds)
+ *   POST /api/link/sale          { key, device, invoices: [{ id, number, at, deleted?, lines: [{ name, qty, productId, price }] }] }
+ *                                → { ok }   each invoice takes its items off stock at the store; sent again after an edit,
+ *                                only the difference counts; deleted → the stock goes back
+ *   /api/activate, /api/check and /api/boss/data also answer { linked, linkedAt, linkedStore }
  */
-import { DurableObject } from "cloudflare:workers";
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 // The versions of the terms a customer agrees to (the "Last updated" date on /terms and /pro-terms).
 const TERMS_VERSION = "2026-11-22", PRO_TERMS_VERSION = "2026-11-22";
 import { FILES, RULES } from "./assets.generated.js";
@@ -220,6 +231,10 @@ async function hashPasscode(passcode, salt) {
 const sameText = (a, b) => { if (a.length !== b.length) return false; let x = 0; for (let i = 0; i < a.length; i++) x |= a.charCodeAt(i) ^ b.charCodeAt(i); return x === 0; };
 
 /** The maker's anonymous counts and the console's passcode, in one place. */
+/** What a phone is told about a linked Marlon Inventory store. */
+const linkInfo = (b) => ({ linked: Boolean(b.invStore), linkedAt: b.invAt || null, linkedStore: b.invStore ? b.invName : "" });
+const SINCE = (v) => (typeof v === "string" && /^i\d{1,15}$/.test(v) ? Number(v.slice(1)) : null);
+
 export class Stats extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -298,6 +313,10 @@ export class Stats extends DurableObject {
     addColumn("buyers", "business_type", "TEXT");
     addColumn("buyers", "both_types", "INTEGER NOT NULL DEFAULT 0");
     addColumn("buyers", "addon_cents", "INTEGER");
+    // Linked Marlon Inventory store (one shared product list; invoices take stock off there): its id, name, and since when.
+    addColumn("buyers", "inv_store", "TEXT");
+    addColumn("buyers", "inv_name", "TEXT");
+    addColumn("buyers", "inv_at", "TEXT");
     // Every company that existed before business types is Deliveries, automatically (once, when the column is added).
     if (!hadTypes) this.sql.exec("UPDATE buyers SET business_type = 'deliveries' WHERE business_type IS NULL");
   }
@@ -559,7 +578,7 @@ export class Stats extends DurableObject {
     const devices = all.filter((d) => d.role !== "boss"), bosses = all.filter((d) => d.role === "boss");
     const businessType = b.business_type === "rentals" || b.business_type === "deliveries" ? b.business_type : null;
     const addonCents = Number.isInteger(b.addon_cents) && b.addon_cents >= 0 ? b.addon_cents : TYPE_ADDON_CENTS;
-    return { id: b.id, name: b.name, kind: b.kind || "solo", devices: b.devices, businessType, bothTypes: Boolean(b.both_types), addonCents,
+    return { id: b.id, name: b.name, kind: b.kind || "solo", devices: b.devices, invStore: b.inv_store || null, invName: b.inv_name || "", invAt: b.inv_at || null, businessType, bothTypes: Boolean(b.both_types), addonCents,
       addonMonthlyCents: b.both_types ? addonCents : 0, termsAt: b.terms_at || null, proTermsAt: b.pro_terms_at || null, amountCents: b.amount_cents, created: b.created, off: Boolean(b.off), phone: b.phone || "", email: b.email || "",
       phones: devices, active: devices.filter((d) => !d.off).length, bossKey: b.boss_key || null, bossPhones: bosses, bossPlaces: BOSS_PLACES, slots,
       invoices: b.kind === "team" ? this.sql.exec("SELECT COUNT(*) AS n FROM team_invoices WHERE buyer = ?", id).toArray()[0].n : 0,
@@ -637,12 +656,17 @@ export class Stats extends DurableObject {
   }
 
   /** A shelf photo from a Pro company's active phone: counts it against today's limit. → { ok } | { error } */
-  shelfAllow(key, device, phoneDay = null) {
+  async shelfAllow(key, device, phoneDay = null) {
     const b = this.#activePhone(key, device);
     if (!b) return { error: "off" };
     if (!b.pro) return { error: "notpro" };
     if (!b.proTermsAt) return { error: "proterms", team: b.kind === "team" };
-    const list = this.#products(b.id);
+    let list = this.#products(b.id);
+    if (b.invStore) { // linked: the store's shared list
+      const inv = await this.#inv("products", b, null);
+      if (inv.error) return inv;
+      list = inv.products.map((p) => ({ id: p.id, name: p.name, size: "" }));
+    }
     if (!list.length) return { error: "noproducts", team: b.kind === "team" };
     // "Today" is the phone's own date (so the limit resets at the rep's midnight), if it's within a day of the server's.
     const utc = todayUTC();
@@ -680,24 +704,52 @@ export class Stats extends DurableObject {
       b = this.#activePhone(who?.key, who?.device);
       if (!b) return { error: "off" };
     }
-    if (!b.pro) return { error: "notpro", b };
+    const linked = Boolean(b.invStore);
+    if (!b.pro && !linked) return { error: "notpro", b };
     const canEdit = Boolean(who?.boss) || b.kind !== "team";
     if (edit && !canEdit) return { error: "readonly" };
-    return { b, canEdit };
+    return { b, canEdit, linked };
+  }
+  /** A call to the linked Marlon Inventory store. → its answer | { error: "inv" } (not reachable) | { error: "notlinked" } */
+  async #inv(method, b, ...args) {
+    if (!this.env.INV) return { error: "inv" };
+    try {
+      const r = await this.env.INV[method](b.invStore, b.id, ...args);
+      return r && typeof r === "object" ? r : { error: "inv" };
+    } catch { return { error: "inv" }; }
+  }
+  #invProduct(p, photos = null) {
+    const out = { id: p.id, name: p.name, size: "", price: p.priceCents == null ? null : p.priceCents / 100, unit: normalizeUnit(p.unit), barcode: p.barcode || "", sku: p.sku || "", stock: Number(p.stock) || 0 };
+    if (photos) out.photos = photos.filter((x) => x.product_id === p.id).map((x) => ({ id: x.id, thumb: x.thumb }));
+    return out;
   }
   #bumpCatalog(id) { this.sql.exec("UPDATE buyers SET catalog_ver = catalog_ver + 1 WHERE id = ?", id); }
-  catalog(who) {
+  async catalog(who, since = null) {
     const r = this.#catalogWho(who);
     if (r.error === "notpro") return { pro: false };
     if (r.error) return r;
+    if (r.linked) {
+      const inv = await this.#inv("products", r.b, SINCE(since));
+      if (inv.error) return inv;
+      const base = { pro: r.b.pro, linked: true, store: r.b.invName, location: inv.location || "", canEdit: r.canEdit, team: r.b.kind === "team", version: `i${inv.version}` };
+      if (inv.unchanged) return { ...base, unchanged: true };
+      const photos = this.sql.exec("SELECT id, product_id, thumb FROM product_photos WHERE buyer = ? ORDER BY created", r.b.id).toArray();
+      return { ...base, products: inv.products.map((p) => this.#invProduct(p, photos)) };
+    }
     const photos = this.sql.exec("SELECT id, product_id, thumb FROM product_photos WHERE buyer = ? ORDER BY created", r.b.id).toArray();
     const ver = this.sql.exec("SELECT catalog_ver FROM buyers WHERE id = ?", r.b.id).toArray()[0].catalog_ver;
     return { pro: true, canEdit: r.canEdit, team: r.b.kind === "team", version: ver,
       products: this.#products(r.b.id).map((p) => ({ ...p, photos: photos.filter((x) => x.product_id === p.id).map((x) => ({ id: x.id, thumb: x.thumb })) })) };
   }
-  catalogSave(who, p) {
+  async catalogSave(who, p) {
     const r = this.#catalogWho(who, { edit: true });
     if (r.error) return r;
+    if (r.linked) { // saved in the store's shared list (the size becomes part of the name there)
+      const name = p.size ? `${p.name} ${p.size}` : p.name;
+      const s = await this.#inv("save", r.b, { id: p.id || null, name, priceCents: p.priceCents, unit: p.unit, ...(p.barcode !== undefined ? { barcode: p.barcode } : {}) });
+      if (s.error) return s.error === "bad" ? { error: "unknown" } : s;
+      return { ok: true, product: { id: s.id, name, size: "", price: p.priceCents == null ? null : p.priceCents / 100, unit: p.unit, barcode: p.barcode || "" } };
+    }
     const id = r.b.id, now = new Date().toISOString();
     const clash = this.sql.exec("SELECT id FROM company_products WHERE buyer = ? AND lower(name) = lower(?) AND lower(size) = lower(?) AND id != ?", id, p.name, p.size, p.id || "").toArray()[0];
     if (clash) return { error: "duplicate" };
@@ -713,9 +765,15 @@ export class Stats extends DurableObject {
     this.#bumpCatalog(id);
     return { ok: true, product: this.#products(id).find((x) => x.id === p.id) };
   }
-  catalogDelete(who, productId) {
+  async catalogDelete(who, productId) {
     const r = this.#catalogWho(who, { edit: true });
     if (r.error) return r;
+    if (r.linked) {
+      const d = await this.#inv("remove", r.b, productId);
+      if (d.error) return d;
+      this.sql.exec("DELETE FROM product_photos WHERE buyer = ? AND product_id = ?", r.b.id, productId);
+      return { ok: true };
+    }
     this.sql.exec("DELETE FROM product_photos WHERE buyer = ? AND product_id = ?", r.b.id, productId);
     this.sql.exec("DELETE FROM company_products WHERE buyer = ? AND id = ?", r.b.id, productId);
     this.#bumpCatalog(r.b.id);
@@ -724,7 +782,7 @@ export class Stats extends DurableObject {
   catalogPhoto(who, productId, image, thumb) {
     const r = this.#catalogWho(who, { edit: true });
     if (r.error) return r;
-    if (!this.sql.exec("SELECT 1 FROM company_products WHERE buyer = ? AND id = ?", r.b.id, productId).toArray().length) return { error: "unknown" };
+    if (!r.linked && !this.sql.exec("SELECT 1 FROM company_products WHERE buyer = ? AND id = ?", r.b.id, productId).toArray().length) return { error: "unknown" };
     if (this.sql.exec("SELECT COUNT(*) AS n FROM product_photos WHERE buyer = ? AND product_id = ?", r.b.id, productId).toArray()[0].n >= PRODUCT_PHOTOS) return { error: "photos" };
     const photo = { id: `ph_${randomHex(8)}`, thumb };
     this.sql.exec("INSERT INTO product_photos (buyer, product_id, id, image, thumb, created) VALUES (?, ?, ?, ?, ?, ?)", r.b.id, productId, photo.id, image, thumb, new Date().toISOString());
@@ -745,10 +803,14 @@ export class Stats extends DurableObject {
     return row ? { ok: true, image: row.image } : { error: "unknown" };
   }
   /** A solo phone's own product list becomes My Products, once, while the company has none saved yet. */
-  catalogSeed(who, list) {
+  async catalogSeed(who, list) {
     const r = this.#catalogWho(who, { edit: true });
     if (r.error) return r;
     if (r.b.kind === "team" || who?.boss) return { error: "readonly" };
+    if (r.linked) { // the phone's own products merge into the store's list (same name or barcode = the same product)
+      const m = await this.#inv("merge", r.b, list.map((p) => ({ name: p.name, priceCents: p.priceCents, unit: p.unit, barcode: p.barcode || "" })));
+      return m.error ? m : { ok: true, seeded: m.added, matched: m.matched };
+    }
     if (this.#products(r.b.id).length) return { ok: true, seeded: 0 };
     const now = new Date().toISOString(), seen = new Set();
     let pos = 0;
@@ -761,6 +823,30 @@ export class Stats extends DurableObject {
     }
     this.#bumpCatalog(r.b.id);
     return { ok: true, seeded: pos };
+  }
+
+  // ── Linked Marlon Inventory ───────────────────────────────────────────────────────────────────────────────
+  /** Invoices from a linked company's phone: they take stock off at the store (Inventory applies only the difference). */
+  async linkSale(key, device, invoices) {
+    const b = this.#activePhone(key, device);
+    if (!b) return { error: "off" };
+    if (!b.invStore) return { error: "notlinked" };
+    return this.#inv("sale", b, invoices);
+  }
+  /** For the Inventory console's company picker. */
+  linkCompanies() {
+    return { companies: this.sql.exec("SELECT id, name, kind, pro, inv_store FROM buyers WHERE off = 0 ORDER BY name COLLATE NOCASE").toArray()
+      .map((r) => ({ id: r.id, name: r.name, kind: r.kind || "solo", pro: Boolean(r.pro), invStore: r.inv_store || null })) };
+  }
+  /** Inventory links a store to this company (or unlinks, storeId null). Answers the company's saved products to merge. */
+  setInvLink(buyerId, storeId, storeName) {
+    const b = this.#buyer(buyerId);
+    if (!b) return { error: "unknown" };
+    if (!storeId) { this.sql.exec("UPDATE buyers SET inv_store = NULL, inv_name = NULL, inv_at = NULL WHERE id = ?", b.id); return { ok: true }; }
+    this.sql.exec("UPDATE buyers SET inv_store = NULL, inv_name = NULL, inv_at = NULL WHERE inv_store = ? AND id != ?", storeId, b.id); // one company per store
+    this.sql.exec("UPDATE buyers SET inv_store = ?, inv_name = ?, inv_at = ? WHERE id = ?", storeId, storeName, b.invStore === storeId && b.invAt ? b.invAt : new Date().toISOString(), b.id);
+    return { ok: true, buyer: { id: b.id, name: b.name },
+      products: this.#products(b.id).map((p) => ({ name: p.size ? `${p.name} ${p.size}` : p.name, priceCents: p.price == null ? null : Math.round(p.price * 100), unit: p.unit })) };
   }
 
   buyers() {
@@ -832,7 +918,7 @@ export class Stats extends DurableObject {
     if (d) {
       if (d.off) return { ok: false, reason: "off" };
       this.sql.exec("UPDATE buyer_devices SET last_at = ? WHERE buyer = ? AND device = ?", now, id, device);
-      return { ok: true, team: b.kind === "team", company: b.kind === "team" ? b.name : "", pro: b.pro, termsAt: b.termsAt, proTermsAt: b.proTermsAt, businessType: b.businessType, bothTypes: b.bothTypes };
+      return { ok: true, team: b.kind === "team", company: b.kind === "team" ? b.name : "", pro: b.pro, ...linkInfo(b), termsAt: b.termsAt, proTermsAt: b.proTermsAt, businessType: b.businessType, bothTypes: b.bothTypes };
     }
     if (onlyKnown) return { ok: false, reason: "off" };
     // A rep's personal link belongs to the first phone that opened it: any other phone is turned away.
@@ -841,7 +927,7 @@ export class Stats extends DurableObject {
     if (b.active >= b.devices) return { ok: false, reason: "full" };
     const slotName = slot ? b.slots.find((x) => x.key === slot)?.name || "" : "";
     this.sql.exec("INSERT INTO buyer_devices (buyer, device, label, first_at, last_at, slot_key, boss_name) VALUES (?, ?, ?, ?, ?, ?, ?)", id, device, label, now, now, slot, slotName);
-    return { ok: true, team: b.kind === "team", company: b.kind === "team" ? b.name : "", repName: slotName, pro: b.pro, termsAt: b.termsAt, proTermsAt: b.proTermsAt, businessType: b.businessType, bothTypes: b.bothTypes };
+    return { ok: true, team: b.kind === "team", company: b.kind === "team" ? b.name : "", repName: slotName, pro: b.pro, ...linkInfo(b), termsAt: b.termsAt, proTermsAt: b.proTermsAt, businessType: b.businessType, bothTypes: b.bothTypes };
   }
 
   /** A company's first phone says what kind of business it is. Kept only while none is chosen (the first answer wins). */
@@ -1013,7 +1099,7 @@ export class Stats extends DurableObject {
       .map((r) => ({ ...JSON.parse(r.data), rep: r.device, receivedAt: r.updated }));
     const credits = b.pro ? this.sql.exec("SELECT device, data, updated FROM team_credits WHERE buyer = ?", b.id).toArray()
       .map((r) => ({ ...JSON.parse(r.data), rep: r.device, receivedAt: r.updated })) : [];
-    return { company: b.name, places: b.devices, slots: this.#bossSlots(b), pro: b.pro, businessType: b.businessType, bothTypes: b.bothTypes, termsAt: b.termsAt, proTermsAt: b.proTermsAt, credits, orders,
+    return { company: b.name, places: b.devices, slots: this.#bossSlots(b), pro: b.pro, ...linkInfo(b), businessType: b.businessType, bothTypes: b.bothTypes, termsAt: b.termsAt, proTermsAt: b.proTermsAt, credits, orders,
       reps: b.phones.map((d, i) => ({ device: d.device, name: d.repName || `Rep ${i + 1}`, label: d.label, off: d.off, lastSeen: d.lastAt })), invoices };
   }
 
@@ -1143,7 +1229,8 @@ async function api(request, env, path) {
     if (!key || !device) return json({ ok: false, reason: "unknown", contact: await stub.contact() }, 403);
     const r = await stub.activate(key, device, deviceLabel(request.headers.get("User-Agent") || ""), { onlyKnown: path === "/api/check" });
     return r.ok ? json({ ok: true, team: Boolean(r.team), company: r.company || "", repName: r.repName || "", pro: Boolean(r.pro), termsAt: r.termsAt || null, proTermsAt: r.proTermsAt || null,
-      businessType: r.businessType || null, bothTypes: Boolean(r.bothTypes) }) : json({ ok: false, reason: r.reason, contact: await stub.contact() }, 403);
+      businessType: r.businessType || null, bothTypes: Boolean(r.bothTypes), linked: Boolean(r.linked), linkedAt: r.linkedAt || null, linkedStore: r.linkedStore || "" })
+      : json({ ok: false, reason: r.reason, contact: await stub.contact() }, 403);
   }
   if (path === "/api/business-type" && request.method === "POST") {
     let body;
@@ -1296,12 +1383,33 @@ async function api(request, env, path) {
     if (allow.error === "notpro") return json({ error: "Shelf photo is part of Marlon Pro. Ask the seller to switch Pro on for your company." }, 403);
     if (allow.error === "proterms") return json({ error: allow.team ? "Marlon Pro opens once your boss accepts the Marlon Pro terms in the boss dashboard." : "Accept the Marlon Pro terms first (tap Pro on the invoice screen)." }, 403);
     if (allow.error === "noproducts") return json({ error: allow.team ? "Your boss needs to add your company's products in My Products first." : "Add your products in My Products first (dashboard → Pro), so Marlon knows what to look for." }, 400);
+    if (allow.error === "inv") return json({ error: "Marlon Inventory couldn't be reached. Try again in a minute." }, 503);
     if (allow.error === "daily") return json({ error: `You've reached today's ${SHELF_REP_DAILY} shelf checks. More are available tomorrow.` }, 429);
     const r = await shelfCount(env, { image, mime, products: allow.products, refs: allow.refs });
     if (r.error === "setup") return json({ error: r.message }, 503);
     if (r.error === "limit") return json({ error: r.message }, 429);
     if (r.error) return json({ error: r.message }, 502);
     return json({ ok: true, found: r.found, unknown: r.unknown });
+  }
+  if (path === "/api/link/sale" && request.method === "POST") {
+    let body;
+    try { body = await readJson(request, 1_000_000); } catch { return json({ error: "That was too big." }, 400); }
+    const key = hex32(body.key), device = hex32(body.device);
+    if (!key || !device) return json({ error: "This phone isn't set up." }, 400);
+    const t = (v, n) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+    const invoices = (Array.isArray(body.invoices) ? body.invoices.slice(0, 50) : []).map((x) => {
+      const id = t(x?.id, 80);
+      if (!id) return null;
+      if (x.deleted) return { id, number: t(x.number, 20), deleted: true };
+      const lines = (Array.isArray(x.lines) ? x.lines.slice(0, 500) : []).map((l) => ({ name: t(l?.name, 120), qty: Number(l?.qty), productId: typeof l?.productId === "string" ? t(l.productId, 64) : undefined,
+        price: Number.isFinite(Number(l?.price)) && l?.price !== null && l?.price !== "" ? Number(l.price) : undefined })).filter((l) => l.name && Number.isFinite(l.qty) && l.qty > 0 && l.qty < 1e7);
+      return { id, number: t(x.number, 20), at: typeof x.at === "string" ? t(x.at, 40) : undefined, lines };
+    }).filter(Boolean);
+    const r = await stub.linkSale(key, device, invoices);
+    if (r.error === "off") return json({ ok: false, reason: "off", contact: await stub.contact() }, 403);
+    if (r.error === "notlinked") return json({ ok: false, reason: "notlinked" }, 409);
+    if (r.error) return json({ error: "Marlon Inventory couldn't be reached. Your invoices are kept and sent later." }, 503);
+    return json({ ok: true, results: r.results });
   }
   if (path.startsWith("/api/pro/products") && request.method === "POST") {
     let body;
@@ -1313,14 +1421,16 @@ async function api(request, env, path) {
     const jpeg = (v, max) => (typeof v === "string" && v.length > 100 && v.length < max && /^[A-Za-z0-9+/=]+$/.test(v) ? v : null);
     const sub = path.slice("/api/pro/products".length);
     let r;
-    if (sub === "") r = await stub.catalog(who);
+    if (sub === "") r = await stub.catalog(who, typeof body.since === "string" ? body.since.slice(0, 20) : null);
     else if (sub === "/save") {
       const p = body.product || {};
       const name = txt(p.name, 80), size = txt(p.size, 40);
       if (!name) return json({ error: "Type the product's name." }, 400);
       const price = p.price === null || p.price === undefined || p.price === "" ? null : Number(String(p.price).replace(/[$,\s]/g, ""));
       if (price !== null && (!Number.isFinite(price) || price < 0 || price > 1e7)) return json({ error: "The price should be a number, like 2.50." }, 400);
-      r = await stub.catalogSave(who, { id: p.id ? oid(p.id) : null, name, size, priceCents: price === null ? null : Math.round(price * 100), unit: normalizeUnit(p.unit) });
+      const barcode = p.barcode === undefined ? undefined : String(p.barcode ?? "").replace(/\s+/g, "").slice(0, 64);
+      if (barcode && !/^[A-Za-z0-9._-]+$/.test(barcode)) return json({ error: "A barcode is letters and numbers only." }, 400);
+      r = await stub.catalogSave(who, { id: p.id ? oid(p.id) : null, name, size, priceCents: price === null ? null : Math.round(price * 100), unit: normalizeUnit(p.unit), barcode });
     } else if (sub === "/delete") r = await stub.catalogDelete(who, oid(body.id) || "");
     else if (sub === "/photo") {
       const image = jpeg(body.image, 400000), thumb = jpeg(body.thumb, 30000);
@@ -1331,7 +1441,8 @@ async function api(request, env, path) {
     else if (sub === "/seed") {
       const list = (Array.isArray(body.products) ? body.products : []).map((x) => {
         const price = x?.price === null || x?.price === undefined ? null : Number(x.price);
-        return { name: txt(x?.name, 80), priceCents: Number.isFinite(price) && price >= 0 ? Math.round(price * 100) : null, unit: normalizeUnit(x?.unit) };
+        const bc = String(x?.barcode ?? "").replace(/\s+/g, "").slice(0, 64);
+        return { name: txt(x?.name, 80), priceCents: Number.isFinite(price) && price >= 0 ? Math.round(price * 100) : null, unit: normalizeUnit(x?.unit), barcode: /^[A-Za-z0-9._-]+$/.test(bc) ? bc : "" };
       }).filter((x) => x.name);
       r = await stub.catalogSeed(who, list);
     } else return json({ error: "Not found" }, 404);
@@ -1339,6 +1450,8 @@ async function api(request, env, path) {
     if (r.error === "off") return json({ error: "This phone's access has been switched off.", contact: await stub.contact() }, 403);
     if (r.error === "notpro") return json({ error: "My Products is part of Marlon Pro. Ask the seller to switch Pro on for your company." }, 403);
     if (r.error === "readonly") return json({ error: "Your boss manages your company's products." }, 403);
+    if (r.error === "inv") return json({ error: "Marlon Inventory couldn't be reached. Try again in a minute." }, 503);
+    if (r.error === "notlinked") return json({ error: "This company's Marlon Inventory link was switched off. Pull down to refresh." }, 409);
     if (r.error === "duplicate") return json({ error: "You already have a product with that name and size." }, 409);
     if (r.error === "limit") return json({ error: `A company can save up to ${SHELF_MAX_PRODUCTS} products.` }, 409);
     if (r.error === "photos") return json({ error: `Each product can have up to ${PRODUCT_PHOTOS} photos. Delete one first.` }, 409);
@@ -1598,6 +1711,17 @@ function respond(request, path, f, status = 200) {
   for (const r of RULES) if (matches(r.pattern, path)) for (const [k, v] of Object.entries(r.headers)) headers.set(k, v);
   if (status === 200 && request.headers.get("If-None-Match") === f.etag) return new Response(null, { status: 304, headers });
   return new Response(request.method === "HEAD" ? null : bodyOf(path, f), { status, headers });
+}
+
+/** What the marlon-inventory Worker can ask (its MARLON service binding; never on the internet). */
+export class MarlonLink extends WorkerEntrypoint {
+  #stub() { return this.env.STATS.get(this.env.STATS.idFromName("all")); }
+  async companies() { return this.#stub().linkCompanies(); }
+  async setLink(buyerId, storeId, storeName) {
+    const ok = (v) => typeof v === "string" && /^[0-9a-f]{32}$/.test(v);
+    if (!ok(buyerId) || (storeId !== null && !ok(storeId))) return { error: "unknown" };
+    return this.#stub().setInvLink(buyerId, storeId, String(storeName || "").replace(/\s+/g, " ").trim().slice(0, 80));
+  }
 }
 
 export default {

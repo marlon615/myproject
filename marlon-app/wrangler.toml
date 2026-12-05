@@ -30,3 +30,10 @@ PAY_ORIGIN = "https://marlon-pay.marlon615.workers.dev"
 binding = "PAY"
 service = "marlon-pay"
 entrypoint = "PayAdmin"
+
+# Linked Marlon Inventory: a linked company's products, prices, barcodes and stock come from its Inventory store, and its
+# invoices take stock off there (Inventory's InvLink entrypoint). Inventory reaches this Worker's MarlonLink entrypoint.
+[[services]]
+binding = "INV"
+service = "marlon-inventory"
+entrypoint = "InvLink"

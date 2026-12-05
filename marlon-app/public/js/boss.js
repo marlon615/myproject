@@ -271,7 +271,7 @@ let productsBox = null;
 function productsSection() {
   if (!productsBox) {
     productsBox = myProductsSection({
-      load: async () => { const r = await call("/api/pro/products", { method: "POST", auth: true, body: {} }).catch(() => null); return r?.ok && r.data.pro ? r.data : null; },
+      load: async () => { const r = await call("/api/pro/products", { method: "POST", auth: true, body: {} }).catch(() => null); return r?.ok && (r.data.pro || r.data.linked) ? r.data : null; },
       api: (sub, body) => call(`/api/pro/products${sub}`, { method: "POST", auth: true, body }),
     });
     productsBox.classList.add("card", "boss-card", "boss-pro-card");
@@ -405,7 +405,7 @@ function render(data, offline) {
     typesFrom(data).rentals || data.invoices.some((inv) => inv.rental) ? rentalSection(data, repName) : null,
     repsSection(data),
     data.pro && !proOk && !offline ? bossTerms("pro") : null,
-    data.pro && proOk ? productsSection() : null,
+    (data.pro && proOk) || data.linked ? productsSection() : null, // Pro, or linked to Marlon Inventory (the shared list)
     data.pro && proOk ? accountantSection(data, repName, offline) : null,
     data.pro && proOk ? returnsSection(data, repName) : null,
     data.pro && proOk ? ordersSection(data, repName, offline) : null,

@@ -3,3 +3,4 @@
 tests/output-*.png
 worker/assets.generated.js
 tests/output-*.pdf
+tests/output/

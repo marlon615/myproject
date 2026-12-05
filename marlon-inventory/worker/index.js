@@ -12,7 +12,13 @@
  *   POST /api/v1/sales  Authorization: Bearer <API key>   { id, type?, location?, at?, lines: [{ sku|barcode|name, quantity, price? }] }
  *   POST /hook/<shopify|square|lightspeed|loyverse|clover|marlon>/<API key>   each POS's own webhook
  * Maker's Console: page /console, API /api/console/<action> { ck } (CONSOLE_KEY secret).
+ *   POST /api/console/marlon-companies → { companies }  Marlon companies (through the MARLON service binding)
+ *   POST /api/console/marlon-link { id, buyer|null }     "Link Marlon invoicing": one shared product list for that store and
+ *                                company (the company's saved products merge in without duplicates); null unlinks
+ * Linked Marlon invoicing (Worker to Worker, never on the internet): the marlon-app Worker calls InvLink through its INV
+ * service binding. Products, prices and barcodes come from this store's list; every invoice takes stock off.
  */
+import { WorkerEntrypoint } from "cloudflare:workers";
 import { FILES, RULES } from "./assets.generated.js";
 import { parseList } from "./parse.mjs";
 import { fromApi, fromCloverOrder, fromFile, fromLightspeed, fromLoyverse, fromMarlon, fromShopify, fromSquareOrder } from "./pos.mjs";
@@ -27,6 +33,35 @@ const DAY = /^\d{4}-\d{2}-\d{2}/;
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "content-type, authorization", "Access-Control-Max-Age": "86400" };
 const json = (data, status = 200, extra = {}) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...extra } });
 const hub = (env) => env.HUB.get(env.HUB.idFromName("hub"));
+const barcodeOf = (v) => { const t = txt(v, 64).replace(/\s+/g, ""); return /^[A-Za-z0-9._-]{1,64}$/.test(t) ? t : ""; };
+const UNITS = new Set(["each", "dozen", "bag", "lb", "kg", "case", "box", "pack"]);
+const unitOf = (v) => (UNITS.has(String(v || "").toLowerCase()) ? String(v).toLowerCase() : "each");
+const centsIn = (v) => (v === null || v === undefined || v === "" ? null : Number.isInteger(v) && v >= 0 && v <= 1e11 ? v : undefined);
+
+/** What the marlon-app Worker can do for a store linked to one of its companies (each call names both, and the store
+ *  must be linked to exactly that company). Prices in whole cents. */
+export class InvLink extends WorkerEntrypoint {
+  async products(storeId, buyerId, since = null) { return hub(this.env).linkProducts(String(storeId), String(buyerId), since); }
+  async save(storeId, buyerId, p) {
+    const name = txt(p?.name, 120), priceCents = centsIn(p?.priceCents);
+    if (!name || priceCents === undefined) return { error: "bad" };
+    return hub(this.env).linkSave(String(storeId), String(buyerId), { id: oid(p.id), name, priceCents, unit: unitOf(p.unit), barcode: p.barcode === undefined ? undefined : barcodeOf(p.barcode) });
+  }
+  async remove(storeId, buyerId, id) { return oid(id) ? hub(this.env).linkDelete(String(storeId), String(buyerId), id) : { error: "unknown" }; }
+  /** Marlon invoices: { id, number, at, deleted?, lines: [{ name, qty, productId, price }] }. */
+  async sale(storeId, buyerId, invoices) {
+    const sales = (Array.isArray(invoices) ? invoices.slice(0, 50) : []).map((b) => {
+      const s = fromMarlon(b); if (!s) return null;
+      s.lines = s.lines.map((l) => ({ ...l, item: l.key.startsWith("marlon:") ? oid(l.key.slice(7)) || undefined : undefined })); // the product is the store's item
+      return s;
+    }).filter(Boolean);
+    return hub(this.env).linkSale(String(storeId), String(buyerId), sales);
+  }
+  async merge(storeId, buyerId, list) {
+    const clean = (Array.isArray(list) ? list.slice(0, 5000) : []).map((p) => ({ name: txt(p?.name, 120), priceCents: centsIn(p?.priceCents) ?? null, unit: unitOf(p?.unit), barcode: barcodeOf(p?.barcode) })).filter((p) => p.name);
+    return hub(this.env).linkMerge(String(storeId), String(buyerId), clean);
+  }
+}
 const REASON = {
   unknown: "This link isn't valid. Ask for the current link.",
   off: "This link has been switched off.",
@@ -201,7 +236,30 @@ async function consoleApi(request, env, action) {
   const h = hub(env), id = hex32(body.id);
   if (action === "stores") return json(await h.adminStores(PRICE_USD));
   if (action === "create") { const nm = txt(body.name, 80); return nm ? json(await h.adminCreate(nm, PRICE_USD)) : json({ error: "Type the store's name." }, 400); }
+  if (action === "marlon-companies") {
+    if (!env.MARLON) return json({ error: "Marlon isn't connected to Inventory yet." }, 503);
+    return json({ ok: true, companies: (await env.MARLON.companies()).companies });
+  }
   if (!id) return json({ error: "unknown store" }, 400);
+  if (action === "marlon-link") {
+    if (!env.MARLON) return json({ error: "Marlon isn't connected to Inventory yet." }, 503);
+    const stores = (await h.adminStores(PRICE_USD)).stores, st = stores.find((x) => x.id === id);
+    if (!st) return json({ error: "unknown store" }, 400);
+    if (body.buyer === null) {
+      if (st.marlon) await env.MARLON.setLink(st.marlon.id, null, "");
+      return json(await h.adminLink(id, null, PRICE_USD));
+    }
+    const buyer = hex32(body.buyer);
+    if (!buyer) return json({ error: "Choose the Marlon company." }, 400);
+    if (!st.paid) return json({ error: "Mark the store paid first: an unpaid store can't be linked." }, 400);
+    const m = await env.MARLON.setLink(buyer, id, st.name);
+    if (!m?.ok) return json({ error: m?.error === "unknown" ? "That Marlon company wasn't found." : "Marlon didn't accept the link." }, 400);
+    for (const other of stores) if (other.id !== id && other.marlon?.id === buyer) await h.adminLink(other.id, null, PRICE_USD); // one store per company
+    if (st.marlon && st.marlon.id !== buyer) await env.MARLON.setLink(st.marlon.id, null, "");                                 // the store's old company
+    await h.adminLink(id, { id: buyer, name: txt(m.buyer.name, 80) }, PRICE_USD);
+    const merged = await h.linkMerge(id, buyer, (m.products || []).map((p) => ({ name: txt(p?.name, 120), priceCents: centsIn(p?.priceCents) ?? null, unit: unitOf(p?.unit), barcode: barcodeOf(p?.barcode) })).filter((p) => p.name));
+    return json({ ok: true, merged, store: (await h.adminStores(PRICE_USD)).stores.find((x) => x.id === id) });
+  }
   if (action === "set") {
     const c = {};
     for (const k of ["paid", "ownerOff", "newOwner"]) if (body[k] !== undefined) c[k] = Boolean(body[k]);

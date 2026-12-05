@@ -99,6 +99,9 @@ export const settings = {
 
 const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name);
 
+/** A linked Marlon Inventory product also carries its barcode and the stock at the store (null = not linked). */
+const linkedFields = (w) => ({ barcode: w.barcode || "", stock: typeof w.stock === "number" ? w.stock : null });
+
 export const products = {
   /** Products in list order. Hidden (removed) products are left out unless includeHidden. */
   async all({ includeHidden = false } = {}) {
@@ -120,14 +123,14 @@ export const products = {
           const w = want.get(p.id);
           if (!w) { if (!p.hidden) await put({ ...p, hidden: true }); continue; }
           const name = w.size ? `${w.name} ${w.size}` : w.name;
-          const next = { ...p, name, baseName: w.name, size: w.size || "", price: w.price ?? null, unit: normalizeUnit(w.unit), order: w.order, hidden: false };
+          const next = { ...p, name, baseName: w.name, size: w.size || "", price: w.price ?? null, unit: normalizeUnit(w.unit), order: w.order, hidden: false, ...linkedFields(w) };
           if (JSON.stringify(next) !== JSON.stringify(p)) await put(next);
           want.delete(p.id);
         } else if (Boolean(p.hiddenByCompany) !== Boolean(list?.length)) await put({ ...p, hiddenByCompany: Boolean(list?.length) });
       }
       for (const w of want.values()) {
         await put({ id: w.id, name: w.size ? `${w.name} ${w.size}` : w.name, baseName: w.name, size: w.size || "", price: w.price ?? null, unit: normalizeUnit(w.unit),
-          order: w.order, company: true, custom: false, hidden: false, createdAt: nowISO() });
+          order: w.order, company: true, custom: false, hidden: false, ...linkedFields(w), createdAt: nowISO() });
       }
       return changed;
     });

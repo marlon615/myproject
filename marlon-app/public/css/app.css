@@ -110,6 +110,11 @@ svg.icon {
 .prod-name { font-size: 17px; line-height: 1.25; }
 .is-on .prod-name { font-weight: 650; }
 .prod-removed { display: block; font-size: 12.5px; font-weight: 500; color: var(--muted); }
+/* Linked Marlon Inventory: the store's stock under each product, and a warning when a line asks for more */
+.prod-stock { display: block; font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.prod-stock.is-out { color: var(--danger); font-weight: 650; }
+.stock-warn { margin: 6px 0 2px; padding: 6px 10px; border-radius: 8px; background: var(--danger-soft); color: var(--danger); font-size: 14px; font-weight: 600; }
+.stock-warn[hidden] { display: none; }
 
 .prod-detail {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;

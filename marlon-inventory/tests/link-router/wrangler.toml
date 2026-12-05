@@ -1,0 +1,10 @@
+# Test only (tests/link.test.cjs): routes inv.localhost to marlon-inventory and the rest to marlon-app. Never deployed.
+name = "link-test-router"
+main = "index.js"
+compatibility_date = "2026-10-01"
+[[services]]
+binding = "INVW"
+service = "marlon-inventory"
+[[services]]
+binding = "MW"
+service = "marlon-app"

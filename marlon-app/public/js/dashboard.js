@@ -463,7 +463,7 @@ async function loadData() {
     invoices.all(), products.all({ includeHidden: true }), settings.get("paper", 58), settings.get("pinResetAt", null), settings.get("license", null), credits.all(), orders.all(), cachedCatalog(),
   ]);
   data = { invoices: list.map(withTotals), products: prods, paper: Number(paper) === 80 ? 80 : 58, pinResetAt, pro: Boolean(lic?.pro), proOk: termsAgreed(lic, "pro"), credits: cns, orders: ods,
-    catalogActive: Boolean(lic?.pro && cat?.products?.length), catalogEdit: Boolean(cat?.canEdit),
+    catalogActive: Boolean((lic?.pro && cat?.products?.length) || (lic?.linked && cat?.linked)), catalogEdit: Boolean(cat?.canEdit), linked: Boolean(lic?.linked && cat?.linked),
     rentals: typesFrom(lic).rentals || list.some((inv) => inv.rental) }; // Rentals: the "Out now" board (never for a delivery-only business)
   TABS = data.pro ? [BASE_TABS[0], BASE_TABS[1], ["pro", "Pro"], BASE_TABS[2]] : BASE_TABS;
   if (view.tab === "pro" && !data.pro) view.tab = "overview";
@@ -1377,6 +1377,12 @@ async function setPaper(mm) {
 
 function productsSection() {
   // Marlon Pro · My Products in use: the list comes from the company's saved products (one place to change it).
+  // Linked Marlon Inventory: the shared list is edited right here (Pro or not); it's the same list as in Marlon Inventory.
+  if (data.linked) {
+    const mine = myProductsSection({ load: async () => (await syncCatalog().catch(() => null)) || cachedCatalog(), api: catalogApi,
+      onChanged: async () => { await syncCatalog().catch(() => {}); } });
+    return settingsSection("dash-h-products", "Products", mine);
+  }
   if (data.catalogActive) {
     return settingsSection("dash-h-products", "Products",
       h("p", { class: "dash-help", id: "dash-products-managed" }, data.catalogEdit

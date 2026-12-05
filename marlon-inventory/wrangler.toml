@@ -17,3 +17,10 @@ tag = "v1"
 new_sqlite_classes = ["InvHub"]
 
 # Secrets (wrangler secret put, never in this file): CONSOLE_KEY (32 hex) opens the Maker's Console.
+
+# Linked Marlon invoicing: this Worker asks the marlon-app Worker for its companies and tells it which store a company
+# is linked to (its MarlonLink entrypoint), and marlon-app reads and writes the store's products through InvLink here.
+[[services]]
+binding = "MARLON"
+service = "marlon-app"
+entrypoint = "MarlonLink"

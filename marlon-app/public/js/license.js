@@ -98,7 +98,7 @@ export async function ensureAccess(container) {
     if (saved.state === "off") return recheckOff(saved);
     cleanUrl();
     checkLater(saved); // when online: is this phone still switched on? (never holds up opening the app)
-    return { ok: true, team: Boolean(saved.team), company: saved.company || "", repName: saved.repName || "", pro: Boolean(saved.pro),
+    return { ok: true, team: Boolean(saved.team), company: saved.company || "", repName: saved.repName || "", pro: Boolean(saved.pro), linked: Boolean(saved.linked),
       businessType: saved.businessType || null, bothTypes: Boolean(saved.bothTypes) };
   }
   if (!urlKey) return show("nolink", await contactText());
@@ -118,7 +118,7 @@ async function activate(key) {
   }
   if (r.ok) {
     await settings.set("license", { key, device, state: "on", team: Boolean(r.team), company: r.company || "", repName: r.repName || "", pro: Boolean(r.pro),
-      termsAt: r.termsAt || null, proTermsAt: r.proTermsAt || null, businessType: r.businessType || null, bothTypes: Boolean(r.bothTypes), at: new Date().toISOString() });
+      termsAt: r.termsAt || null, proTermsAt: r.proTermsAt || null, businessType: r.businessType || null, bothTypes: Boolean(r.bothTypes), ...linkOf(r), at: new Date().toISOString() });
     cleanUrl();
     return { ok: true, activated: true, team: Boolean(r.team), company: r.company || "", repName: r.repName || "", pro: Boolean(r.pro),
       businessType: r.businessType || null, bothTypes: Boolean(r.bothTypes) };
@@ -132,7 +132,7 @@ async function recheckOff(saved) {
   try {
     const r = await call("/api/check", { key: saved.key, device: saved.device });
     if (r.ok) {
-      await settings.set("license", { ...saved, state: "on", team: Boolean(r.team), pro: Boolean(r.pro), termsAt: r.termsAt || saved.termsAt || null, proTermsAt: r.proTermsAt || saved.proTermsAt || null });
+      await settings.set("license", { ...saved, state: "on", team: Boolean(r.team), pro: Boolean(r.pro), ...linkOf(r), termsAt: r.termsAt || saved.termsAt || null, proTermsAt: r.proTermsAt || saved.proTermsAt || null });
       cleanUrl();
       return { ok: true, team: Boolean(r.team), pro: Boolean(r.pro) };
     }
@@ -147,9 +147,10 @@ function checkLater(saved) {
     try {
       const r = await call("/api/check", { key: saved.key, device: saved.device });
       if (r.ok) {
-        const pro = Boolean(r.pro), proChanged = pro !== Boolean(saved.pro);
-        if (Boolean(r.team) !== Boolean(saved.team) || proChanged) { saved = { ...saved, team: Boolean(r.team), pro }; await settings.set("license", saved); }
-        if (proChanged) document.dispatchEvent(new CustomEvent("license:pro", { detail: { pro } }));
+        const pro = Boolean(r.pro), proChanged = pro !== Boolean(saved.pro), link = linkOf(r);
+        const linkChanged = link.linked !== Boolean(saved.linked) || link.linkedAt !== (saved.linkedAt || null) || link.linkedStore !== (saved.linkedStore || "");
+        if (Boolean(r.team) !== Boolean(saved.team) || proChanged || linkChanged) { saved = { ...saved, team: Boolean(r.team), pro, ...link }; await settings.set("license", saved); }
+        if (proChanged || linkChanged) document.dispatchEvent(new CustomEvent("license:pro", { detail: { pro, linked: link.linked } }));
         saved = await mergeTypes(r, saved);
         await mergeTerms(r);
         await sendPendingTerms();
@@ -164,7 +165,12 @@ function checkLater(saved) {
   };
   run();
   window.addEventListener("online", run);
+  // Back in the app: asks again (at most once a minute), so a new Marlon Inventory link or Pro reaches the phone soon.
+  let last = Date.now();
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - last > 60000) { last = Date.now(); run(); } });
 }
+/** Linked Marlon Inventory: one shared product list with the store, and invoices take stock off there. */
+const linkOf = (r) => ({ linked: Boolean(r.linked), linkedAt: r.linkedAt || null, linkedStore: r.linkedStore || "" });
 
 // ── Business type (Deliveries or Rentals) ────────────────────────────────────────────────────────────────────────
 /**

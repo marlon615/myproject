@@ -4,14 +4,14 @@
  */
 import { init as initDb, credits, invoices, products, profile, settings } from "./db.js";
 import { setupPro } from "./pro.js";
-import { startCatalogSync } from "./catalog.js";
+import { cachedCatalog, catalogApi, startCatalogSync, syncCatalog } from "./catalog.js";
 import { runSetup } from "./setup.js";
 import { track } from "./usage.js";
 import { businessTypes, chooseBusinessType, ensureAccess, ensureTerms } from "./license.js";
 import { setupRental, newRental } from "./rental.js";
 import { isChargeLine, rentalMoney, typesFrom } from "./rental-calc.js";
 import { startTeamSync, syncNow } from "./team.js";
-import { startInventoryLink } from "./inventory-link.js";
+import { sentQtyFor, startInventoryLink } from "./inventory-link.js";
 import {
   business, setBusiness, UNITS, UNIT_NAMES, debounce, defaultUnitFor, fillUsualPrice, h, invoiceNo, itemsMissingPrice, lineTotal, money,
   normalizeUnit, parseAmount, priceInputText, qtyText, signedOnText, storeKey, sumTotals, todayISO, uid, withTotals,
@@ -63,6 +63,7 @@ const state = {
   savedAt: null,
   paymentSet: false,  // this invoice's payment is recorded (owner only: it's never shown on this screen)
   creditAvail: [],    // Marlon Pro: this store's credit notes with credit left [{ id, number, left }] (db.js applies them on save)
+  sentQty: {},        // linked Marlon Inventory: what this invoice already took off stock, per product (not counted against it)
 };
 const rows = new Map(); // productId → { li, cb, qty, price, total, detail, product }
 let pad = null;
@@ -121,7 +122,9 @@ async function start() {
     startTeamSync(); // team rep: invoices go to the boss whenever there's internet
     document.addEventListener("team:paid", (e) => toast(`Your boss marked ${e.detail.changed} invoice${e.detail.changed === 1 ? "" : "s"} as paid.`));
   }
-  startInventoryLink(); // Marlon Inventory (only if a connection code was saved in Settings)
+  startInventoryLink(); // Marlon Inventory (linked in the Inventory console, or a connection code saved in Settings)
+  // Invoices just took stock off: fetch the new counts now (the list refresh then updates the stock warnings).
+  document.addEventListener("inventory:sent", () => { syncCatalog().catch(() => {}).finally(() => refreshSentQty()); });
   track("open");
   state.qrMode = (await settings.get("qrMode", "link")) === "text" ? "text" : "link";
   state.products = await products.all();
@@ -215,6 +218,7 @@ async function newDraft(from = null) {
   pad.clear();
   thanks.reset();
   state.creditAvail = [];
+  state.sentQty = {};
   renderAll();
   refreshCredit();
   if (from) scheduleSave();
@@ -236,8 +240,10 @@ async function loadInvoice(inv) {
   for (const it of inv.items || []) addLineFromItem(it);
   state.nextNumber = await invoices.peekNextNumber();
   state.savedAt = inv.updatedAt ? new Date(inv.updatedAt) : null;
+  state.sentQty = {};
   renderAll();
   refreshCredit();
+  refreshSentQty();
   await pad.fromDataURL(state.inv.signature);
   if (state.inv.signature) thanks.showSigned(); else thanks.reset();
   renderSignState();
@@ -387,6 +393,27 @@ function svgIcon(d, cls = "icon") {
   return svg;
 }
 
+/** Linked Marlon Inventory: how many of a product are free for this invoice (the store's stock plus what this invoice
+ *  already took off), or null when the product has no stock count (not linked). */
+function stockFor(p) {
+  if (!p || typeof p.stock !== "number") return null;
+  return p.stock + (Number(state.sentQty[p.id]) || 0);
+}
+/** "Only 3 in stock" / "Out of stock" for a ticked line that asks for more than the store has (a warning, never a block). */
+function stockShort(pid) {
+  const r = rows.get(pid), l = state.lines.get(pid), have = stockFor(r?.product);
+  if (have === null || !l?.on) return null;
+  const want = parseAmount(l.qty) ?? 0;
+  if (want <= have) return null;
+  return have <= 0 ? "Out of stock" : `Only ${fmtQty(have)} in stock`;
+}
+const fmtQty = (n) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
+async function refreshSentQty() {
+  const id = state.inv.id;
+  state.sentQty = id ? await sentQtyFor(id).catch(() => ({})) : {};
+  if (id === state.inv.id) for (const pid of rows.keys()) updateRow(pid);
+}
+
 function renderList() {
   rows.clear();
   const all = [...state.products, ...state.extra.map((x) => ({ ...x, removed: true }))];
@@ -422,9 +449,12 @@ function buildRow(p) {
     h("label", { class: "prod-check", for: `${id}-cb` },
       cb,
       h("span", { class: "prod-box", "aria-hidden": "true" }, svgIcon(CHECK_PATH)),
-      h("span", { class: "prod-name" }, p.name, p.removed ? h("span", { class: "prod-removed" }, "removed from list") : null)),
+      h("span", { class: "prod-name" }, p.name, p.removed ? h("span", { class: "prod-removed" }, "removed from list") : null,
+        typeof p.stock === "number" ? h("span", { class: "prod-stock" }) : null)),
     detail);
-  rows.set(p.id, { li, cb, qty, unit, price, total, detail, product: p });
+  const warn = typeof p.stock === "number" ? h("p", { class: "stock-warn", role: "status", hidden: true }) : null;
+  if (warn) li.append(warn);
+  rows.set(p.id, { li, cb, qty, unit, price, total, detail, product: p, warn, stockEl: li.querySelector(".prod-stock") });
   updateRow(p.id);
   return li;
 }
@@ -437,6 +467,8 @@ function updateRow(pid) {
   r.li.classList.toggle("is-on", on);
   r.cb.checked = on;
   r.detail.hidden = !on;
+  if (r.stockEl) { const have = stockFor(r.product); r.stockEl.textContent = have <= 0 ? "Out of stock" : `${fmtQty(have)} in stock`; r.stockEl.classList.toggle("is-out", have <= 0); }
+  if (r.warn) { const short = stockShort(pid); r.warn.hidden = !short; r.warn.textContent = short ? `${short} at the store. You can still invoice it.` : ""; r.li.classList.toggle("stock-short", Boolean(short)); }
   if (!on) return;
   r.unit.value = l.unit || defaultUnitFor(r.product);
   const hasPrice = parseAmount(l.price) !== null;
@@ -630,6 +662,20 @@ function applyGate(missing) {
 }
 
 /** On a signed invoice, any change first asks; yes clears the signature. */
+/** A new product from the invoice screen. Linked to Marlon Inventory: it goes into the shared list (needs the internet),
+ *  and a name that's already there just ticks that product. Otherwise it joins this phone's list. */
+async function addProduct(name) {
+  const [lic, cat] = await Promise.all([settings.get("license", null), cachedCatalog()]);
+  if (!(lic?.linked && cat?.linked && cat.canEdit)) return products.add(name);
+  const same = () => state.products.find((x) => x.name.toLowerCase() === name.replace(/\s+/g, " ").trim().toLowerCase());
+  if (same()) return same();
+  const r = await catalogApi("/save", { product: { name } }).catch(() => null);
+  if (r?.status === 409) { await syncCatalog().catch(() => {}); state.products = await products.all(); if (same()) return same(); }
+  if (!r?.ok) { toast(r?.data?.error || "Adding a product needs the internet while Marlon is linked to Marlon Inventory."); return null; }
+  await syncCatalog().catch(() => {});
+  return (await products.get(r.data.product.id)) || { id: r.data.product.id, name: r.data.product.name };
+}
+
 async function allowChange() {
   if (state.inv.rental?.returned) {
     await alertSheet({ title: "This rental is closed", message: "The items were picked up and the customer signed the final invoice, so it can't be changed. Start a new invoice instead." });
@@ -748,7 +794,8 @@ function wireEvents() {
     if (!name) { el.addName.focus(); return; }
     if (!(await allowChange())) return;
     try {
-      const p = await products.add(name);
+      const p = await addProduct(name);
+      if (!p) return;
       state.products = await products.all();
       state.extra = state.extra.filter((x) => x.name.toLowerCase() !== p.name.toLowerCase());
       renderList();
@@ -875,6 +922,16 @@ async function output(button, action) {
       cancelText: "Add prices",
     });
     if (!ok) { rows.get(missing[0].productId)?.price.focus(); return; }
+  }
+  const short = d.items.map((it) => ({ it, why: stockShort(it.productId) })).filter((x) => x.why);
+  if (short.length) {
+    const ok = await confirmSheet({
+      title: short.length === 1 ? `${short[0].it.name}: ${short[0].why.toLowerCase()}` : `${short.length} items are short at the store`,
+      message: short.length === 1 ? "Marlon Inventory shows less than this invoice asks for." : short.map((x) => `${x.it.name}: ${x.why.toLowerCase()}`).join("\n"),
+      okText: "Continue anyway",
+      cancelText: "Change quantities",
+    });
+    if (!ok) { rows.get(short[0].it.productId)?.qty.focus(); return; }
   }
   const run = action(d); // first thing after the tap: Bluetooth and share need the tap's permission
   track(button === el.print ? "print" : button === el.sharePdf ? "pdf" : "picture");
@@ -1073,6 +1130,7 @@ const hooks = {
   },
   async onProductsChanged() {
     state.products = await products.all();
+    state.sentQty = state.inv.id ? await sentQtyFor(state.inv.id).catch(() => ({})) : {};
     // Ticked products that were removed from the list stay on this invoice (shown at the end).
     for (const [pid, l] of state.lines) {
       if (l.on && !state.products.some((p) => p.id === pid) && !state.extra.some((x) => x.id === pid)) state.extra.push({ id: pid, name: l.name });

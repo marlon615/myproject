@@ -59,7 +59,9 @@ export function myProductsSection({ load, api, onChanged = () => {}, readOnlyNot
     const put = (...nodes) => box.replaceChildren(...nodes.flat().filter((n) => n !== null && n !== undefined && n !== false)); // (replaceChildren would print "null")
     put(
       h("div", { class: "mp-head" }, h("h2", { class: "section-title mp-title", id: "mp-h" }, "My Products"), h("span", { class: "mp-count", id: "mp-count" }, `${list.length} product${list.length === 1 ? "" : "s"}`)),
-      h("p", { class: "mp-note" }, cat.canEdit
+      cat.linked ? h("p", { class: "mp-note mp-linked", id: "mp-linked" }, `Shared with Marlon Inventory${cat.store ? ` (${cat.store})` : ""}: one product list for both apps. `
+        + (cat.canEdit ? "Add or change a product here or in Marlon Inventory; the other app shows it within about 15 seconds." : "Your boss or Marlon Inventory changes it; it updates here by itself.")) : null,
+      cat.linked ? null : h("p", { class: "mp-note" }, cat.canEdit
         ? "Your company's own products, with photos. Shelf photo matches only these, and shows “Unknown product” for anything else. Only your company can see them."
         : `${readOnlyNote} Shelf photo matches only these products.`),
       notice,
@@ -73,7 +75,8 @@ export function myProductsSection({ load, api, onChanged = () => {}, readOnlyNot
     return h("li", { class: "mp-item", dataset: { id: p.id } },
       h("div", { class: "mp-thumbs" }, p.photos.length ? p.photos.map((ph) => h("button", { type: "button", class: "mp-thumb", "aria-label": `Photo of ${p.name}`, onclick: () => viewPhoto(ph.id, p) },
         h("img", { src: `data:image/jpeg;base64,${ph.thumb}`, alt: "" }))) : h("span", { class: "mp-nophoto", "aria-hidden": "true" }, "No photo")),
-      h("div", { class: "mp-info" }, h("strong", { class: "mp-name" }, p.name), p.size ? h("span", { class: "mp-size" }, p.size) : null, h("span", { class: "mp-price" }, priceText(p))),
+      h("div", { class: "mp-info" }, h("strong", { class: "mp-name" }, p.name), p.size ? h("span", { class: "mp-size" }, p.size) : null, h("span", { class: "mp-price" }, priceText(p)),
+        cat.linked ? h("span", { class: `mp-stock${p.stock <= 0 ? " is-out" : ""}` }, `${p.stock <= 0 ? "Out of stock" : `${p.stock} in stock`}${p.barcode ? ` · ${p.barcode}` : ""}`) : null),
       cat.canEdit ? h("button", { type: "button", class: "btn btn-small mp-edit", "aria-label": `Edit ${p.name}`, onclick: () => { editing = p.id; notice = null; render(); } }, "Edit") : null);
   }
 
@@ -84,6 +87,7 @@ export function myProductsSection({ load, api, onChanged = () => {}, readOnlyNot
     const price = h("input", { type: "text", class: "mp-in-price", inputmode: "decimal", placeholder: "0.00", value: p?.price === null || p?.price === undefined ? "" : String(p.price.toFixed(2)) });
     const unit = h("select", { class: "mp-in-unit" }, UNITS.map(([v, l]) => h("option", { value: v }, l)));
     unit.value = p?.unit || "each";
+    const barcode = h("input", { type: "text", class: "mp-in-barcode", inputmode: "numeric", maxlength: "64", autocomplete: "off", placeholder: "Scan or type (optional)", value: p?.barcode || "" });
     const err = h("p", { class: "mp-msg is-bad", role: "alert", hidden: true });
     const fail = (t) => { err.textContent = t; err.hidden = false; };
     const file = h("input", { type: "file", accept: "image/*", capture: "environment", class: "mp-file", hidden: true });
@@ -117,7 +121,8 @@ export function myProductsSection({ load, api, onChanged = () => {}, readOnlyNot
       if (!name.value.trim()) return fail("Type the product's name.");
       if (price.value.trim() && !/^\$?\s*\d+(\.\d{1,2})?$/.test(price.value.trim().replace(/,/g, ""))) return fail("The price should be a number, like 2.50.");
       save.disabled = true; save.textContent = "Saving…";
-      const r = await call("/save", { product: { id: p?.id, name: name.value, size: size.value, price: price.value.trim().replace(/[$,\s]/g, "") || null, unit: unit.value } });
+      const r = await call("/save", { product: { id: p?.id, name: name.value, size: cat.linked ? "" : size.value, price: price.value.trim().replace(/[$,\s]/g, "") || null, unit: unit.value,
+        ...(cat.linked ? { barcode: barcode.value.trim() } : {}) } });
       if (!r.ok) { save.disabled = false; save.textContent = "Save"; return fail(r.data.error || "That didn't work."); }
       for (const ph of pending) {
         const pr = await call("/photo", { productId: r.data.product.id, ...ph });
@@ -126,7 +131,8 @@ export function myProductsSection({ load, api, onChanged = () => {}, readOnlyNot
       await changed(`${isNew ? "Added" : "Saved"} ${r.data.product.name}${r.data.product.size ? ` (${r.data.product.size})` : ""}.`);
     } }, "Save");
     const del = isNew ? null : h("button", { type: "button", class: "btn btn-ghost mp-delete", onclick: async () => {
-      if (!confirm(`Delete ${p.name}${p.size ? ` (${p.size})` : ""} from My Products? Its photos are deleted too. Invoices already made keep it.`)) return;
+      if (!confirm(cat.linked ? `Remove ${p.name} from the shared product list? It's removed in Marlon Inventory too (its stock history is kept). Invoices already made keep it.`
+        : `Delete ${p.name}${p.size ? ` (${p.size})` : ""} from My Products? Its photos are deleted too. Invoices already made keep it.`)) return;
       const r = await call("/delete", { id: p.id });
       if (!r.ok) return fail(r.data.error || "That didn't work.");
       await changed(`Deleted ${p.name}.`);
@@ -134,7 +140,8 @@ export function myProductsSection({ load, api, onChanged = () => {}, readOnlyNot
     const field = (label, input) => h("label", { class: "mp-field" }, h("span", {}, label), input);
     return h("div", { class: "mp-editor" },
       h("h3", { class: "mp-ed-title" }, isNew ? "New product" : `Edit ${p.name}`),
-      field("Name", name), h("div", { class: "mp-row" }, field("Size", size), field("Price", price), field("Sold", unit)),
+      field("Name", name), h("div", { class: "mp-row" }, cat.linked ? null : field("Size", size), field("Price", price), field("Sold", unit)),
+      cat.linked ? field("Barcode", barcode) : null,
       h("div", { class: "mp-field" }, h("span", {}, "Photos (up to 3)"), strip, file),
       err,
       h("div", { class: "mp-actions" }, save, h("button", { type: "button", class: "btn mp-cancel", onclick: () => { editing = null; render(); } }, "Cancel"), del));
