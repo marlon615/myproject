@@ -15,6 +15,8 @@ const PRECACHE = [
   "/js/files.js",
   "/js/pdf.js",
   "/vendor/zxing.min.js",
+  "/vendor/zxing-wasm-reader.js",
+  "/vendor/zxing_reader.wasm",
   "/icons/icon.svg",
   "/icons/icon-192.png",
   "/icons/apple-touch-icon.png",

@@ -92,7 +92,9 @@ label { display: grid; gap: 4px; font-size: 14px; color: var(--mute); margin-top
 .mini { width: 100%; border-collapse: collapse; margin: 0 0 12px; font-size: 15px; } .mini td { padding: 5px 0; border-bottom: 1px solid var(--line); } .mini .r { text-align: right; font-weight: 700; }
 .mini .low { color: var(--red); } .mini .tot td { font-weight: 700; border-bottom: 0; }
 .withbtn { display: flex; gap: 6px; } .withbtn input, .withbtn select { flex: 1; min-width: 0; }
-.scanbox.small { aspect-ratio: 16 / 10; margin-top: 10px; } .camoff { position: absolute; right: 8px; bottom: 8px; }
+.scanbox.small { aspect-ratio: 16 / 10; margin-top: 10px; }
+.camtip { position: absolute; left: 8px; right: 8px; top: 8px; margin: 0; padding: 7px 10px; border-radius: 9px; background: rgba(0, 0, 0, .72); color: #fff; font-size: 14px; line-height: 1.35; text-align: center; }
+.camphoto { position: absolute; left: 8px; bottom: 8px; } .camoff { position: absolute; right: 8px; bottom: 8px; }
 .center { text-align: center; } .wide { width: 100%; }
 .menu { list-style: none; margin: 0 0 12px; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 .menu li + li { border-top: 1px solid #f0ece3; }

@@ -1,0 +1,3 @@
+Real camera photos of product barcodes from the zxing-cpp test samples
+(https://github.com/zxing-cpp/zxing-cpp, test/samples), Apache License 2.0.
+Used unchanged as test inputs for tests/scanner.test.cjs.

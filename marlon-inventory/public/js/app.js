@@ -43,7 +43,7 @@ async function boot() {
   try { const d = await api("/api/open"); await meta.set("storeName", d.store.name); await meta.set("opened", true); }
   catch (e) { if (e.reason) return gate(e.message); if (!(await meta.get("opened"))) return gate("No internet. Open this link once with internet to set it up; after that it works offline."); }
   keepData();
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  if ("serviceWorker" in navigator) keepUpdated();
   document.addEventListener("inv:changed", () => refresh());
   document.addEventListener("inv:blocked", (e) => { if (["off", "unknown", "unpaid"].includes(e.detail.reason)) gate(e.detail.message); });
   document.addEventListener("inv:failed", (e) => toast(`Not saved: ${e.detail[0].error}`, 4000));
@@ -91,8 +91,29 @@ export async function refresh(draw = true) {
   status();
   if (draw) render(true);
 }
+/** Phones (above all iPhone home-screen apps, which resume instead of reloading) check for a new version whenever the app
+ *  comes back on screen, and switch to it at once when nothing is open, else at the next tab change. Saved work is kept
+ *  on the phone, so a reload never loses it. */
+let updateReady = false;
+function keepUpdated() {
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register("/sw.js").then((reg) => {
+    const check = () => { if (document.visibilityState === "visible") reg.update().catch(() => {}); };
+    document.addEventListener("visibilitychange", check); setInterval(check, 30 * 60 * 1000);
+  }).catch(() => {});
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!had) return; // first install: this page is already the newest
+    updateReady = true; reloadIfIdle();
+  });
+}
+function reloadIfIdle() {
+  if (!updateReady) return;
+  const sheetOpen = [...document.querySelectorAll(".sheet")].some((el) => !el.hidden);
+  if (!sheetOpen && $("#view")?.dataset.busy !== "1" && !S.stopScan && !S.view) location.reload();
+}
 export function go(tab) {
   if (S.stopScan) { S.stopScan(); S.stopScan = null; }
+  if (updateReady) { location.reload(); return; }
   S.tab = tab; S.view = null; S.q = ""; $("#view").dataset.busy = "";
   $$("[data-tab]").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
   render();
@@ -203,13 +224,13 @@ export function editItem(id, preset = {}) {
 
 // ── Scan ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 function scanView(v) {
-  v.innerHTML = `<div class="scanbox"><video id="vid" playsinline muted></video><div class="aim"></div></div><p class="sub center" id="smsg">Hold the barcode inside the box, about a hand's width away.</p>
+  v.innerHTML = `<div class="scanbox"><video id="vid" playsinline muted></video><div class="aim"></div></div><p class="sub center" id="smsg">Hold the barcode inside the box, about 20 cm (8 in) away. Or tap Take a photo.</p>
     <form id="tf" class="bar"><input id="typed" inputmode="numeric" placeholder="Or type the barcode" autocomplete="off"><button class="btn">Find</button></form>
     <button class="btn ghost wide" id="again" hidden>Scan again</button>`;
   $("#tf").onsubmit = (e) => { e.preventDefault(); const c = $("#typed").value.trim(); if (c) gotCode(c); };
   $("#again").onclick = () => cam();
   const cam = async () => {
-    $("#again").hidden = true; $("#smsg").textContent = "Hold the barcode inside the box, about a hand's width away.";
+    $("#again").hidden = true; $("#smsg").textContent = "Hold the barcode inside the box, about 20 cm (8 in) away. Or tap Take a photo.";
     try { S.stopScan = await startScanner($("#vid"), (code) => { S.stopScan = null; $("#again").hidden = false; gotCode(code); }); }
     catch (e) { $("#smsg").textContent = e?.name === "NotAllowedError" ? "The camera isn't allowed. Allow it in the browser settings, or type the barcode." : e.message || "The camera couldn't start. Type the barcode."; $("#again").hidden = false; }
   };
