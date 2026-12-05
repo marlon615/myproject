@@ -1311,7 +1311,7 @@ function inventorySection() {
     await sendSales().catch(() => 0); show();
   };
   return settingsSection("dash-h-inventory", "Inventory connection",
-    h("form", { class: "dash-business", id: "inv-form", onsubmit: save },
+    h("form", { class: "dash-inventory", id: "inv-form", onsubmit: save },
       h("p", { class: "dash-help" }, "Using Marlon Inventory for your stock? In Marlon Inventory open More → Checkout connection → Marlon, copy the code and paste it here. Leave it empty to disconnect."),
       code, state, h("button", { type: "submit", class: "btn btn-primary", id: "inv-save" }, "Connect")));
 }

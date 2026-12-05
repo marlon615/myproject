@@ -419,8 +419,8 @@
 
 
 /* ── Sellable copy: business details, product prices, anonymous counts ── */
-#dashboard .dash-business { display: grid; gap: 12px; }
-#dashboard .dash-business .btn { justify-self: start; }
+#dashboard .dash-business, #dashboard .dash-inventory { display: grid; gap: 12px; }
+#dashboard .dash-business .btn, #dashboard .dash-inventory .btn { justify-self: start; }
 #dashboard .dash-prow-name { display: grid; gap: 2px; }
 #dashboard .dash-prow-price { font-size: .84rem; font-weight: 500; color: var(--muted); }
 #dashboard .dash-price-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
