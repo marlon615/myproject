@@ -3,7 +3,7 @@
  * the owner-only payment page (Cash / 7 days / 14 days); every invoice with its own due date on the dashboard,
  * red from its due day until "Payment received" (never by itself); "Your business in numbers";
  * "Thank you, <store>" at the bottom of every customer copy; and payment never on the customer's copies
- * or the signing screen.
+ * or the signing screen. Also the Marlon Inventory connection: signed or paid sales sent once, deleted ones sent as deleted.
  */
 const { chromium } = require("playwright");
 const { start } = require("./serve.cjs");
@@ -91,6 +91,14 @@ async function reloadOn(page, when) {
     await page.goto(appUrl(srv));
     await page.waitForFunction(() => window.__appReady === true);
     await setUp(page); // a made-up business (tests/fixture.cjs); the app itself starts blank
+
+    // Marlon Inventory connection: sales go to the store's Inventory (captured here, not sent anywhere).
+    const invPosts = [];
+    await page.route("https://marlon-inventory.marlon615.workers.dev/**", async (r) => { invPosts.push(JSON.parse(r.request().postData() || "{}")); await r.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: '{"ok":true}' }); });
+    const inv = (fn, arg) => page.evaluate(async ({ src, arg }) => new Function("m", "arg", `return (${src})(m, arg);`)(await import("/js/inventory-link.js"), arg), { src: fn.toString(), arg });
+    const bad = await inv(async (m) => { try { await m.setInventoryCode("https://evil.example/hook/marlon/" + "a".repeat(32)); return "accepted"; } catch (e) { return e.message; } });
+    check(/isn't a Marlon Inventory connection code/.test(bad), "Inventory connection: a code that isn't Marlon Inventory's is refused");
+    await inv((m) => m.setInventoryCode("https://marlon-inventory.marlon615.workers.dev/hook/marlon/" + "b".repeat(32)));
 
     // ── Invoice 1: Bay Market. Done → thank-you → back to the QR. ──
     check(await page.locator("#sign-done").isHidden() && await page.locator("#finish-btn").isHidden(), "Done and Finish stay hidden until the customer signs");
@@ -290,6 +298,26 @@ async function reloadOn(page, when) {
       return (await db.invoices.get(inv.id)).payment;
     });
     check(kept?.status === "paid", "editing an invoice never loses its payment");
+
+    // Marlon Inventory: every signed or paid sale was sent once with its lines; unsigned drafts never; a deleted sale puts stock back.
+    await inv((m) => m.sendSales());
+    const all = await dbEval(page, async (db) => (await db.invoices.all()).map((i) => ({ id: i.id, number: i.number, sale: Boolean(i.signature || i.payment), items: i.items.length })));
+    const ids = new Set(invPosts.filter((p) => !p.deleted).map((p) => p.id)), sales = all.filter((i) => i.sale);
+    const first = invPosts.find((p) => p.number === "1" && !p.deleted);
+    check(sales.length >= 3 && sales.every((i) => ids.has(i.id)) && all.filter((i) => !i.sale).every((i) => !ids.has(i.id)), `Inventory: all ${sales.length} signed/paid invoices sent, no unsigned draft`, JSON.stringify(all));
+    check(first && first.lines.some((l) => l.name === "Mango Juice" && l.qty === 24) && invPosts.every((p) => p.deleted || p.lines.every((l) => l.qty > 0)), "Inventory: invoice 1 sent with its lines (24 Mango Juice)", JSON.stringify(first));
+    const before = invPosts.length;
+    await inv((m) => m.sendSales());
+    check(invPosts.length === before, "Inventory: nothing changed, nothing sent again");
+    await dbEval(page, async (db, id) => db.invoices.remove(id), sales[sales.length - 1].id);
+    await inv((m) => m.sendSales());
+    check(invPosts.length === before + 1 && invPosts.at(-1).deleted === true && invPosts.at(-1).id === sales[sales.length - 1].id, "Inventory: a deleted sale is sent as deleted (stock goes back)");
+    await page.goto(page.url().replace(/#.*$/, "") + "#/"); await page.reload(); await page.waitForFunction(() => window.__appReady === true);
+    await openDashboard(page);
+    await page.getByRole("tab", { name: "Settings" }).click();
+    await page.waitForSelector("#inv-code");
+    await page.waitForFunction(() => /bbbb$/.test(document.querySelector("#inv-code").value));
+    check(/Connected since/.test(await page.textContent("#inv-state")), "Settings → Inventory connection shows the saved code and 'Connected since'");
 
     check(errors.length === 0, "no console errors", errors.join(" | "));
   } finally {

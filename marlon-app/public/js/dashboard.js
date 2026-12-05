@@ -30,6 +30,7 @@ import { shareInvoicePdf } from "./share.js";
 import { byDueDate, dueText, markReceived, paymentPage, paymentState } from "./payment.js";
 import { remoteStatus, STATUS_WORDS } from "./remote.js";
 import { setUsageEnabled, usageEnabled } from "./usage.js";
+import { inventoryCode, sendSales, setInventoryCode } from "./inventory-link.js";
 
 const UNLOCK_MS = 5 * 60 * 1000;       // stays unlocked this long after the last dashboard activity
 const PIN_ITERATIONS = 210000;         // PBKDF2-SHA-256 rounds for new PINs
@@ -1224,7 +1225,7 @@ async function deleteInvoice(inv) {
 // ── Settings ─────────────────────────────────────────────────────────────
 
 function settingsView() {
-  return [businessSection(), ...(data.rentals ? [rentalSettingsSection()] : []), productsSection(), printerSection(), backupSection(), storageSection(), usageSection(), pinSection(), eraseSection(),
+  return [businessSection(), ...(data.rentals ? [rentalSettingsSection()] : []), productsSection(), inventorySection(), printerSection(), backupSection(), storageSection(), usageSection(), pinSection(), eraseSection(),
     h("p", { class: "dash-terms" }, h("a", { href: "/terms", target: "_blank", rel: "noopener" }, "Terms and conditions"),
       data.pro ? [" · ", h("a", { href: "/pro-terms", target: "_blank", rel: "noopener", class: "dash-pro-terms" }, "Marlon Pro terms")] : null)];
 }
@@ -1291,6 +1292,28 @@ function rentalSettingsSection() {
       h("div", { class: "dash-actions" },
         h("button", { type: "submit", class: "btn btn-primary", id: "rental-settings-save" }, "Save"),
         h("button", { type: "button", class: "btn btn-ghost", id: "rental-terms-reset", onclick: () => { terms.value = DEFAULT_TERMS; } }, "Use the standard terms"))));
+}
+
+/** Marlon Inventory: paste its connection code and every sale here takes its items off stock there. */
+function inventorySection() {
+  const code = h("input", { type: "url", id: "inv-code", autocomplete: "off", placeholder: "Paste the connection code", "aria-label": "Marlon Inventory connection code" });
+  const state = h("p", { class: "dash-help", id: "inv-state" }, "");
+  const show = async () => {
+    const link = await inventoryCode(), err = await settings.get("inventoryError", null);
+    code.value = link?.url || "";
+    state.textContent = err || (link ? `Connected since ${new Date(link.since).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}. Every signed or paid sale from then on takes its items off stock in Marlon Inventory (rentals don't).` : "Not connected.");
+  };
+  show().catch(() => {});
+  const save = async (e) => {
+    e.preventDefault();
+    try { await setInventoryCode(code.value); } catch (err) { toast(err.message); return; }
+    toast(code.value.trim() ? "Connected to Marlon Inventory." : "Disconnected from Marlon Inventory.");
+    await sendSales().catch(() => 0); show();
+  };
+  return settingsSection("dash-h-inventory", "Inventory connection",
+    h("form", { class: "dash-business", id: "inv-form", onsubmit: save },
+      h("p", { class: "dash-help" }, "Using Marlon Inventory for your stock? In Marlon Inventory open More → Checkout connection → Marlon, copy the code and paste it here. Leave it empty to disconnect."),
+      code, state, h("button", { type: "submit", class: "btn btn-primary", id: "inv-save" }, "Connect")));
 }
 
 /** Anonymous counts for the app's maker, and the switch to turn them off. */

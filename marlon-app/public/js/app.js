@@ -11,6 +11,7 @@ import { businessTypes, chooseBusinessType, ensureAccess, ensureTerms } from "./
 import { setupRental, newRental } from "./rental.js";
 import { isChargeLine, rentalMoney, typesFrom } from "./rental-calc.js";
 import { startTeamSync, syncNow } from "./team.js";
+import { startInventoryLink } from "./inventory-link.js";
 import {
   business, setBusiness, UNITS, UNIT_NAMES, debounce, defaultUnitFor, fillUsualPrice, h, invoiceNo, itemsMissingPrice, lineTotal, money,
   normalizeUnit, parseAmount, priceInputText, qtyText, signedOnText, storeKey, sumTotals, todayISO, uid, withTotals,
@@ -120,6 +121,7 @@ async function start() {
     startTeamSync(); // team rep: invoices go to the boss whenever there's internet
     document.addEventListener("team:paid", (e) => toast(`Your boss marked ${e.detail.changed} invoice${e.detail.changed === 1 ? "" : "s"} as paid.`));
   }
+  startInventoryLink(); // Marlon Inventory (only if a connection code was saved in Settings)
   track("open");
   state.qrMode = (await settings.get("qrMode", "link")) === "text" ? "text" : "link";
   state.products = await products.all();
