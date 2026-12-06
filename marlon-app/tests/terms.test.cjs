@@ -200,7 +200,7 @@ const recheck = async (page) => { await page.reload(); await page.waitForFunctio
 
     // ── The maker's console shows the dates, and pull down to refresh ────────────────────────────────────────────
     const C = await (await browser.newContext({ ...PHONE })).newPage(); watch(C, "console");
-    await C.goto(`${BASE}/console`);
+    await C.goto(`${BASE}/console#all`);
     await C.evaluate((t) => sessionStorage.setItem("marlon.console", t), token);
     await C.reload();
     await C.waitForSelector(".con-buyer");

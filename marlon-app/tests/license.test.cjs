@@ -73,7 +73,7 @@ const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isM
     const owner = await browser.newContext({ ...PHONE });
     const con = await owner.newPage();
     watch(con, "console");
-    await con.goto(`${BASE}/console`);
+    await con.goto(`${BASE}/console#all`);
     await con.evaluate((t) => sessionStorage.setItem("marlon.console", t), token);
     await con.reload();
     await con.waitForSelector(".con-new");

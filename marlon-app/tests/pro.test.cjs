@@ -178,7 +178,7 @@ async function shelfJpeg(page) {
 
     const con = await (await browser.newContext({ ...PHONE, acceptDownloads: true })).newPage();
     watch(con, "console");
-    await con.goto(`${BASE}/console`);
+    await con.goto(`${BASE}/console#all`);
     await con.evaluate((t) => sessionStorage.setItem("marlon.console", t), token);
     await con.reload();
     await con.waitForSelector(".con-buyer");
@@ -203,7 +203,7 @@ async function shelfJpeg(page) {
     check(await con.locator(".ed-pro-fields").isHidden() && !(await con.isChecked("#ed-pro")), "Pro is off: the reps and special deal are hidden");
     await con.screenshot({ path: path.join(OUT, "pro-1e-edit-page.png") });
     // Switching Pro on asks how many reps and shows the price as it's typed.
-    await con.click(".ed-switch");
+    await con.click(".ed-pro-head .ed-switch");
     check(await con.isChecked("#ed-pro") && /How many reps do they have\?/.test(await con.textContent(".ed-pro-fields")) && await con.evaluate(() => document.activeElement?.id) === "ed-reps",
       "switching Pro on asks 'How many reps do they have?' and puts the cursor there");
     await con.fill("#ed-reps", "7");
@@ -286,7 +286,7 @@ async function shelfJpeg(page) {
     await con.click(".ed-back");
     await con.waitForSelector(".con-buyer");
     const npSummary = await con.locator(".con-buyer", { hasText: "No Pro Shop" }).locator(".con-summary").textContent();
-    check(new URL(con.url()).hash === "" && /\+1 876 555 0199 · owner@noproshop\.example/.test(npSummary) && /Marlon Pro: on · 25 reps · \$450\.00 a month/.test(npSummary),
+    check(new URL(con.url()).hash === "#all" && /\+1 876 555 0199 · owner@noproshop\.example/.test(npSummary) && /Marlon Pro: on · 25 reps · \$450\.00 a month/.test(npSummary),
       "'‹ All buyers' goes back to the list, and the card shows the new contact and Pro details", npSummary.replace(/\s+/g, " "));
     // The server checks everything too, and saves nothing if one part is wrong.
     const halfBad = await post("/api/console/buyer-update", { id: plain.buyer.id, name: "Renamed Shop", phone: "+1 876 555 0199", email: "owner@", pro: true, reps: 25, discountPct: 10 }, token);

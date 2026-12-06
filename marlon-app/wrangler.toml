@@ -37,3 +37,10 @@ entrypoint = "PayAdmin"
 binding = "INV"
 service = "marlon-inventory"
 entrypoint = "InvLink"
+
+# The maker's console shows Marlon Inventory stores (create, paid, owner link, import, "Link Marlon invoicing") through
+# Inventory's InvAdmin entrypoint: the same code as Inventory's own console, Worker to Worker, behind this console's passcode.
+[[services]]
+binding = "INVADMIN"
+service = "marlon-inventory"
+entrypoint = "InvAdmin"

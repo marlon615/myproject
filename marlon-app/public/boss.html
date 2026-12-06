@@ -60,6 +60,24 @@
     .boss-new-link p { margin: 0; }
     .boss-link-input { font-size: 14px; }
     .boss-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    .boss-bookings { display: grid; gap: 12px; }
+    .boss-bookings h2 { margin: 0; display: flex; align-items: center; gap: 8px; }
+    .boss-bookings h3 { margin: 6px 0 0; font-size: 1rem; }
+    .boss-book-linkbox { display: grid; gap: 8px; padding: 12px; border-radius: 12px; background: var(--brand-soft); }
+    .boss-book-linkbox.is-off { background: var(--danger-soft); }
+    .boss-book-link { width: 100%; font: inherit; font-size: 14px; padding: 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--paper); color: var(--ink); }
+    .boss-booking { padding: 12px; border: 1px solid var(--line); border-radius: 12px; display: grid; gap: 4px; background: var(--paper); }
+    .boss-booking.is-new { border-color: var(--accent); }
+    .boss-book-status.is-new { background: var(--accent-soft); color: var(--accent); }
+    .boss-book-status.is-accepted { background: #e3f3e9; color: #17633f; }
+    .boss-book-status.is-cancelled { background: var(--danger-soft); color: var(--danger); }
+    .boss-book-notice { padding: 12px; border-radius: 12px; border: 2px solid var(--brand); display: grid; gap: 8px; }
+    .boss-book-notice.is-cancelled { border-color: var(--danger); }
+    .boss-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--line); }
+    .boss-item-form { display: grid; gap: 8px; padding: 12px; border-radius: 12px; background: var(--paper-2); }
+    .boss-item-form h4 { margin: 0; }
+    .boss-item-form label { display: grid; gap: 4px; font-weight: 600; font-size: .92rem; }
+    .boss-item-form input { font: inherit; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--paper); color: var(--ink); }
     .num { font-variant-numeric: tabular-nums; }
     /* Marlon Pro */
     .boss-pro-tag { display: inline-block; vertical-align: middle; margin-left: 10px; font-family: var(--font); font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; padding: 4px 9px; border-radius: 999px; background: #0f1411; color: #9be3b9; }

@@ -373,7 +373,7 @@ const savedInvoice = (page) => page.evaluate(async () => { const db = await impo
     check(list.addonMonthlyCents === 1500, "'Add-ons each month' adds it up ($15.00)");
     const con = await (await browser.newContext({ ...PHONE })).newPage();
     watch(con, "console");
-    await con.goto(`${BASE}/console`);
+    await con.goto(`${BASE}/console#all`);
     await con.evaluate((t) => sessionStorage.setItem("marlon.console", t), token);
     await con.reload();
     await con.waitForSelector(".con-buyer");

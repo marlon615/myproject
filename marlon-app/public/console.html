@@ -201,6 +201,45 @@
     .con-pay-link .con-note { margin: 0; }
     .con-pay-link.is-off .con-link { opacity: .55; }
     .con-created h4 { margin: 10px 0 4px; font-size: 15px; }
+    /* The tabs: one per product, swiped sideways (each snaps into place), a short alphabetical list with a search. */
+    .con-layer { display: grid; gap: 10px; min-width: 0; }
+    .con-layer-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .con-layer-top .con-note { margin: 0; }
+    .con-tabbar { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 14px; background: var(--paper-2, #faf8f3); border: 1px solid var(--line, #e2ddd1); }
+    .con-tab { font: inherit; padding: 7px 2px; border-radius: 10px; border: 0; background: transparent; color: var(--ink-2, #454a43); cursor: pointer; display: grid; justify-items: center; line-height: 1.15; min-height: 48px; min-width: 0; }
+    .con-tab-brand { font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; opacity: .7; }
+    .con-tab-name { font-size: 13px; font-weight: 800; text-transform: capitalize; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+    .con-tab.is-on { background: #17633f; color: #fff; }
+    .con-more-btn { flex: none; min-height: 40px; padding: 0 10px; }
+    .con-track { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; align-items: flex-start; -webkit-overflow-scrolling: touch; }
+    .con-track::-webkit-scrollbar { display: none; }
+    .con-panel { flex: 0 0 100%; min-width: 0; scroll-snap-align: start; scroll-snap-stop: always; display: grid; gap: 10px; padding: 0 1px 24px; }
+    .con-panel-lead { margin: 0; }
+    .con-search { width: 100%; font: inherit; font-size: 16px; min-height: 46px; padding: 10px 14px; border-radius: 999px; border: 1px solid var(--line-strong, #cfc8b8); background: var(--paper, #fff); color: var(--ink, #1a1c19); }
+    .con-count { margin: -4px 4px 0; }
+    .con-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line, #e2ddd1); border-radius: 14px; background: var(--paper, #fff); overflow: hidden; }
+    .con-list > li + li { border-top: 1px solid var(--line, #e2ddd1); }
+    .con-list > li.con-note { padding: 14px; margin: 0; }
+    .con-row { display: flex; align-items: center; gap: 10px; padding: 11px 14px; min-height: 56px; color: inherit; text-decoration: none; }
+    .con-row:active { background: var(--paper-2, #faf8f3); }
+    .con-row.is-off .con-row-name { color: var(--muted, #73796f); text-decoration: line-through; }
+    .con-row-main { display: grid; flex: 1; min-width: 0; }
+    .con-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .con-row-sub { color: var(--muted, #73796f); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .con-row-badges { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; max-width: 45%; }
+    .con-row-go { color: var(--muted, #73796f); font-size: 22px; line-height: 1; }
+    .con-badge-new { background: #fbeedd; color: #a2581a; }
+    /* A customer's file */
+    .con-file-back { justify-self: start; }
+    .con-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-radius: 14px; background: var(--paper, #fff); border: 1px solid var(--line, #e2ddd1); }
+    .con-file-switch { border-width: 2px; }
+    .con-file-card { display: grid; gap: 10px; }
+    .con-rental-box h3 { margin: 10px 0 2px; font-size: 15px; }
+    .inv-msg.is-ok { color: #17633f; font-weight: 700; }
+    .inv-mpick { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .inv-mpick select { font: inherit; min-height: 44px; max-width: 100%; }
+    .inv-import-card textarea { width: 100%; font: inherit; padding: 10px; border-radius: 10px; border: 1px solid var(--line-strong, #cfc8b8); }
+    .con-more { display: grid; gap: 14px; }
   </style>
   <script type="module" src="/js/console.js"></script>
 </head>

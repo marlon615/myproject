@@ -15,6 +15,7 @@
  *   POST /api/console/marlon-companies → { companies }  Marlon companies (through the MARLON service binding)
  *   POST /api/console/marlon-link { id, buyer|null }     "Link Marlon invoicing": one shared product list for that store and
  *                                company (the company's saved products merge in without duplicates); null unlinks
+ * Marlon's Maker's Console runs the same console actions through the InvAdmin entrypoint (marlon-app's INVADMIN binding).
  * Linked Marlon invoicing (Worker to Worker, never on the internet): the marlon-app Worker calls InvLink through its INV
  * service binding. Products, prices and barcodes come from this store's list; every invoice takes stock off.
  */
@@ -233,6 +234,13 @@ async function consoleApi(request, env, action) {
   let body;
   try { body = await readJson(request, 2_000_000); } catch { return json({ error: "bad request" }, 400); }
   if (!hex32(env.CONSOLE_KEY) || !hex32(body.ck) || !(await same(body.ck, env.CONSOLE_KEY))) return json({ error: "This console link isn't valid." }, 403);
+  const r = await consoleAction(env, action, body);
+  return json(r.body, r.status);
+}
+/** Every Maker's Console action, for this Worker's own console page and for Marlon's Maker's Console (InvAdmin below),
+ *  so both run exactly the same code. → { status, body } */
+async function consoleAction(env, action, body) {
+  const json = (data, status = 200) => ({ status, body: data });
   const h = hub(env), id = hex32(body.id);
   if (action === "stores") return json(await h.adminStores(PRICE_USD));
   if (action === "create") { const nm = txt(body.name, 80); return nm ? json(await h.adminCreate(nm, PRICE_USD)) : json({ error: "Type the store's name." }, 400); }
@@ -273,6 +281,16 @@ async function consoleApi(request, env, action) {
     return json({ ...r, lines: items.length, noCount });
   }
   return json({ error: "Not found" }, 404);
+}
+
+/** What Marlon's Maker's Console can ask (marlon-app's INVADMIN service binding; Worker to Worker, never on the internet,
+ *  and only behind Marlon's console passcode). The same actions as this Worker's own console. */
+export class InvAdmin extends WorkerEntrypoint {
+  async run(action, body) {
+    if (!["stores", "create", "set", "import", "marlon-companies", "marlon-link"].includes(action)) return { status: 404, body: { error: "Not found" } };
+    try { return await consoleAction(this.env, action, body && typeof body === "object" ? body : {}); }
+    catch { return { status: 500, body: { error: "Something went wrong in Marlon Inventory. Try again." } }; }
+  }
 }
 
 // ── Files ────────────────────────────────────────────────────────────────────────────────────────────────────────

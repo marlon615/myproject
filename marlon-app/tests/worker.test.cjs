@@ -152,7 +152,7 @@ const daysAgo = (n) => { const d = new Date(); d.setUTCDate(d.getUTCDate() - n);
     page.on("pageerror", (e) => errors.push(e.message));
     // (The deliberate wrong passcode below gets a 401 answer, which the browser logs; that one is expected.)
     page.on("console", (m) => { if (m.type() === "error" && !/\/api\/console\/login/.test(m.location()?.url || "")) errors.push(`${m.text()} ${m.location()?.url || ""}`); });
-    await page.goto(`${BASE}/console`);
+    await page.goto(`${BASE}/console#all`);
     await page.waitForSelector("#con-pass");
     check(await page.locator("#con-pass2").count() === 0 && /Enter your console passcode/.test(await page.textContent("#console")), "the page asks for the passcode (it's already set)");
     await page.screenshot({ path: path.join(OUT, "console-gate.png") });
@@ -188,7 +188,7 @@ const daysAgo = (n) => { const d = new Date(); d.setUTCDate(d.getUTCDate() - n);
     // A finger tap keeps the number showing after the finger lifts.
     const touchCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
     const tp = await touchCtx.newPage();
-    await tp.goto(`${BASE}/console`);
+    await tp.goto(`${BASE}/console#all`);
     await tp.evaluate((t) => sessionStorage.setItem("marlon.console", t), await page.evaluate(() => sessionStorage.getItem("marlon.console")));
     await tp.reload();
     await tp.waitForSelector(".con-tile");

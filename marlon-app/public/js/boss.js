@@ -18,6 +18,7 @@ import { accountantSummary, reportYears, returnsBreakdown, summaryCsv } from "./
 import { myProductsSection } from "./myproducts.js";
 import { termsScreen } from "./terms.js";
 import { dueBackText, rentalBoard, rentalMoney, typesFrom } from "./rental-calc.js";
+import { STATUS_TEXT, bookingDayText, bookingMessage, linesText, phoneDigits, smsNumber, waNumber } from "./booking.js";
 const root = document.getElementById("boss");
 const KEY = /^[0-9a-f]{32}$/;
 const STORE = "marlon.boss";        // { boss, device } on this phone
@@ -279,6 +280,119 @@ function productsSection() {
   return productsBox;
 }
 
+// ── Marlon Rentals: bookings from the company's booking link ─────────────────────────────────────────────────
+// Kept between the 30-second refreshes (like My Products), so a half-typed item or an open confirmation isn't wiped.
+let bookingBox = null;
+function bookingSection(summary) {
+  if (bookingBox) { bookingBox.refresh(summary); return bookingBox; }
+  const box = el("section", { class: "card boss-card boss-bookings", id: "boss-bookings", "aria-labelledby": "boss-h-book" });
+  let data = null, notice = null, busy = false, editingItem = null;
+  const linkCard = () => {
+    const input = el("input", { type: "text", readonly: true, class: "boss-book-link", id: "boss-book-link", value: data.link, "aria-label": "Your booking link", onfocus: (e) => e.target.select() });
+    return el("div", { class: `boss-book-linkbox${data.off ? " is-off" : ""}` },
+      el("h3", {}, "Your booking link"),
+      el("p", { class: "boss-note" }, data.off ? "Switched off: customers who open it see “bookings are closed”. Contact the seller to switch it on again."
+        : "Put it on your website, Instagram or WhatsApp. Customers pick the date and items, see only what's free, and the booking lands here."),
+      input,
+      el("div", { class: "boss-actions" },
+        el("button", { type: "button", class: "btn btn-primary boss-book-copy", onclick: (e) => copyText(data.link, e.currentTarget) }, "Copy booking link"),
+        navigator.share ? el("button", { type: "button", class: "btn btn-ghost", onclick: () => navigator.share({ title: `Book with ${data.company}`, url: data.link }).catch(() => {}) }, "Share") : null));
+  };
+  const sendButtons = (k, msg) => {
+    const digits = phoneDigits(k.phone);
+    return el("div", { class: "boss-actions boss-book-send" },
+      digits ? el("a", { class: "btn btn-primary boss-book-sms", href: `sms:${smsNumber(k.phone)}?&body=${encodeURIComponent(msg.text)}` }, "Send text") : null,
+      digits ? el("a", { class: "btn boss-book-wa", href: `https://wa.me/${waNumber(k.phone)}?text=${encodeURIComponent(msg.text)}`, target: "_blank", rel: "noopener" }, "WhatsApp") : null,
+      k.email ? el("a", { class: "btn boss-book-email", href: `mailto:${encodeURIComponent(k.email).replace(/%40/g, "@")}?subject=${encodeURIComponent(msg.subject)}&body=${encodeURIComponent(msg.text)}` }, "Email") : null);
+  };
+  const decide = async (k, action, button) => {
+    if (action === "cancel" && !confirm(`Cancel ${k.name}'s booking for ${bookingDayText(k.day)}? The items are freed for that date, and you can let ${k.name} know straight after.`)) return;
+    button.disabled = true;
+    const r = await call("/api/boss/book-decide", { method: "POST", auth: true, body: { id: k.id, action } }).catch(() => null);
+    button.disabled = false;
+    if (!r) { alert("No connection. Try again when you're online."); return; }
+    if (!r.ok) { alert(r.data.error || "That didn't work. Please try again."); await reload(); return; }
+    notice = { booking: r.data.booking, message: r.data.message, auto: r.data.autoEmail };
+    await reload();
+    box.querySelector(".boss-book-notice")?.scrollIntoView({ block: "center" });
+  };
+  const bookingRow = (k, { actions = true } = {}) => el("li", { class: `boss-booking is-${k.status}`, "data-id": k.id },
+    el("div", { class: "boss-inv-head" }, el("strong", {}, k.name), el("span", { class: `boss-badge boss-book-status is-${k.status}` }, STATUS_TEXT[k.status] || k.status)),
+    el("p", { class: "boss-inv-meta" }, el("strong", {}, bookingDayText(k.day)), ` · ${linesText(k.lines)}`),
+    el("p", { class: "boss-inv-meta" }, el("a", { href: `tel:${k.phone.replace(/[^\d+]/g, "")}` }, k.phone), " · ", el("a", { href: `mailto:${k.email}` }, k.email)),
+    actions && k.status !== "cancelled" ? el("div", { class: "boss-actions" },
+      k.status === "new" ? el("button", { type: "button", class: "btn btn-primary boss-book-accept", onclick: (e) => decide(k, "accept", e.currentTarget) }, "Accept") : null,
+      el("button", { type: "button", class: "btn btn-ghost boss-book-cancel", onclick: (e) => decide(k, "cancel", e.currentTarget) }, k.status === "new" ? "Cancel" : "Cancel booking")) : null);
+  const itemsCard = () => {
+    const name = el("input", { type: "text", id: "boss-item-name", maxlength: "80", placeholder: "e.g. Folding chair" });
+    const price = el("input", { type: "text", id: "boss-item-price", inputmode: "decimal", placeholder: "0.00" });
+    const qty = el("input", { type: "number", id: "boss-item-qty", inputmode: "numeric", min: "0", step: "1", placeholder: "e.g. 50" });
+    const err = el("p", { class: "boss-error", role: "alert", hidden: true });
+    if (editingItem) { name.value = editingItem.name; price.value = editingItem.priceCents === null ? "" : (editingItem.priceCents / 100).toFixed(2); qty.value = String(editingItem.qty); }
+    const save = el("button", { type: "submit", class: "btn btn-primary", id: "boss-item-save" }, editingItem ? "Save item" : "Add item");
+    return el("div", { class: "boss-book-items" },
+      el("h3", {}, "Items customers can book"),
+      el("p", { class: "boss-note" }, "How many you have of each. A booking holds its items for that date, so the booking page never offers more than are free. Your staff's rentals that are out that day count too (matched by the item's name)."),
+      data.items.length ? el("ul", { class: "boss-list boss-item-list" }, data.items.map((i) => el("li", { class: "boss-item", "data-id": i.id },
+        el("div", {}, el("strong", {}, i.name), el("span", { class: "boss-note" }, ` · ${i.qty} in all${i.priceCents !== null ? ` · ${money(i.priceCents / 100)} a day` : ""}`)),
+        el("div", { class: "boss-actions" },
+          el("button", { type: "button", class: "btn btn-ghost boss-item-edit", onclick: () => { editingItem = i; draw(); box.querySelector("#boss-item-name")?.focus(); } }, "Edit"),
+          el("button", { type: "button", class: "btn btn-ghost boss-item-delete", onclick: async () => {
+            if (!confirm(`Remove ${i.name} from your booking page? Bookings already made keep it.`)) return;
+            const r = await call("/api/boss/book-item-delete", { method: "POST", auth: true, body: { id: i.id } }).catch(() => null);
+            if (!r?.ok) { alert(r?.data?.error || "That didn't work. Please try again."); return; }
+            data.items = r.data.items; draw();
+          } }, "Remove"))))) : el("p", { class: "boss-note", id: "boss-no-items" }, "No items yet: add the first one below. Customers see your items as soon as they're added."),
+      el("form", { class: "boss-item-form", novalidate: true, oninput: () => { busy = true; }, onsubmit: async (e) => {
+        e.preventDefault(); err.hidden = true; save.disabled = true;
+        const r = await call("/api/boss/book-item", { method: "POST", auth: true, body: { id: editingItem?.id || null, name: name.value, price: price.value, qty: qty.value === "" ? NaN : Number(qty.value) } }).catch(() => null);
+        save.disabled = false;
+        if (!r?.ok) { err.textContent = r?.data?.error || "No connection. Try again when you're online."; err.hidden = false; return; }
+        data.items = r.data.items; editingItem = null; busy = false; draw();
+      } },
+        el("h4", {}, editingItem ? `Change ${editingItem.name}` : "Add an item"),
+        el("label", {}, "Item name", name), el("label", {}, "Price per day (optional)", price), el("label", {}, "How many do you have?", qty),
+        err, el("div", { class: "boss-actions" }, save, editingItem ? el("button", { type: "button", class: "btn btn-ghost", onclick: () => { editingItem = null; busy = false; draw(); } }, "Cancel") : null)));
+  };
+  function draw() {
+    if (!data) { box.replaceChildren(el("h2", { id: "boss-h-book" }, "Bookings"), el("p", { class: "boss-note" }, "Loading bookings…")); return; }
+    const today = periods().today;
+    const fresh = data.bookings.filter((k) => k.status === "new").sort((a, b) => a.day.localeCompare(b.day) || a.created.localeCompare(b.created));
+    const coming = data.bookings.filter((k) => k.status === "accepted" && k.day >= today);
+    const older = data.bookings.filter((k) => k.status === "cancelled" || (k.status === "accepted" && k.day < today));
+    box.replaceChildren(
+      el("h2", { id: "boss-h-book" }, "Bookings", fresh.length ? el("span", { class: "boss-pro-tag boss-book-count" }, `${fresh.length} new`) : null),
+      linkCard(),
+      notice ? el("div", { class: `boss-book-notice is-${notice.booking.status}`, role: "status" },
+        el("strong", {}, notice.booking.status === "accepted" ? `Accepted: ${notice.booking.name}, ${bookingDayText(notice.booking.day)}` : `Cancelled: ${notice.booking.name}, ${bookingDayText(notice.booking.day)}`),
+        el("p", { class: "boss-note" }, notice.auto ? `An email was sent to ${notice.booking.email}. You can also send a text:` : `Let ${notice.booking.name} know: tap one to send the ${notice.booking.status === "accepted" ? "confirmation" : "cancellation"}, already written.`),
+        sendButtons(notice.booking, notice.message || bookingMessage(data.company, notice.booking, location.origin)),
+        el("button", { type: "button", class: "btn btn-ghost", onclick: () => { notice = null; draw(); } }, "Done")) : null,
+      el("h3", {}, `New bookings (${fresh.length})`),
+      fresh.length ? el("ul", { class: "boss-list boss-book-new" }, fresh.map((k) => bookingRow(k))) : el("p", { class: "boss-note", id: "boss-no-new" }, "No new bookings."),
+      el("h3", {}, `Coming up (${coming.length})`),
+      coming.length ? el("ul", { class: "boss-list boss-book-coming" }, coming.map((k) => bookingRow(k))) : el("p", { class: "boss-note" }, "No accepted bookings coming up."),
+      older.length ? el("details", { class: "boss-book-older" }, el("summary", {}, `Cancelled and past (${older.length})`), el("ul", { class: "boss-list" }, older.map((k) => bookingRow(k, { actions: false })))) : null,
+      itemsCard());
+  }
+  async function reload() {
+    const r = await call("/api/boss/bookings", { method: "POST", auth: true, body: {} }).catch(() => null);
+    if (r?.ok && !r.data.none) { data = r.data; draw(); }
+    else if (!data) box.replaceChildren(el("h2", { id: "boss-h-book" }, "Bookings"), el("p", { class: "boss-note" }, r ? "Bookings couldn't be loaded. Pull down or tap Refresh." : "No connection: bookings show when you're online."));
+  }
+  box.refresh = (sum) => {
+    // Refresh quietly, unless something is being typed or a confirmation is open.
+    if (busy || notice || box.contains(document.activeElement)) return;
+    if (data && sum && data.off === sum.off && data.bookings.filter((k) => k.status === "new").length === sum.newCount && Date.now() - (box.loadedAt || 0) < 120000) return;
+    box.loadedAt = Date.now(); reload();
+  };
+  draw();
+  box.loadedAt = Date.now();
+  reload();
+  bookingBox = box;
+  return box;
+}
+
 /** Shelf orders from the reps' phones: Pending first; who ordered, with their signature on demand. */
 const ordNo = (n) => `ORD-${String(n || 0).padStart(4, "0")}`;
 const ORDER_STATUS = { pending: "Pending", delivered: "Delivered", cancelled: "Cancelled" };
@@ -402,6 +516,7 @@ function render(data, offline) {
       el("div", { class: "card boss-tile" }, el("p", { class: "boss-tile-label" }, "This week"), el("p", { class: "boss-tile-value num", "data-total": "week" }, money(sum(all.filter(inRange(p.week)))))),
       el("div", { class: "card boss-tile" }, el("p", { class: "boss-tile-label" }, "This month"), el("p", { class: "boss-tile-value num", "data-total": "month" }, money(sum(all.filter(inRange(p.month))))))),
     el("p", { class: "boss-note" }, `Not paid: ${money(sum(unpaid))} on ${unpaid.length} invoice${unpaid.length === 1 ? "" : "s"}. Weeks run Monday to Sunday.`),
+    data.booking && !offline ? bookingSection(data.booking) : null,
     typesFrom(data).rentals || data.invoices.some((inv) => inv.rental) ? rentalSection(data, repName) : null,
     repsSection(data),
     data.pro && !proOk && !offline ? bossTerms("pro") : null,
@@ -431,7 +546,7 @@ function render(data, offline) {
       data.pro ? [" · ", el("a", { href: "/pro-terms", target: "_blank", rel: "noopener", class: "boss-pro-terms" }, "Marlon Pro terms")] : null),
     el("div", { class: "boss-actions" },
       el("button", { type: "button", class: "btn", onclick: () => load() }, "Refresh"),
-      el("button", { type: "button", class: "btn btn-ghost", onclick: async () => { await call("/api/boss/logout", { method: "POST", auth: true }).catch(() => {}); put(TOKEN, null, sessionStorage); put(CACHE, null); productsBox = null; start(); } }, "Lock")));
+      el("button", { type: "button", class: "btn btn-ghost", onclick: async () => { await call("/api/boss/logout", { method: "POST", auth: true }).catch(() => {}); put(TOKEN, null, sessionStorage); put(CACHE, null); productsBox = null; bookingBox = null; start(); } }, "Lock")));
 }
 
 /** A rental's deposit (and, once picked up, the balance) under its items. */

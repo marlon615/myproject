@@ -73,7 +73,7 @@ function startWorker(stateDir) {
     con.on("pageerror", (e) => errors.push(e.message));
     con.on("console", (m) => { if (m.type() === "error") errors.push("console: " + m.text()); });
     con.on("response", (r) => { if (r.url().includes("/api/") && !r.ok()) errors.push(`${r.status()} ${r.url()}`); });
-    await con.goto(`${BASE}/console`);
+    await con.goto(`${BASE}/console#all`);
     await con.evaluate((t) => sessionStorage.setItem("marlon.console", t), token);
     await con.reload();
     await con.waitForSelector(".con-buyer", { timeout: 8000 }).catch(async () => { console.log("PAGE ERRORS:", JSON.stringify(errors)); });

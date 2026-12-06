@@ -78,6 +78,17 @@
  *                                → { ok }   each invoice takes its items off stock at the store; sent again after an edit,
  *                                only the difference counts; deleted → the stock goes back
  *   /api/activate, /api/check and /api/boss/data also answer { linked, linkedAt, linkedStore }
+ *
+ * Marlon Rentals booking link (a rental company = a team with one staff link; its owner dashboard is the boss link):
+ *   POST /api/console/rental-company (Bearer) { name, amount, phone?, email? } → { buyer, ownerLink, staffLink, bookingLink }
+ *   POST /api/console/booking        (Bearer) { id, off }   the booking link on/off ("bookings are closed" while off)
+ *   POST /api/console/booking-make   (Bearer) { id }        a booking link for a rental team made before booking links
+ *   POST /api/book/info    { key, day? } → { state: open|closed|unknown, company, items: [{ id, name, priceCents, free }] }
+ *   POST /api/book/submit  { key, day, lines: [{ item, qty }], name, phone, email } → { booking }   holds the items that day
+ *   POST /api/book/status  { ref } → { company, booking }   the customer's own booking page
+ *   POST /api/boss/bookings | book-item | book-item-delete | book-decide { id, action: accept|cancel }  (boss Bearer)
+ *   /api/boss/data also answers { booking: { link, off, newCount } }
+ * Marlon Inventory stores in this console: POST /api/console/inv (Bearer) { action, ... } → Inventory's InvAdmin.
  */
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 // The versions of the terms a customer agrees to (the "Last updated" date on /terms and /pro-terms).
@@ -88,12 +99,15 @@ import { newVapidKeys, pushEndpointOk, sendPush } from "./webpush.js";
 import { shelfCount } from "./shelf.js";
 import { PRO_REP_CENTS, TIER_LABELS, TYPE_ADDON_CENTS, cleanEmail, cleanPhone, cleanReps, proPrice } from "../public/js/pricing.js";
 import { cleanRental } from "../public/js/rental-calc.js";
+import { KEY as BOOK_KEY, DAY as BOOK_DAY, bookingMessage, cleanBookItem, cleanBooking } from "../public/js/booking.js";
 
 // Marlon Pro: the free-tier guard for shelf photos (the price lives in public/js/pricing.js).
 const SHELF_REP_DAILY = 20; // shelf photos per rep per day (a solo business counts as one rep), by the phone's own date
 const SHELF_MAX_PRODUCTS = 200;   // My Products per company
 const PRODUCT_PHOTOS = 3;          // photos per product
-const SHELF_REFS = 40;             // reference photos sent with one shelf photo (one per product)
+const SHELF_REFS = 40;
+const BOOK_DAILY_LIMIT = 60;       // bookings one rental company's booking link takes per day (stops a flood)
+const BOOK_MAX_ITEMS = 200;        // items customers can book, per company             // reference photos sent with one shelf photo (one per product)
 
 
 const KINDS = ["open", "setup", "invoice", "voice", "print", "pdf", "picture"];
@@ -317,6 +331,16 @@ export class Stats extends DurableObject {
     addColumn("buyers", "inv_store", "TEXT");
     addColumn("buyers", "inv_name", "TEXT");
     addColumn("buyers", "inv_at", "TEXT");
+    // Marlon Rentals booking link: each rental company's public booking page (/book?c=<book_key>), switched on/off in the
+    // console; the items customers can book (with how many the company has), and the bookings that come in (each holds
+    // its items for that date: new and accepted bookings count, cancelled ones don't).
+    addColumn("buyers", "book_key", "TEXT");
+    addColumn("buyers", "book_off", "INTEGER NOT NULL DEFAULT 0");
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS book_items (buyer TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, price_cents INTEGER, qty INTEGER NOT NULL,
+      position INTEGER NOT NULL, created TEXT NOT NULL, PRIMARY KEY (buyer, id))`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS bookings (id TEXT PRIMARY KEY, buyer TEXT NOT NULL, ref TEXT NOT NULL UNIQUE, day TEXT NOT NULL, status TEXT NOT NULL,
+      name TEXT NOT NULL, phone TEXT NOT NULL, email TEXT NOT NULL, lines TEXT NOT NULL, created TEXT NOT NULL, decided_at TEXT, emailed TEXT)`);
+    this.sql.exec("CREATE INDEX IF NOT EXISTS bookings_day ON bookings (buyer, day)");
     // Every company that existed before business types is Deliveries, automatically (once, when the column is added).
     if (!hadTypes) this.sql.exec("UPDATE buyers SET business_type = 'deliveries' WHERE business_type IS NULL");
   }
@@ -578,7 +602,8 @@ export class Stats extends DurableObject {
     const devices = all.filter((d) => d.role !== "boss"), bosses = all.filter((d) => d.role === "boss");
     const businessType = b.business_type === "rentals" || b.business_type === "deliveries" ? b.business_type : null;
     const addonCents = Number.isInteger(b.addon_cents) && b.addon_cents >= 0 ? b.addon_cents : TYPE_ADDON_CENTS;
-    return { id: b.id, name: b.name, kind: b.kind || "solo", devices: b.devices, invStore: b.inv_store || null, invName: b.inv_name || "", invAt: b.inv_at || null, businessType, bothTypes: Boolean(b.both_types), addonCents,
+    return { id: b.id, name: b.name, kind: b.kind || "solo", devices: b.devices, bookKey: b.book_key || null, bookOff: Boolean(b.book_off),
+      bookingsNew: b.book_key ? this.sql.exec("SELECT COUNT(*) AS n FROM bookings WHERE buyer = ? AND status = 'new'", id).toArray()[0].n : 0, invStore: b.inv_store || null, invName: b.inv_name || "", invAt: b.inv_at || null, businessType, bothTypes: Boolean(b.both_types), addonCents,
       addonMonthlyCents: b.both_types ? addonCents : 0, termsAt: b.terms_at || null, proTermsAt: b.pro_terms_at || null, amountCents: b.amount_cents, created: b.created, off: Boolean(b.off), phone: b.phone || "", email: b.email || "",
       phones: devices, active: devices.filter((d) => !d.off).length, bossKey: b.boss_key || null, bossPhones: bosses, bossPlaces: BOSS_PLACES, slots,
       invoices: b.kind === "team" ? this.sql.exec("SELECT COUNT(*) AS n FROM team_invoices WHERE buyer = ?", id).toArray()[0].n : 0,
@@ -860,7 +885,7 @@ export class Stats extends DurableObject {
   /** Deletes a buyer or team completely: its phones, rep links, boss phones, passcode, sessions and team invoices. */
   deleteBuyer(id) {
     if (!this.#buyer(id)) return false;
-    for (const t of ["buyer_devices", "team_slots", "team_invoices", "boss_paid", "boss_sessions", "team_credits", "shelf_daily", "shelf_rep_daily", "pro_notices", "team_orders", "company_products", "product_photos"]) this.sql.exec(`DELETE FROM ${t} WHERE buyer = ?`, id);
+    for (const t of ["buyer_devices", "team_slots", "team_invoices", "boss_paid", "boss_sessions", "team_credits", "shelf_daily", "shelf_rep_daily", "pro_notices", "team_orders", "company_products", "product_photos", "book_items", "bookings"]) this.sql.exec(`DELETE FROM ${t} WHERE buyer = ?`, id);
     this.sql.exec("DELETE FROM buyers WHERE id = ?", id);
     return true;
   }
@@ -869,7 +894,7 @@ export class Stats extends DurableObject {
   leftovers(id) {
     const n = (t, col = "buyer") => this.sql.exec(`SELECT COUNT(*) AS n FROM ${t} WHERE ${col} = ?`, id).toArray()[0].n;
     return { buyers: n("buyers", "id"), devices: n("buyer_devices"), slots: n("team_slots"), invoices: n("team_invoices"), paid: n("boss_paid"), sessions: n("boss_sessions"),
-      credits: n("team_credits"), shelf: n("shelf_daily") + n("shelf_rep_daily"), notices: n("pro_notices"), orders: n("team_orders"), products: n("company_products"), photos: n("product_photos") };
+      credits: n("team_credits"), shelf: n("shelf_daily") + n("shelf_rep_daily"), notices: n("pro_notices"), orders: n("team_orders"), products: n("company_products"), photos: n("product_photos"), bookItems: n("book_items"), bookings: n("bookings") };
   }
 
   setBuyerOff(id, off) {
@@ -1099,7 +1124,7 @@ export class Stats extends DurableObject {
       .map((r) => ({ ...JSON.parse(r.data), rep: r.device, receivedAt: r.updated }));
     const credits = b.pro ? this.sql.exec("SELECT device, data, updated FROM team_credits WHERE buyer = ?", b.id).toArray()
       .map((r) => ({ ...JSON.parse(r.data), rep: r.device, receivedAt: r.updated })) : [];
-    return { company: b.name, places: b.devices, slots: this.#bossSlots(b), pro: b.pro, ...linkInfo(b), businessType: b.businessType, bothTypes: b.bothTypes, termsAt: b.termsAt, proTermsAt: b.proTermsAt, credits, orders,
+    return { company: b.name, places: b.devices, slots: this.#bossSlots(b), pro: b.pro, booking: b.bookKey ? { key: b.bookKey, off: b.bookOff || b.off, newCount: b.bookingsNew } : null, ...linkInfo(b), businessType: b.businessType, bothTypes: b.bothTypes, termsAt: b.termsAt, proTermsAt: b.proTermsAt, credits, orders,
       reps: b.phones.map((d, i) => ({ device: d.device, name: d.repName || `Rep ${i + 1}`, label: d.label, off: d.off, lastSeen: d.lastAt })), invoices };
   }
 
@@ -1156,6 +1181,169 @@ export class Stats extends DurableObject {
     this.sql.exec("UPDATE buyer_devices SET off = 1, released = 1 WHERE buyer = ? AND slot_key = ? AND released = 0", b.id, slot.key);
     this.sql.exec("UPDATE team_slots SET name = '' WHERE key = ?", slot.key);
     return { ok: true, slots: this.#bossSlots(this.#buyer(b.id)) };
+  }
+
+  // ── Marlon Rentals booking link ────────────────────────────────────────────────────────────────────────────
+  // A rental company (a team: the owner dashboard is its boss link, its staff use rep links) has a public booking link.
+  // Its customers pick items, how many and the date, and see only what's free that day. Each booking holds its items for
+  // that date from the moment it's sent (status "new"), until the owner cancels it. This Durable Object handles one
+  // request at a time, so the check "is it free?" and saving the booking can never be split by another booking.
+
+  #bookItems(buyerId) {
+    return this.sql.exec("SELECT id, name, price_cents, qty FROM book_items WHERE buyer = ? ORDER BY position, created", buyerId).toArray()
+      .map((r) => ({ id: r.id, name: r.name, priceCents: r.price_cents, qty: r.qty }));
+  }
+  /** How many of each item are taken on `day`: bookings (new or accepted) plus the staff's rentals out that day (synced to
+   *  the owner dashboard, not returned yet, matched to a booking item by name). → Map(itemId → qty) */
+  #heldOn(buyerId, day, items = this.#bookItems(buyerId)) {
+    const held = new Map(items.map((i) => [i.id, 0]));
+    for (const r of this.sql.exec("SELECT lines FROM bookings WHERE buyer = ? AND day = ? AND status IN ('new', 'accepted')", buyerId, day).toArray())
+      for (const l of JSON.parse(r.lines)) if (held.has(l.item)) held.set(l.item, held.get(l.item) + l.qty);
+    const byName = new Map(items.map((i) => [i.name.trim().toLowerCase(), i.id]));
+    for (const r of this.sql.exec("SELECT data FROM team_invoices WHERE buyer = ?", buyerId).toArray()) {
+      const inv = JSON.parse(r.data), rent = inv.rental;
+      if (!rent || rent.returned || !rent.out || !rent.due || day < rent.out || day > rent.due) continue;
+      for (const it of inv.items || []) {
+        const id = byName.get(String(it.name || "").trim().toLowerCase());
+        if (id && Number(it.qty) > 0) held.set(id, held.get(id) + Math.ceil(Number(it.qty)));
+      }
+    }
+    return held;
+  }
+  #bookingOut(r) {
+    return { id: r.id, ref: r.ref, day: r.day, status: r.status, name: r.name, phone: r.phone, email: r.email, lines: JSON.parse(r.lines),
+      created: r.created, decidedAt: r.decided_at || null, emailed: r.emailed || null };
+  }
+  #bookCompany(key) { return key ? this.sql.exec("SELECT id FROM buyers WHERE book_key = ?", key).toArray()[0]?.id || null : null; }
+
+  /** The public booking page: the company, its items and (for a date) how many of each are free. */
+  bookInfo(key, day = null) {
+    const id = this.#bookCompany(key);
+    if (!id) return { state: "unknown" };
+    const b = this.#buyer(id);
+    if (b.off || b.bookOff) return { state: "closed", company: b.name };
+    const items = this.#bookItems(id), held = day ? this.#heldOn(id, day, items) : null;
+    return { state: "open", company: b.name, today: todayUTC(), items: items.map((i) => ({ id: i.id, name: i.name, priceCents: i.priceCents, free: held ? Math.max(0, i.qty - held.get(i.id)) : null })) };
+  }
+
+  /** A customer sends a booking. Everything is checked again here: an item can't be booked beyond what's free that day. */
+  bookSubmit(key, { day, lines, name, phone, email }) {
+    const id = this.#bookCompany(key);
+    if (!id) return { error: "unknown" };
+    const b = this.#buyer(id);
+    if (b.off || b.bookOff) return { error: "closed", company: b.name };
+    const today = todayUTC();
+    if (day < addDays(today, -1) || day > addDays(today, 366)) return { error: "day" };
+    if (this.sql.exec("SELECT COUNT(*) AS n FROM bookings WHERE buyer = ? AND created >= ?", id, today).toArray()[0].n >= BOOK_DAILY_LIMIT) return { error: "busy" };
+    const items = this.#bookItems(id), held = this.#heldOn(id, day, items);
+    const want = new Map();
+    for (const l of lines) want.set(l.item, (want.get(l.item) || 0) + l.qty);
+    const out = [], short = [];
+    for (const [itemId, qty] of want) {
+      const it = items.find((x) => x.id === itemId);
+      if (!it) { short.push({ item: itemId, name: "", free: 0 }); continue; }
+      const free = Math.max(0, it.qty - held.get(it.id));
+      if (qty > free) short.push({ item: it.id, name: it.name, free });
+      out.push({ item: it.id, name: it.name, qty, priceCents: it.priceCents });
+    }
+    if (short.length) return { error: "taken", short };
+    if (!out.length) return { error: "empty" };
+    const row = { id: `bk_${randomHex(8)}`, ref: randomHex(16), created: new Date().toISOString() };
+    this.sql.exec("INSERT INTO bookings (id, buyer, ref, day, status, name, phone, email, lines, created) VALUES (?, ?, ?, ?, 'new', ?, ?, ?, ?, ?)",
+      row.id, id, row.ref, day, name, phone, email, JSON.stringify(out), row.created);
+    return { ok: true, company: b.name, booking: this.#bookingOut(this.sql.exec("SELECT * FROM bookings WHERE id = ?", row.id).one()) };
+  }
+
+  /** The customer's own booking page (from the link they get after booking): where it stands. */
+  bookStatus(ref) {
+    const r = this.sql.exec("SELECT * FROM bookings WHERE ref = ?", ref).toArray()[0];
+    if (!r) return { state: "unknown" };
+    const b = this.#buyer(r.buyer);
+    return { state: "ok", company: b?.name || "", booking: this.#bookingOut(r) };
+  }
+
+  /** The owner dashboard's Bookings: the booking link, the items customers can book, and the bookings. */
+  bossBookings(token) {
+    const { b, error } = this.#bossSession(token);
+    if (error) return { error };
+    if (!b.bookKey) return { none: true };
+    const rows = this.sql.exec("SELECT * FROM bookings WHERE buyer = ? AND (day >= ? OR status = 'new') ORDER BY day, created LIMIT 300", b.id, addDays(todayUTC(), -30)).toArray();
+    return { key: b.bookKey, off: b.bookOff || b.off, company: b.name, items: this.#bookItems(b.id), bookings: rows.map((r) => this.#bookingOut(r)) };
+  }
+  bossBookItemSave(token, item) {
+    const { b, error } = this.#bossSession(token);
+    if (error) return { error };
+    if (!b.bookKey) return { error: "nobooking" };
+    const list = this.#bookItems(b.id);
+    if (list.some((x) => x.id !== item.id && x.name.toLowerCase() === item.name.toLowerCase())) return { error: "duplicate" };
+    if (item.id) {
+      if (!list.some((x) => x.id === item.id)) return { error: "unknown" };
+      this.sql.exec("UPDATE book_items SET name = ?, price_cents = ?, qty = ? WHERE buyer = ? AND id = ?", item.name, item.priceCents, item.qty, b.id, item.id);
+    } else {
+      if (list.length >= BOOK_MAX_ITEMS) return { error: "limit" };
+      item.id = `bi_${randomHex(8)}`;
+      const pos = this.sql.exec("SELECT COALESCE(MAX(position), 0) AS m FROM book_items WHERE buyer = ?", b.id).one().m + 1;
+      this.sql.exec("INSERT INTO book_items (buyer, id, name, price_cents, qty, position, created) VALUES (?, ?, ?, ?, ?, ?, ?)", b.id, item.id, item.name, item.priceCents, item.qty, pos, new Date().toISOString());
+    }
+    return { ok: true, items: this.#bookItems(b.id) };
+  }
+  bossBookItemDelete(token, itemId) {
+    const { b, error } = this.#bossSession(token);
+    if (error) return { error };
+    this.sql.exec("DELETE FROM book_items WHERE buyer = ? AND id = ?", b.id, itemId);
+    return { ok: true, items: this.#bookItems(b.id) };
+  }
+  /** Accept (a new booking) or cancel (a new or accepted one). A cancelled booking frees its items for that date. */
+  async bossBookDecide(token, bookingId, action) {
+    const { b, error } = this.#bossSession(token);
+    if (error) return { error };
+    const r = this.sql.exec("SELECT * FROM bookings WHERE buyer = ? AND id = ?", b.id, bookingId).toArray()[0];
+    if (!r) return { error: "unknown" };
+    if (action === "accept" && r.status !== "new") return { error: "state", booking: this.#bookingOut(r) };
+    if (action === "cancel" && r.status === "cancelled") return { error: "state", booking: this.#bookingOut(r) };
+    const status = action === "accept" ? "accepted" : "cancelled";
+    this.sql.exec("UPDATE bookings SET status = ?, decided_at = ? WHERE id = ?", status, new Date().toISOString(), r.id);
+    let booking = this.#bookingOut(this.sql.exec("SELECT * FROM bookings WHERE id = ?", r.id).one());
+    const sent = await this.#bookEmail(b, booking);
+    if (sent) { this.sql.exec("UPDATE bookings SET emailed = ? WHERE id = ?", new Date().toISOString(), r.id); booking = { ...booking, emailed: new Date().toISOString() }; }
+    return { ok: true, booking, company: b.name, autoEmail: sent };
+  }
+  /** Sends the customer an email by itself, only if an email service is set up (RESEND_API_KEY secret + BOOKING_FROM).
+   *  Without it, the owner sends the confirmation from their own phone (a filled-in text, WhatsApp or email). */
+  async #bookEmail(b, k) {
+    if (!this.env.RESEND_API_KEY || !this.env.BOOKING_FROM || !k.email) return false;
+    const t = bookingMessage(b.name, k, this.env.BOOK_ORIGIN || "");
+    try {
+      const res = await fetch(this.env.EMAIL_URL || "https://api.resend.com/emails", { method: "POST",
+        headers: { Authorization: `Bearer ${this.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ from: this.env.BOOKING_FROM, to: [k.email], subject: t.subject, text: t.text }) });
+      return res.ok;
+    } catch { return false; }
+  }
+
+  /** Console: the booking link on or off. */
+  setBookingOff(id, off) {
+    const b = this.#buyer(id);
+    if (!b) return { error: "unknown" };
+    if (!b.bookKey) return { error: "nobooking" };
+    this.sql.exec("UPDATE buyers SET book_off = ? WHERE id = ?", off ? 1 : 0, id);
+    return { buyer: this.#buyer(id) };
+  }
+  /** Console: a booking link for a rental company that was made before booking links (teams only: they have the owner
+   *  dashboard where bookings land). */
+  makeBookingLink(id) {
+    const b = this.#buyer(id);
+    if (!b) return { error: "unknown" };
+    if (b.kind !== "team") return { error: "solo" };
+    if (!(b.businessType === "rentals" || b.bothTypes)) return { error: "notrentals" };
+    if (!b.bookKey) this.sql.exec("UPDATE buyers SET book_key = ?, book_off = 0 WHERE id = ?", randomHex(16), id);
+    return { buyer: this.#buyer(id) };
+  }
+  /** Console: a new rental company, as one package: owner dashboard (boss link), one staff link and its booking link. */
+  createRentalCompany(name, amountCents, phone = "", email = "") {
+    const b = this.createBuyer(name, 1, amountCents, "team", phone, email);
+    this.sql.exec("UPDATE buyers SET business_type = 'rentals', book_key = ?, book_off = 0 WHERE id = ?", randomHex(16), b.id);
+    return this.#buyer(b.id);
   }
 
   stats() {
@@ -1487,7 +1675,7 @@ async function api(request, env, path) {
     if (r.error === "signin") return json({ error: "Please enter your passcode again." }, 401);
     if (r.error === "off") return json({ error: "This phone's access has been switched off.", reason: "off", contact: await stub.contact() }, 403);
     const origin = new URL(request.url).origin;
-    return json({ ...r, slots: r.slots.map((x) => ({ ...x, link: `${origin}/?k=${x.key}`, key: undefined })) });
+    return json({ ...r, booking: r.booking ? { ...r.booking, link: `${origin}/book?c=${r.booking.key}`, key: undefined } : null, slots: r.slots.map((x) => ({ ...x, link: `${origin}/?k=${x.key}`, key: undefined })) });
   }
   if (path === "/api/boss/order-signature" && request.method === "POST") {
     let body;
@@ -1532,6 +1720,60 @@ async function api(request, env, path) {
     if (r.error === "unknown") return json({ error: "That rep place isn't here." }, 404);
     const origin = new URL(request.url).origin;
     return json({ ok: true, link: r.key ? `${origin}/?k=${r.key}` : null, n: r.n ?? n, slots: r.slots.map((x) => ({ ...x, link: `${origin}/?k=${x.key}`, key: undefined })) });
+  }
+  // ── Marlon Rentals booking link: the public booking page and the owner dashboard's Bookings ──────────────────
+  if (path.startsWith("/api/book/") && request.method === "POST") {
+    let body;
+    try { body = await readJson(request, 8000); } catch { return json({ error: "bad request" }, 400); }
+    if (path === "/api/book/status") {
+      const ref = typeof body.ref === "string" && BOOK_KEY.test(body.ref) ? body.ref : null;
+      const r = ref ? await stub.bookStatus(ref) : { state: "unknown" };
+      return json(r, r.state === "unknown" ? 404 : 200);
+    }
+    const key = typeof body.key === "string" && BOOK_KEY.test(body.key) ? body.key : null;
+    if (!key) return json({ state: "unknown" }, 404);
+    if (path === "/api/book/info") {
+      const r = await stub.bookInfo(key, typeof body.day === "string" && BOOK_DAY.test(body.day) ? body.day : null);
+      return json(r, r.state === "unknown" ? 404 : 200);
+    }
+    if (path === "/api/book/submit") {
+      const c = cleanBooking(body);
+      if (c.error) return json({ error: c.error, field: c.field }, 400);
+      const r = await stub.bookSubmit(key, c.booking);
+      if (r.error === "unknown") return json({ state: "unknown", error: "This booking link isn't valid." }, 404);
+      if (r.error === "closed") return json({ state: "closed", company: r.company, error: "Bookings are closed." }, 409);
+      if (r.error === "day") return json({ error: "Choose a date from today on (up to a year ahead).", field: "day" }, 400);
+      if (r.error === "busy") return json({ error: "This company has had a lot of bookings today. Please try again tomorrow or contact them." }, 429);
+      if (r.error === "taken") return json({ error: `Not enough free on that date: ${r.short.map((x) => x.name ? `${x.name} (${x.free} free)` : "an item that's no longer offered").join(", ")}. Please change how many and try again.`, field: "items", short: r.short }, 409);
+      if (r.error) return json({ error: "Choose at least one item and how many.", field: "items" }, 400);
+      return json({ ok: true, company: r.company, booking: r.booking });
+    }
+    return json({ error: "not found" }, 404);
+  }
+  if (path.startsWith("/api/boss/book") && request.method === "POST") {
+    let body;
+    try { body = await readJson(request, 2000); } catch { return json({ error: "bad request" }, 400); }
+    let r;
+    if (path === "/api/boss/bookings") r = await stub.bossBookings(bossToken);
+    else if (path === "/api/boss/book-item") {
+      const c = cleanBookItem(body);
+      if (c.error) return json({ error: c.error }, 400);
+      r = await stub.bossBookItemSave(bossToken, c.item);
+    } else if (path === "/api/boss/book-item-delete") r = await stub.bossBookItemDelete(bossToken, typeof body.id === "string" ? body.id : "");
+    else if (path === "/api/boss/book-decide") {
+      const id = typeof body.id === "string" && /^bk_[0-9a-f]{16}$/.test(body.id) ? body.id : null;
+      if (!id || !["accept", "cancel"].includes(body.action)) return json({ error: "bad request" }, 400);
+      r = await stub.bossBookDecide(bossToken, id, body.action);
+    } else return json({ error: "not found" }, 404);
+    if (r.error === "signin") return json({ error: "Please enter your passcode again." }, 401);
+    if (r.error === "off") return json({ error: "This phone's access has been switched off.", reason: "off", contact: await stub.contact() }, 403);
+    if (r.error === "duplicate") return json({ error: "You already have an item with that name." }, 409);
+    if (r.error === "limit") return json({ error: "You can list up to 200 items." }, 409);
+    if (r.error === "state") return json({ error: r.booking.status === "cancelled" ? "That booking is already cancelled." : "That booking was already accepted.", booking: r.booking }, 409);
+    if (r.error) return json({ error: "That isn't here any more. Refresh and try again." }, 404);
+    if (r.key) r.link = `${new URL(request.url).origin}/book?c=${r.key}`;
+    if (r.booking) r.message = bookingMessage(r.company, r.booking, new URL(request.url).origin);
+    return json(r);
   }
   if (path === "/api/boss/logout" && request.method === "POST") { await stub.bossLogout(bossToken); return new Response(null, { status: 204 }); }
 
@@ -1681,6 +1923,45 @@ async function api(request, env, path) {
     if (!b.pro) return json({ error: "Switch Marlon Pro on for this company first." }, 409);
     const notice = await stub.proNotice(id, typeof body.startDate === "string" ? body.startDate : null);
     return json({ notice });
+  }
+  // Marlon Rentals: a new rental company (owner dashboard + one staff link + booking link, made together), and the booking link.
+  if (path === "/api/console/rental-company" && request.method === "POST") {
+    let body;
+    try { body = await readJson(request, 2000); } catch { return json({ error: "bad request" }, 400); }
+    const name = typeof body.name === "string" ? body.name.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+    const amount = typeof body.amount === "number" ? body.amount : Number(String(body.amount ?? "").replace(/[$,\s]/g, ""));
+    if (!name) return json({ error: "Type the rental company's name." }, 400);
+    if (String(body.amount ?? "").trim() === "" || !Number.isFinite(amount) || amount < 0 || amount > 1e9) return json({ error: "Type how much they paid (0 or more)." }, 400);
+    const ph = cleanPhone(body.phone), em = cleanEmail(body.email);
+    if (ph.error) return json({ error: ph.error }, 400);
+    if (em.error) return json({ error: em.error }, 400);
+    const buyer = await stub.createRentalCompany(name, Math.round(amount * 100), ph.phone, em.email);
+    const origin = new URL(request.url).origin;
+    return json({ buyer, ownerLink: `${origin}/boss?b=${buyer.bossKey}`, staffLink: `${origin}/?k=${buyer.slots[0].key}`, bookingLink: `${origin}/book?c=${buyer.bookKey}` });
+  }
+  if ((path === "/api/console/booking" || path === "/api/console/booking-make") && request.method === "POST") {
+    let body;
+    try { body = await readJson(request, 500); } catch { return json({ error: "bad request" }, 400); }
+    const id = hex32(body.id);
+    if (!id) return json({ error: "bad request" }, 400);
+    const r = path === "/api/console/booking" ? await stub.setBookingOff(id, Boolean(body.off)) : await stub.makeBookingLink(id);
+    if (r.error === "solo") return json({ error: "A booking link needs the owner dashboard, which only team companies have." }, 409);
+    if (r.error === "notrentals") return json({ error: "Only rental companies get a booking link." }, 409);
+    if (r.error === "nobooking") return json({ error: "This company has no booking link yet." }, 409);
+    if (r.error) return json({ error: "not found" }, 404);
+    return json(r);
+  }
+  // Marlon Inventory stores, from this console (Inventory's InvAdmin entrypoint runs the same code as its own console).
+  if (path === "/api/console/inv" && request.method === "POST") {
+    let body;
+    try { body = await readJson(request, 2_000_000); } catch { return json({ error: "bad request" }, 400); }
+    if (!env.INVADMIN) return json({ connected: false, error: "Marlon Inventory isn't connected to this console yet." });
+    const action = typeof body.action === "string" ? body.action : "";
+    if (!["stores", "create", "set", "import", "marlon-companies", "marlon-link"].includes(action)) return json({ error: "not found" }, 404);
+    try {
+      const r = await env.INVADMIN.run(action, body);
+      return json({ connected: true, invOrigin: String(env.INV_ORIGIN || "https://marlon-inventory.marlon615.workers.dev").replace(/\/$/, ""), ...r.body }, r.status);
+    } catch { return json({ connected: false, error: "Marlon Inventory couldn't be reached. Try again in a moment." }); }
   }
   if (path === "/api/console/contact" && request.method === "POST") {
     let body;

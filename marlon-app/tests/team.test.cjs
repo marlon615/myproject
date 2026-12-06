@@ -109,7 +109,7 @@ const markPaid = (page, store) => page.evaluate(async (s) => {
     const owner = await browser.newContext({ ...PHONE });
     const con = await owner.newPage();
     watch(con, "console");
-    await con.goto(`${BASE}/console`);
+    await con.goto(`${BASE}/console#all`);
     await con.evaluate((t) => sessionStorage.setItem("marlon.console", t), token);
     await con.reload();
     await con.waitForSelector(".con-new");

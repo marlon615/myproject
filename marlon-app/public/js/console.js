@@ -399,9 +399,12 @@ async function sharePdf(n) {
 
 // ── The customer's edit page (#buyer/<id>): tap any buyer card to open it ─────────────────────────────────────
 
-const openBuyer = (id) => { location.hash = `#buyer/${id}`; };
+let returnTo = (() => { try { return sessionStorage.getItem("marlon.console.back") || ""; } catch { return ""; } })(); // where "‹ Back" goes from a customer file: a tab ("#tab/pro"), or "#all" (everything on one page)
+const openBuyer = (id) => { returnTo = location.hash.startsWith("#all") ? "#all" : `#tab/${tabNow()}`; location.hash = `#buyer/${id}`; };
 /** The whole card opens the customer's page, except taps on its own buttons, links and fields. */
+let fileMode = false; // building a card's controls inside a customer file (no "Edit ›": you're already there)
 function tappable(b, card) {
+  if (fileMode) return card;
   card.classList.add("is-tappable");
   card.addEventListener("click", (e) => {
     if (e.target.closest("button, a, input, select, textarea, summary, details, label, .con-link")) return;
@@ -609,6 +612,21 @@ function contactForm(contact, refresh) {
 }
 
 function buyersSection(data, refresh) {
+  return [
+    ...moneyTiles(data),
+    newBuyerForm((r) => refresh(createdCard(r))),
+    el("section", { class: "con-buyers", "aria-labelledby": "con-h-buyers" },
+      el("h2", { id: "con-h-buyers" }, "Buyers"),
+      data.buyers.length ? data.buyers.map((b) => buyerCard(b, () => refresh())) : el("p", { class: "con-note" }, "No buyers yet. Create a link above for each person who buys Marlon.")),
+    tiersCard(data.teamTiers),
+    paySection(),
+    contactForm(data.contact, () => refresh()),
+    termsLinks(),
+  ];
+}
+
+/** Money collected, buyers, phones, Pro and add-ons each month. */
+function moneyTiles(data) {
   const phonesActive = data.buyers.reduce((n, b) => n + (b.off ? 0 : b.active), 0);
   return [
     el("div", { class: "con-tiles con-tiles-3" },
@@ -618,8 +636,12 @@ function buyersSection(data, refresh) {
     el("div", { class: "con-tiles con-tiles-3" },
       tile("Pro each month", null, `${fmt(data.buyers.filter((b) => b.pro && !b.off).length)} compan${data.buyers.filter((b) => b.pro && !b.off).length === 1 ? "y" : "ies"} with Pro on (after discounts)`, money(data.proMonthlyCents || 0)),
       tile("Add-ons each month", null, `${fmt(data.buyers.filter((b) => b.bothTypes && !b.off).length)} compan${data.buyers.filter((b) => b.bothTypes && !b.off).length === 1 ? "y" : "ies"} with both Deliveries and Rentals`, money(data.addonMonthlyCents || 0))),
-    newBuyerForm((r) => {
-      refresh(r.bossLink
+  ];
+}
+
+/** What you see right after making a new buyer: their link (solo), or the boss link and every rep link (team). */
+function createdCard(r) {
+  return r.bossLink
         ? el("div", { class: "card con-card con-created" }, el("h2", {}, `Team links for ${r.buyer.name}`),
           el("p", { class: "con-note" }, `${r.buyer.devices} sales rep${r.buyer.devices === 1 ? "" : "s"} · paid ${money(r.buyer.amountCents)}.`),
           el("h3", {}, "Boss link — for the boss only"), el("div", { class: "con-boss-link" }, linkBox(r.bossLink)),
@@ -627,18 +649,57 @@ function buyersSection(data, refresh) {
           el("p", { class: "con-note" }, "Each link works on one phone only: the first phone that opens it. Give each rep their own link."),
           allRepLinks(r.buyer.name, r.repLinks, r.bossLink))
         : el("div", { class: "card con-card con-created" }, el("h2", {}, `Link for ${r.buyer.name}`),
-          el("p", { class: "con-note" }, `${r.buyer.devices} device${r.buyer.devices === 1 ? "" : "s"} · paid ${money(r.buyer.amountCents)}. Send this link to the buyer:`), linkBox(r.link)));
-    }),
-    el("section", { class: "con-buyers", "aria-labelledby": "con-h-buyers" },
-      el("h2", { id: "con-h-buyers" }, "Buyers"),
-      data.buyers.length ? data.buyers.map((b) => buyerCard(b, () => refresh())) : el("p", { class: "con-note" }, "No buyers yet. Create a link above for each person who buys Marlon.")),
-    tiersCard(data.teamTiers),
-    paySection(),
-    contactForm(data.contact, () => refresh()),
-    el("p", { class: "con-note con-terms" }, el("a", { href: "/terms", target: "_blank", rel: "noopener" }, "Marlon terms and conditions"), " · ",
-      el("a", { href: "/pro-terms", target: "_blank", rel: "noopener" }, "Marlon Pro terms"), " · ",
-      el("a", { href: "/marlon-pay-terms", target: "_blank", rel: "noopener" }, "Marlon Pay terms")),
-  ];
+          el("p", { class: "con-note" }, `${r.buyer.devices} device${r.buyer.devices === 1 ? "" : "s"} · paid ${money(r.buyer.amountCents)}. Send this link to the buyer:`), linkBox(r.link));
+}
+
+function termsLinks() {
+  return el("p", { class: "con-note con-terms" }, el("a", { href: "/terms", target: "_blank", rel: "noopener" }, "Marlon terms and conditions"), " · ",
+    el("a", { href: "/pro-terms", target: "_blank", rel: "noopener" }, "Marlon Pro terms"), " · ",
+    el("a", { href: "/marlon-pay-terms", target: "_blank", rel: "noopener" }, "Marlon Pay terms"));
+}
+
+/** One Marlon Pay store: counts, problems, its two links with copy buttons, and every switch (paid, store on/off,
+ *  pay link on/off, new pay link, move the boss link). `after` redraws once a change is saved. */
+function payStoreCard(st, after, msg) {
+  const seen = (d) => (d ? `In use on ${d.label}, last seen ${dayText(d.lastSeen.slice(0, 10), false)}` : "Not opened yet");
+  const send = async (path, body, btn) => {
+    btn.disabled = true;
+    const x = await api(path, { method: "POST", auth: true, body: { id: st.id, ...body } }).catch(() => null);
+    if (!x?.ok) { msg.textContent = x?.data?.error || "That didn't work."; msg.hidden = false; }
+    after();
+  };
+  const toggle = (label, on, change, cls = "") => el("button", { type: "button", class: `btn btn-small ${on ? "is-on" : ""} ${cls}`, "aria-pressed": String(on), onclick: (e) => send("/api/console/pay/set", change, e.currentTarget) }, label);
+  return el("article", { class: `card con-card con-pay-store${st.off ? " is-off" : ""}`, "data-id": st.id },
+    el("div", { class: "con-buyer-head" }, el("h3", {}, st.name),
+      el("span", { class: `con-badge ${st.paid ? "con-badge-pro" : "con-badge-off"} pay-paid-badge` }, st.paid ? "Paid" : "Unpaid"), st.off ? el("span", { class: "con-badge con-badge-off" }, "Switched off") : null),
+    el("p", { class: "con-note" }, `Since ${dayText(st.created.slice(0, 10), false)} · ${st.devices} device${st.devices === 1 ? "" : "s"} in use${st.lastActive ? ` · last active ${dayText(st.lastActive.slice(0, 10), false)}` : ""}`),
+    el("dl", { class: "con-pay-counts" },
+      el("dt", {}, "Suppliers"), el("dd", {}, String(st.suppliers)),
+      el("dt", {}, "Payments signed"), el("dd", {}, `${st.payouts} in all · ${st.payouts30} in 30 days`),
+      el("dt", {}, "Problems"), el("dd", { class: st.problems30 ? "con-pay-has-problems" : "" }, st.problems30 ? `${st.problems30} in 30 days` : "None")),
+    el("p", { class: "con-terms-line pay-terms-line" }, el("span", { class: `con-terms-item${st.termsAt ? " is-agreed" : " is-missing"}` }, "Marlon Pay terms: ",
+      el("strong", {}, st.termsAt ? `agreed ${dateText(st.termsAt)}` : "not agreed yet (the store opens once its owner agrees on the boss link)"))),
+    st.problems.length ? el("details", { class: "con-pay-problems" }, el("summary", {}, "Latest problems"),
+      el("ul", {}, st.problems.map((p) => el("li", {}, el("strong", {}, `${dayText(p.at.slice(0, 10), false)}: `), PAY_PROBLEMS[p.kind] || p.kind, p.detail ? ` (${p.detail})` : "")))) : null,
+    el("div", { class: "con-pay-link pay-boss-link" },
+      el("h4", {}, "Boss link"),
+      el("p", { class: "con-note" }, `Dashboard and records, behind the owner's PIN. ${seen(st.ownerDevice)}.`), linkBox(st.ownerLink),
+      st.ownerDevice ? el("div", { class: "con-actions" }, el("button", { type: "button", class: "btn btn-small pay-move-boss", onclick: (e) => {
+        if (!confirm(`Let ${st.name}'s boss link open on a new device? The device it's on now (${st.ownerDevice.label}) stops working. The link stays the same.`)) return;
+        send("/api/console/pay/moveboss", {}, e.currentTarget);
+      } }, "Move boss link to a new device")) : null),
+    el("div", { class: `con-pay-link pay-device-link${st.payOff ? " is-off" : ""}` },
+      el("h4", {}, "Store pay link", st.payOff ? el("span", { class: "con-badge con-badge-off" }, "Switched off") : null),
+      el("p", { class: "con-note" }, `The Pay screen only, for one company device (tablet, company phone or laptop). ${seen(st.payDevice)}.`), linkBox(st.payLink),
+      el("div", { class: "con-actions" },
+        toggle(st.payOff ? "Switch pay link on" : "Switch pay link off", st.payOff, { payOff: !st.payOff }, "pay-link-off"),
+        el("button", { type: "button", class: "btn btn-small pay-new-link", onclick: (e) => {
+          if (!confirm(`Make a new store pay link for ${st.name}? The old link and the device it's on stop working straight away. Payments already sent are kept.`)) return;
+          send("/api/console/pay/newlink", {}, e.currentTarget);
+        } }, "Make a new pay link"))),
+    el("div", { class: "con-actions" },
+      toggle(st.paid ? "Mark unpaid" : "Mark paid", st.paid, { paid: !st.paid }),
+      toggle(st.off ? "Switch store on" : "Switch store off", st.off, { off: !st.off }, "pay-store-off")));
 }
 
 // ── Marlon Pay (the store-side app): every store, paid or unpaid, counts and problems — never names or amounts ──
@@ -665,46 +726,7 @@ function paySection() {
       box.replaceChildren(el("h2", { id: "con-h-pay" }, "Marlon Pay stores"), el("p", { class: "con-note", id: "pay-off" }, d.error || "Marlon Pay isn't connected yet."));
       return;
     }
-    const card = (st) => {
-      const send = async (path, body, btn) => {
-        btn.disabled = true;
-        const x = await api(path, { method: "POST", auth: true, body: { id: st.id, ...body } }).catch(() => null);
-        if (!x?.ok) { msg.textContent = x?.data?.error || "That didn't work."; msg.hidden = false; }
-        draw();
-      };
-      const toggle = (label, on, change, cls = "") => el("button", { type: "button", class: `btn btn-small ${on ? "is-on" : ""} ${cls}`, "aria-pressed": String(on), onclick: (e) => send("/api/console/pay/set", change, e.currentTarget) }, label);
-      return el("article", { class: `card con-card con-pay-store${st.off ? " is-off" : ""}`, "data-id": st.id },
-        el("div", { class: "con-buyer-head" }, el("h3", {}, st.name),
-          el("span", { class: `con-badge ${st.paid ? "con-badge-pro" : "con-badge-off"} pay-paid-badge` }, st.paid ? "Paid" : "Unpaid"), st.off ? el("span", { class: "con-badge con-badge-off" }, "Switched off") : null),
-        el("p", { class: "con-note" }, `Since ${dayText(st.created.slice(0, 10), false)} · ${st.devices} device${st.devices === 1 ? "" : "s"} in use${st.lastActive ? ` · last active ${dayText(st.lastActive.slice(0, 10), false)}` : ""}`),
-        el("dl", { class: "con-pay-counts" },
-          el("dt", {}, "Suppliers"), el("dd", {}, String(st.suppliers)),
-          el("dt", {}, "Payments signed"), el("dd", {}, `${st.payouts} in all · ${st.payouts30} in 30 days`),
-          el("dt", {}, "Problems"), el("dd", { class: st.problems30 ? "con-pay-has-problems" : "" }, st.problems30 ? `${st.problems30} in 30 days` : "None")),
-        el("p", { class: "con-terms-line pay-terms-line" }, el("span", { class: `con-terms-item${st.termsAt ? " is-agreed" : " is-missing"}` }, "Marlon Pay terms: ",
-          el("strong", {}, st.termsAt ? `agreed ${dateText(st.termsAt)}` : "not agreed yet (the store opens once its owner agrees on the boss link)"))),
-        st.problems.length ? el("details", { class: "con-pay-problems" }, el("summary", {}, "Latest problems"),
-          el("ul", {}, st.problems.map((p) => el("li", {}, el("strong", {}, `${dayText(p.at.slice(0, 10), false)}: `), PAY_PROBLEMS[p.kind] || p.kind, p.detail ? ` (${p.detail})` : "")))) : null,
-        el("div", { class: "con-pay-link pay-boss-link" },
-          el("h4", {}, "Boss link"),
-          el("p", { class: "con-note" }, `Dashboard and records, behind the owner's PIN. ${seen(st.ownerDevice)}.`), linkBox(st.ownerLink),
-          st.ownerDevice ? el("div", { class: "con-actions" }, el("button", { type: "button", class: "btn btn-small pay-move-boss", onclick: (e) => {
-            if (!confirm(`Let ${st.name}'s boss link open on a new device? The device it's on now (${st.ownerDevice.label}) stops working. The link stays the same.`)) return;
-            send("/api/console/pay/moveboss", {}, e.currentTarget);
-          } }, "Move boss link to a new device")) : null),
-        el("div", { class: `con-pay-link pay-device-link${st.payOff ? " is-off" : ""}` },
-          el("h4", {}, "Store pay link", st.payOff ? el("span", { class: "con-badge con-badge-off" }, "Switched off") : null),
-          el("p", { class: "con-note" }, `The Pay screen only, for one company device (tablet, company phone or laptop). ${seen(st.payDevice)}.`), linkBox(st.payLink),
-          el("div", { class: "con-actions" },
-            toggle(st.payOff ? "Switch pay link on" : "Switch pay link off", st.payOff, { payOff: !st.payOff }, "pay-link-off"),
-            el("button", { type: "button", class: "btn btn-small pay-new-link", onclick: (e) => {
-              if (!confirm(`Make a new store pay link for ${st.name}? The old link and the device it's on stop working straight away. Payments already sent are kept.`)) return;
-              send("/api/console/pay/newlink", {}, e.currentTarget);
-            } }, "Make a new pay link"))),
-        el("div", { class: "con-actions" },
-          toggle(st.paid ? "Mark unpaid" : "Mark paid", st.paid, { paid: !st.paid }),
-          toggle(st.off ? "Switch store on" : "Switch store off", st.off, { off: !st.off })));
-    };
+    const card = (st) => payStoreCard(st, draw, msg);
     box.replaceChildren(...[ // (flattened and without empty values: replaceChildren would print them)
       el("h2", { id: "con-h-pay" }, "Marlon Pay stores"),
       el("p", { class: "con-note" }, "Stores using Marlon Pay, the signed cash-payout book. Each store has two links: the boss link (dashboard and records) and the store pay link (the Pay screen, on one company device). You see counts and problems only: each store's suppliers, amounts and signatures stay private to that store. An unpaid store is blocked: it's asked to contact you at marlonapp.sales@gmail.com."),
@@ -730,31 +752,10 @@ let lastStats = null, lastBuyers = null;
 const buyerFromHash = () => (/^#buyer\/([0-9a-f]{32})$/.exec(location.hash) || [])[1] || null;
 window.addEventListener("hashchange", () => { if (lastStats && lastBuyers) render(lastStats, lastBuyers); });
 
-function render(st, buyers, notice = null) {
-  lastStats = st; lastBuyers = buyers; consoleDirty = false;
-  const editing = buyerFromHash() && buyers.buyers.find((x) => x.id === buyerFromHash());
-  if (editing) {
-    const back = async ({ stay = null, saved = false } = {}) => {
-      if (stay) {
-        const b = await api("/api/console/buyers", { auth: true }).catch(() => ({ ok: false }));
-        if (b.ok) { lastBuyers = b.data; render(st, b.data, saved ? el("div", { class: "card con-card con-saved", role: "status" }, "Saved.") : null); }
-        return;
-      }
-      history.replaceState(null, "", location.pathname + location.search);
-      render(st, lastBuyers);
-      document.querySelector(`.con-buyer[data-id="${editing.id}"]`)?.scrollIntoView({ block: "center" });
-    };
-    show(...(notice ? [notice] : []), editPage(editing, back));
-    window.scrollTo(0, 0);
-    return;
-  }
-  if (buyerFromHash()) history.replaceState(null, "", location.pathname + location.search); // that customer isn't here (deleted)
+/** The anonymous counts and the two 30-day charts. */
+function statsNodes(st) {
   const used = st.last30.print + st.last30.pdf + st.last30.picture;
-  charts.clear();
-  const refresh = (n = null) => load(n);
-  show(
-    ...(notice ? [notice] : []),
-    ...buyersSection(buyers, refresh),
+  return [
     el("h2", { class: "con-section" }, "How the app is used (anonymous counts)"),
     el("div", { class: "con-tiles" },
       tile("Businesses set up", st.businesses, `${fmt(st.phones)} phones in all`),
@@ -769,13 +770,455 @@ function render(st, buyers, notice = null) {
     chart("con-h-active", "Businesses using Marlon each day", st.days, "active", "businesses"),
     chart("con-h-invoices", "Invoices made each day", st.days, "invoices", "invoices"),
     el("p", { class: "con-note" }, `Days are counted in UTC, up to ${dayText(st.today)}. Phones send their counts when they're online, so today can still grow. A business using two phones counts as two. Businesses can switch counting off in their settings.${st.passcodeSince ? ` Passcode set on ${dayText(st.passcodeSince)}.` : ""}`),
+  ];
+}
+const lockButton = () => el("button", { type: "button", class: "btn btn-ghost", onclick: async () => { await api("/api/console/logout", { method: "POST", auth: true }).catch(() => {}); setToken(""); start(); } }, "Lock");
+
+function render(st, buyers, notice = null) {
+  lastStats = st; lastBuyers = buyers; consoleDirty = false;
+  const editing = buyerFromHash() && buyers.buyers.find((x) => x.id === buyerFromHash());
+  if (editing) {
+    const back = async ({ stay = null, saved = false } = {}) => {
+      if (stay) {
+        const b = await api("/api/console/buyers", { auth: true }).catch(() => ({ ok: false }));
+        if (b.ok) { lastBuyers = b.data; render(st, b.data, saved ? el("div", { class: "card con-card con-saved", role: "status" }, "Saved.") : null); }
+        return;
+      }
+      history.replaceState(null, "", location.pathname + location.search + (returnTo || ""));
+      render(st, lastBuyers);
+      if (returnTo === "#all") document.querySelector(`.con-buyer[data-id="${editing.id}"]`)?.scrollIntoView({ block: "center" });
+    };
+    try { sessionStorage.setItem("marlon.console.back", returnTo); } catch { /* fine */ } // kept if the page is reloaded
+    show(...(notice ? [notice] : []), customerFile(editing, back));
+    window.scrollTo(0, 0);
+    return;
+  }
+  if (buyerFromHash()) history.replaceState(null, "", location.pathname + location.search + (returnTo || "")); // that customer isn't here (deleted)
+  if (!location.hash.startsWith("#all")) { renderLayer(st, buyers, notice); return; }
+  charts.clear();
+  const refresh = (n = null) => load(n);
+  show(
+    ...(notice ? [notice] : []),
+    el("p", { class: "con-note con-all-note" }, "Everything on one page. ", el("a", { href: "#tab/invoicing", class: "con-to-tabs" }, "Back to the tabs ›")),
+    ...buyersSection(buyers, refresh),
+    ...statsNodes(st),
     el("div", { class: "con-actions" },
       el("button", { type: "button", class: "btn", onclick: () => load() }, "Refresh"),
-      el("button", { type: "button", class: "btn btn-ghost", onclick: async () => { await api("/api/console/logout", { method: "POST", auth: true }).catch(() => {}); setToken(""); start(); } }, "Lock")));
+      lockButton()));
   for (const c of charts) c.draw(); // now that they're on screen and have a width
 }
 
+// ── The tabs: one per product, each a short alphabetical list with a search; tap a customer to open their file ──────
+const TABS = [
+  { id: "invoicing", label: "Marlon invoicing" },
+  { id: "pro", label: "Marlon Pro" },
+  { id: "pay", label: "Marlon Pay" },
+  { id: "inventory", label: "Marlon Inventory" },
+  { id: "rentals", label: "Marlon Rentals" },
+];
+const TAB_KEY = "marlon.console.tab";
+const isRentalCo = (b) => Boolean(b.bookKey) || b.businessType === "rentals" || b.bothTypes;
+const TAB_FILTER = {
+  invoicing: (b) => !b.bookKey && (b.businessType !== "rentals" || b.bothTypes), // Deliveries (or not chosen yet), and both
+  pro: (b) => b.pro,
+  rentals: isRentalCo,
+};
+const tabNow = () => {
+  const m = /^#tab\/([a-z]+)$/.exec(location.hash);
+  if (m && TABS.some((t) => t.id === m[1])) return m[1];
+  try { const t = sessionStorage.getItem(TAB_KEY); if (TABS.some((x) => x.id === t)) return t; } catch { /* fine */ }
+  return "invoicing";
+};
+const searches = {};                // what's typed in each tab's search (kept while you move around)
+let payData = null, invData = null; // Marlon Pay and Marlon Inventory stores, loaded with the tabs
+const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true });
+const matchesQ = (q, ...fields) => { const t = q.trim().toLowerCase(); return !t || fields.some((f) => String(f || "").toLowerCase().includes(t)); };
+
+function row({ name, sub, badges = [], off = false, href, id, kind }) {
+  return el("li", {}, el("a", { class: `con-row${off ? " is-off" : ""}`, href, "data-id": id, "data-kind": kind, onclick: () => { returnTo = `#tab/${tabNow()}`; } },
+    el("span", { class: "con-row-main" }, el("strong", { class: "con-row-name" }, name), sub ? el("small", { class: "con-row-sub" }, sub) : null),
+    el("span", { class: "con-row-badges" }, badges.filter(Boolean).map(([text, cls]) => el("span", { class: `con-badge ${cls || ""}` }, text))),
+    el("span", { class: "con-row-go", "aria-hidden": "true" }, "›")));
+}
+const buyerRow = (b) => row({ name: b.name, id: b.id, kind: "buyer", href: `#buyer/${b.id}`, off: b.off,
+  sub: [b.kind === "team" ? `Team · ${b.devices} rep${b.devices === 1 ? "" : "s"}` : `Solo · ${b.devices} device${b.devices === 1 ? "" : "s"}`, b.phone || b.email].filter(Boolean).join(" · "),
+  badges: [b.pro ? ["Pro", "con-badge-pro"] : null, isRentalCo(b) ? ["Rentals", "con-badge-rentals"] : null, b.bookingsNew ? [`${b.bookingsNew} new booking${b.bookingsNew === 1 ? "" : "s"}`, "con-badge-new"] : null, b.off ? ["Off", ""] : null] });
+const payRow = (st) => row({ name: st.name, id: st.id, kind: "pay", href: `#pay/${st.id}`, off: st.off, sub: `${st.devices} device${st.devices === 1 ? "" : "s"} · ${st.payouts} payment${st.payouts === 1 ? "" : "s"} signed`,
+  badges: [[st.paid ? "Paid" : "Unpaid", st.paid ? "con-badge-pro" : "con-badge-off"], st.problems30 ? [`${st.problems30} problem${st.problems30 === 1 ? "" : "s"}`, "con-badge-new"] : null, st.off ? ["Off", ""] : null] });
+const invRow = (st) => row({ name: st.name, id: st.id, kind: "inv", href: `#inv/${st.id}`, off: st.ownerOff, sub: `${st.products.toLocaleString()} products · ${Number(st.units).toLocaleString()} units`,
+  badges: [[st.paid ? "Paid" : "Unpaid", st.paid ? "con-badge-pro" : "con-badge-off"], st.marlon ? ["Linked to Marlon", "con-badge-team"] : null, st.ownerOff ? ["Link off", ""] : null] });
+
+/** One tab: what it's for, a "new" button, the search, and the list (filtered as you type). */
+function panel(tab, buyers) {
+  const list = el("ul", { class: "con-list", "data-list": tab.id });
+  const count = el("p", { class: "con-note con-count", "aria-live": "polite" });
+  const search = el("input", { type: "search", class: "con-search", id: `con-search-${tab.id}`, placeholder: "Search by name", autocomplete: "off", enterkeyhint: "search", "aria-label": `Search ${tab.label}`, value: searches[tab.id] || "" });
+  const NEW = { invoicing: "+ New customer", pay: "+ New Pay store", inventory: "+ New Inventory store", rentals: "+ New rental company" }[tab.id];
+  let items = null; // the rows' data (Pay and Inventory arrive a moment later)
+  const fill = () => {
+    if (items === null) { list.replaceChildren(el("li", { class: "con-note" }, "Loading…")); count.textContent = ""; return; }
+    if (items.error) { list.replaceChildren(el("li", { class: "con-note con-tab-off" }, items.error)); count.textContent = ""; return; }
+    const q = searches[tab.id] || "";
+    const shown = items.filter((x) => matchesQ(q, x.name, x.phone, x.email));
+    list.replaceChildren(...shown.map((x) => (tab.id === "pay" ? payRow(x) : tab.id === "inventory" ? invRow(x) : buyerRow(x))));
+    if (!shown.length) list.append(el("li", { class: "con-note con-empty" }, items.length ? `No one matches “${q.trim()}”.` : tab.id === "pro" ? "No company has Marlon Pro yet." : "None yet."));
+    count.textContent = q.trim() ? `${shown.length} of ${items.length}` : `${items.length} in all`;
+  };
+  search.addEventListener("input", () => { searches[tab.id] = search.value; fill(); });
+  const set = (data) => { items = data; fill(); };
+  if (TAB_FILTER[tab.id]) set(buyers.buyers.filter(TAB_FILTER[tab.id]).sort(byName));
+  else fill();
+  const head = {
+    invoicing: `Every customer using Marlon invoicing (Deliveries). Money collected: ${money(buyers.totalCents)}.`,
+    pro: `Companies with Marlon Pro on. ${money(buyers.proMonthlyCents || 0)} a month after discounts. To switch Pro on, open the customer from Marlon invoicing (or Rentals) and use its Marlon Pro switch.`,
+    pay: "Stores using Marlon Pay, the signed cash-payout book.",
+    inventory: "Marlon Inventory stores (US$149 each, one-time). Link one to its Marlon company inside the store's file.",
+    rentals: "Rental companies. Each gets three links together: the owner dashboard, one staff link and its booking link.",
+  }[tab.id];
+  const box = el("section", { class: "con-panel", id: `con-panel-${tab.id}`, "data-tab": tab.id, role: "tabpanel", "aria-label": tab.label },
+    el("p", { class: "con-note con-panel-lead" }, head),
+    NEW ? el("a", { class: "btn btn-primary btn-block con-new-btn", href: `#new/${tab.id}`, onclick: () => { returnTo = `#tab/${tab.id}`; } }, NEW) : null,
+    tab.id === "pro" ? tiersCard(buyers.teamTiers) : null,
+    el("div", { class: "con-search-row" }, search), count, list);
+  box.set = set;
+  return box;
+}
+
+async function loadPay() {
+  const r = await api("/api/console/pay", { auth: true }).catch(() => ({ ok: false, data: {} }));
+  payData = r.ok && r.data.connected ? r.data : { error: r.data?.error || "Marlon Pay isn't connected yet.", stores: [] };
+  return payData;
+}
+async function inv(action, body = {}) {
+  const r = await api("/api/console/inv", { method: "POST", auth: true, body: { action, ...body } }).catch(() => ({ ok: false, data: { error: "No connection. Try again when you're online." } }));
+  if (r.status === 401) { setToken(""); start(); return { error: "signin" }; }
+  return r.ok && r.data.connected !== false ? r.data : { error: r.data.error || "That didn't work." };
+}
+async function loadInv() {
+  const r = await inv("stores");
+  invData = r.error ? { error: r.error, stores: [] } : r;
+  return invData;
+}
+
+function renderLayer(st, buyers, notice) {
+  const route = location.hash;
+  let m;
+  if ((m = /^#pay\/([0-9a-f]{32})$/.exec(route))) return payFile(m[1], notice);
+  if ((m = /^#inv\/([0-9a-f]{32})$/.exec(route))) return invFile(m[1], notice);
+  if ((m = /^#new\/([a-z]+)$/.exec(route))) return newScreen(m[1], buyers, notice);
+  if (route === "#more") return moreScreen(st, buyers);
+  charts.clear();
+  const current = tabNow();
+  const panels = TABS.map((t) => panel(t, buyers));
+  const track = el("div", { class: "con-track", id: "con-track" }, panels);
+  const buttons = TABS.map((t) => el("button", { type: "button", role: "tab", class: "con-tab", "data-tab": t.id, "aria-controls": `con-panel-${t.id}`,
+    onclick: () => go(t.id, true) }, el("span", { class: "con-tab-brand" }, "Marlon "), el("span", { class: "con-tab-name" }, t.label.slice(7))));
+  const bar = el("div", { class: "con-tabbar", role: "tablist", "aria-label": "Products" }, buttons);
+  const mark = (id) => {
+    if (!track.isConnected || !(location.hash === "" || location.hash.startsWith("#tab/"))) return; // you've moved on (a file, More…)
+    for (const b of buttons) { const on = b.dataset.tab === id; b.classList.toggle("is-on", on); b.setAttribute("aria-selected", String(on)); }
+    try { sessionStorage.setItem(TAB_KEY, id); } catch { /* fine */ }
+    if (location.hash !== `#tab/${id}`) history.replaceState(null, "", `${location.pathname}${location.search}#tab/${id}`);
+  };
+  const go = (id, smooth) => {
+    const i = TABS.findIndex((t) => t.id === id);
+    track.scrollTo({ left: i * track.clientWidth, behavior: smooth ? "smooth" : "auto" });
+    mark(id);
+  };
+  let t = 0;
+  track.addEventListener("scroll", () => { clearTimeout(t); t = setTimeout(() => { const i = Math.round(track.scrollLeft / Math.max(1, track.clientWidth)); if (TABS[i]) mark(TABS[i].id); }, 80); }, { passive: true });
+  show(...(notice ? [notice] : []),
+    el("div", { class: "con-layer" },
+      el("div", { class: "con-layer-top" }, el("p", { class: "con-note" }, "Swipe or tap a product. Tap a customer to open their file."),
+        el("a", { class: "btn btn-ghost con-more-btn", href: "#more", "aria-label": "Numbers and settings" }, "More ›")),
+      bar,
+      track));
+  requestAnimationFrame(() => go(current, false));
+  const payPanel = panels[2], invPanel = panels[3];
+  (payData ? Promise.resolve(payData) : loadPay()).then((d) => payPanel.set(d.error ? { error: d.error } : [...d.stores].sort(byName)));
+  (invData ? Promise.resolve(invData) : loadInv()).then((d) => invPanel.set(d.error ? { error: d.error } : [...d.stores].sort(byName)));
+}
+
+const backLink = (label = "‹ Back") => el("a", { class: "btn btn-ghost ed-back con-file-back", href: returnTo || `#tab/${tabNow()}` }, label);
+/** A labelled on/off switch (the same look as the Marlon Pro switch). */
+function onOff(label, on, change, { id = null, cls = "" } = {}) {
+  const box = el("input", { type: "checkbox", role: "switch", id, checked: on || null, "aria-label": label });
+  const text = el("span", { class: "ed-switch-text" }, on ? "On" : "Off");
+  box.addEventListener("change", async () => {
+    const want = box.checked;
+    box.checked = !want; // stays as it was until the change is saved
+    box.disabled = true;
+    const ok = await change(want).catch(() => false);
+    box.disabled = false;
+    if (ok) { box.checked = want; text.textContent = want ? "On" : "Off"; }
+  });
+  return el("div", { class: `con-switch-row ${cls}` }, el("strong", {}, label), el("label", { class: "ed-switch" }, box, el("span", { class: "ed-switch-track", "aria-hidden": "true" }), text));
+}
+const post = async (path, body) => {
+  const r = await api(path, { method: "POST", auth: true, body }).catch(() => ({ ok: false, data: { error: "No connection. Try again when you're online." } }));
+  if (r.status === 401) { setToken(""); start(); return null; }
+  if (!r.ok) { alert(r.data.error || "That didn't work. Please try again."); return null; }
+  return r.data;
+};
+
+/** A Marlon customer's whole file on one screen: the on/off switch, all their links with copy buttons, contact details
+ *  and settings (name, phone, email, Marlon Pro, special deal, payment notices), phones and reps, payments, delete. */
+function customerFile(b, back) {
+  const refresh = () => back({ stay: b.id });
+  const page = editPage(b, back);
+  const backBtn = page.querySelector(".ed-back");
+  if (backBtn && returnTo !== "#all") backBtn.textContent = `‹ ${TABS.find((t) => `#tab/${t.id}` === returnTo)?.label || "Back"}`;
+  fileMode = true;
+  const card = buyerCard(b, refresh);
+  fileMode = false;
+  card.classList.remove("con-buyer", "con-team", "card", "is-tappable");
+  card.classList.add("con-file-card");
+  card.querySelector(".con-buyer-head")?.remove();   // the name and badges are at the top of the file already
+  card.querySelector(".con-edit-big")?.remove();      // you're on the customer's page
+  for (const d of card.querySelectorAll("details.con-buyer-link")) d.open = true; // links shown, each with Copy
+  const actions = [...card.querySelectorAll(":scope > .con-actions")].pop();
+  const offButton = actions?.querySelector("button:not(.con-delete)");
+  offButton?.remove();                                 // the switch at the top does this
+  const del = actions?.querySelector(".con-delete");
+  actions?.remove();
+  const team = b.kind === "team";
+  const sw = onOff(team ? "Company on" : "Customer on", !b.off, async (on) => {
+    if (!on && !confirm(team ? `Switch off the whole company ${b.name}? The boss and every rep stop working the next time they're online.` : `Switch off ${b.name}? All their phones stop opening Marlon the next time they're online.`)) return false;
+    const r = await post("/api/console/buyer-off", { id: b.id, off: !on });
+    if (r) refresh();
+    return Boolean(r);
+  }, { id: "file-on", cls: "con-file-switch" });
+  const rental = isRentalCo(b) ? rentalBox(b, refresh) : null;
+  const pay = el("section", { class: "card con-card con-file-pay", "aria-labelledby": "file-h-pay" },
+    el("h2", { id: "file-h-pay" }, "Payments"),
+    el("dl", { class: "con-pay-counts" },
+      el("dt", {}, "Paid for Marlon"), el("dd", { class: "num" }, `${money(b.amountCents)} on ${dateText(b.created)}`),
+      el("dt", {}, "Marlon Pro"), el("dd", { class: "num" }, b.pro ? `${money(b.proMonthlyCents)} a month · since ${dateText(b.proSince)}` : "off"),
+      el("dt", {}, "Add-on"), el("dd", { class: "num" }, b.bothTypes ? `${money(b.addonCents)} a month (both Deliveries and Rentals)` : "none")),
+    el("p", { class: "con-note" }, b.pro ? "Payment notices are under Marlon Pro above." : "Switch Marlon Pro on above to bill monthly."));
+  page.querySelector(".ed-form").before(sw, ...(rental ? [rental] : []),
+    el("section", { class: "card con-card con-file-links", "aria-labelledby": "file-h-links" }, el("h2", { id: "file-h-links" }, team ? "Links, phones and reps" : "Link and phones"), card));
+  page.append(pay, el("div", { class: "con-actions con-file-danger" }, del));
+  return page;
+}
+
+/** A rental company's package: owner dashboard link, staff link and booking link (with its on/off switch). */
+function rentalBox(b, refresh) {
+  const box = el("section", { class: "card con-card con-rental-box", "aria-labelledby": "file-h-rent" }, el("h2", { id: "file-h-rent" }, "Rental links"));
+  if (!b.bookKey) {
+    box.append(el("p", { class: "con-note" }, b.kind === "team" ? "This rental company was made before booking links. Make its booking link: customers book online and the bookings land in its owner dashboard."
+      : "A booking link needs the owner dashboard, which only team companies have. Make a new rental company (Rentals tab) to get all three links."),
+    b.kind === "team" ? el("button", { type: "button", class: "btn btn-primary con-make-booking", onclick: async () => { if (await post("/api/console/booking-make", { id: b.id })) refresh(); } }, "Make booking link") : null);
+    return box;
+  }
+  const book = `${location.origin}/book?c=${b.bookKey}`;
+  box.append(
+    el("h3", {}, "Owner dashboard"), el("p", { class: "con-note" }, "For the owner: bookings, items, staff and invoices."), el("div", { class: "con-owner-link" }, linkBox(bossLinkFor(b.bossKey))),
+    ...b.slots.map((x) => [el("h3", {}, b.slots.length > 1 ? `Staff link ${x.n}` : "Staff link"), el("p", { class: "con-note" }, "For the staff phone: rental invoices and agreements. Works on one phone."), el("div", { class: "con-staff-link" }, linkBox(`${location.origin}/?k=${x.key}`))]).flat(),
+    el("h3", {}, "Booking link"),
+    el("p", { class: "con-note" }, `For their customers: website, Instagram or WhatsApp. ${b.bookingsNew ? `${b.bookingsNew} new booking${b.bookingsNew === 1 ? "" : "s"} waiting in their owner dashboard.` : ""}`),
+    el("div", { class: "con-booking-link" }, linkBox(book)),
+    onOff("Booking link on", !b.bookOff, async (on) => {
+      if (!on && !confirm(`Switch off ${b.name}'s booking link? Customers who open it see “bookings are closed”. Bookings already made are kept.`)) return false;
+      const r = await post("/api/console/booking", { id: b.id, off: !on });
+      if (r) refresh();
+      return Boolean(r);
+    }, { id: "file-booking-on", cls: "con-booking-switch" }));
+  return box;
+}
+
+/** A Marlon Pay store's file: everything on its card (links with copy, paid, store on/off, pay link, boss device). */
+async function payFile(id, notice) {
+  const d = payData || await loadPay();
+  const st = (d.stores || []).find((x) => x.id === id);
+  const msg = el("p", { class: "con-error", role: "alert", hidden: true });
+  if (!st) { show(backLink(), el("p", { class: "con-note" }, d.error || "That store isn't there any more.")); return; }
+  const again = async () => { await loadPay(); payFile(id); };
+  const card = payStoreCard(st, again, msg);
+  card.classList.add("con-file-card");
+  card.querySelector(".pay-store-off")?.remove();
+  show(...(notice ? [notice] : []), el("div", { class: "ed-page con-file", "data-kind": "pay", "data-id": st.id },
+    backLink("‹ Marlon Pay"),
+    el("div", { class: "ed-title" }, el("h1", {}, st.name), el("span", { class: "con-badge con-badge-off" }, "Marlon Pay")),
+    onOff("Store on", !st.off, async (on) => {
+      if (!on && !confirm(`Switch off ${st.name}? Nobody can use the store until you switch it on again.`)) return false;
+      const r = await post("/api/console/pay/set", { id: st.id, off: !on });
+      if (r) again();
+      return Boolean(r);
+    }, { id: "file-on", cls: "con-file-switch" }),
+    msg, card));
+  window.scrollTo(0, 0);
+}
+
+/** A Marlon Inventory store's file: the owner link (copy, on/off, new link), paid, "Link Marlon invoicing", import. */
+async function invFile(id, notice, flash = "") {
+  const d = invData || await loadInv();
+  const st = (d.stores || []).find((x) => x.id === id);
+  if (!st) { show(backLink(), el("p", { class: "con-note" }, d.error || "That store isn't there any more.")); return; }
+  const again = async (text = "") => { await loadInv(); invFile(id, null, text); };
+  const ownerLink = `${d.invOrigin || INV_ORIGIN}/?k=${st.ownerKey}`;
+  const say = el("p", { class: `con-note inv-msg${flash ? " is-ok" : ""}`, role: "status" }, flash);
+  // "Link Marlon invoicing": the same switch and company picker as Inventory's own console, the same server code.
+  const pick = el("div", { class: "inv-mpick", hidden: true });
+  const linkSw = el("input", { type: "checkbox", role: "switch", id: "inv-marlon", checked: st.marlon ? true : null, "aria-label": `Link Marlon invoicing for ${st.name}` });
+  linkSw.addEventListener("change", async () => {
+    if (!linkSw.checked) {
+      linkSw.checked = true;
+      if (!confirm("Unlink Marlon invoicing? Marlon goes back to its own product list and invoices stop taking stock off here. Nothing is deleted.")) return;
+      const r = await inv("marlon-link", { id: st.id, buyer: null });
+      if (r.error) { alert(r.error); return; }
+      again("Unlinked.");
+      return;
+    }
+    linkSw.checked = false;
+    pick.hidden = false; pick.replaceChildren("Loading Marlon companies…");
+    const c = await inv("marlon-companies");
+    if (c.error) { pick.replaceChildren(c.error); return; }
+    if (!c.companies.length) { pick.replaceChildren("No Marlon companies yet. Create the company first (Marlon invoicing tab)."); return; }
+    const sel = el("select", { id: "inv-company", "aria-label": "Marlon company" }, el("option", { value: "" }, "Choose the Marlon company…"),
+      c.companies.map((x) => el("option", { value: x.id }, `${x.name}${x.kind === "team" ? " (team)" : ""}${x.invStore && x.invStore !== st.id ? " · linked to another store" : ""}`)));
+    const go = el("button", { type: "button", class: "btn btn-primary btn-small", id: "inv-link-go", onclick: async () => {
+      if (!sel.value) { alert("Choose the Marlon company first."); return; }
+      go.disabled = true; go.textContent = "Linking…";
+      const r = await inv("marlon-link", { id: st.id, buyer: sel.value });
+      if (r.error) { alert(r.error); go.disabled = false; go.textContent = "Link"; return; }
+      again(`Linked ${r.store.name} to ${r.store.marlon.name}. Marlon products merged: ${r.merged.added} added, ${r.merged.matched} already in the store (no duplicates).`);
+    } }, "Link");
+    pick.replaceChildren(sel, " ", go, " ", el("button", { type: "button", class: "btn btn-ghost btn-small", onclick: () => { pick.hidden = true; } }, "Cancel"));
+  });
+  const loc = el("input", { type: "text", id: "inv-loc", maxlength: "80", placeholder: "Location (blank = the main one)" });
+  const text = el("textarea", { id: "inv-import", rows: "8", placeholder: "Samsung A15 charger 20\nScreen protector iPhone 14, 35" });
+  const res = el("p", { class: "con-note inv-import-res", role: "status" });
+  const CHECKOUTS = { square: "Square", shopify: "Shopify POS", lightspeed: "Lightspeed", loyverse: "Loyverse", clover: "Clover", marlon: "Marlon", api: "API", file: "Sales file" };
+  const setStore = async (change) => { const r = await inv("set", { id: st.id, ...change }); if (r.error) { alert(r.error); return false; } return true; };
+  show(...(notice ? [notice] : []), el("div", { class: "ed-page con-file", "data-kind": "inv", "data-id": st.id },
+    backLink("‹ Marlon Inventory"),
+    el("div", { class: "ed-title" }, el("h1", {}, st.name), el("span", { class: `con-badge ${st.paid ? "con-badge-pro" : "con-badge-off"}` }, st.paid ? "Paid" : "Unpaid")),
+    el("p", { class: "con-note" }, `${st.products.toLocaleString()} products · ${Number(st.units).toLocaleString()} units in stock · ${st.locations} location${st.locations === 1 ? "" : "s"} · checkout: ${CHECKOUTS[st.checkout] || "not set"} · ${st.moves.toLocaleString()} stock moves · created ${st.created ? dateText(st.created) : "—"} · last used ${st.lastActive ? dateText(st.lastActive) : "never"}`),
+    say,
+    onOff("Owner link on", !st.ownerOff, async (on) => { const ok = await setStore({ ownerOff: !on }); if (ok) again(); return ok; }, { id: "file-on", cls: "con-file-switch" }),
+    el("section", { class: "card con-card", "aria-labelledby": "inv-h-link" }, el("h2", { id: "inv-h-link" }, "Owner link"),
+      el("p", { class: "con-note" }, st.ownerOff ? "Switched off: the store can't open Marlon Inventory until it's on again." : "Send it to the store owner: their whole inventory, on their phone."),
+      linkBox(ownerLink),
+      el("div", { class: "con-actions" }, el("button", { type: "button", class: "btn btn-small inv-new-owner", onclick: async () => {
+        if (!confirm("Make a new link? The old link stops working at once; send the new one to the store.")) return;
+        if (await setStore({ newOwner: true })) again("New link made. Copy it and send it to the store.");
+      } }, "New owner link"))),
+    el("section", { class: "card con-card inv-marlon-card", "aria-labelledby": "inv-h-marlon" }, el("h2", { id: "inv-h-marlon" }, "Link Marlon invoicing"),
+      el("div", { class: "con-switch-row" }, el("strong", {}, "Linked"), el("label", { class: "ed-switch" }, linkSw, el("span", { class: "ed-switch-track", "aria-hidden": "true" }), el("span", { class: "ed-switch-text" }, st.marlon ? "On" : "Off"))),
+      el("p", { class: "con-note inv-marlon-state" }, st.marlon ? `Linked to ${st.marlon.name} since ${dateText(st.marlon.at)}. One product list; every Marlon invoice takes stock off here.` : "Off. Switch on to link this store to the Marlon company that owns it."),
+      pick),
+    el("section", { class: "card con-card", "aria-labelledby": "inv-h-pay" }, el("h2", { id: "inv-h-pay" }, "Payment"),
+      onOff(`Paid (US$${d.price || 149}, one-time)`, st.paid, async (on) => { const ok = await setStore({ paid: on }); if (ok) again(); return ok; }, { id: "inv-paid", cls: "inv-paid-switch" })),
+    el("details", { class: "card con-card inv-import-card" }, el("summary", {}, "Import products"),
+      el("p", { class: "con-note" }, "One product per line: name and count (e.g. \"iPhone 13 case black 12\"). A name already in the store gets its count at that location set to the new number."),
+      el("label", { class: "con-field" }, "Location", loc), el("label", { class: "con-field" }, "Products", text),
+      el("button", { type: "button", class: "btn btn-primary", id: "inv-import-go", onclick: async (e) => {
+        const btn = e.currentTarget; // (e.currentTarget is empty once the server has answered)
+        btn.disabled = true;
+        const r = await inv("import", { id: st.id, text: text.value, location: loc.value });
+        btn.disabled = false;
+        if (r.error) { res.textContent = r.error; return; }
+        const line = `Loaded ${r.lines} products into ${r.location}: ${r.added} new, ${r.updated} count changed, ${r.same} unchanged. The store now has ${r.store.products} products, ${r.store.units} units.${r.noCount.length ? ` No count found (loaded as 0): ${r.noCount.join(", ")}.` : ""}`;
+        text.value = ""; again(line);
+      } }, `Load into ${st.name}`), res)));
+  window.scrollTo(0, 0);
+}
+const INV_ORIGIN = "https://marlon-inventory.marlon615.workers.dev";
+
+/** "+ New …" from a tab: the form, then the new links right there. */
+function newScreen(tab, buyers, notice) {
+  const top = (title) => [backLink(), el("div", { class: "ed-title" }, el("h1", {}, title))];
+  if (tab === "invoicing") {
+    show(...(notice ? [notice] : []), el("div", { class: "ed-page con-file" }, ...top("New customer"),
+      newBuyerForm(async (r) => { await reloadBuyers(); show(el("div", { class: "ed-page con-file" }, ...top("New customer"), createdCard(r), openFile(r.buyer.id))); })));
+    return;
+  }
+  if (tab === "rentals") {
+    const name = el("input", { type: "text", id: "rent-name", maxlength: "80", autocomplete: "off", autocapitalize: "words", placeholder: "e.g. Island Party Rentals" });
+    const amount = el("input", { type: "text", id: "rent-amount", inputmode: "decimal", autocomplete: "off", placeholder: "0.00" });
+    const phone = el("input", { type: "tel", id: "rent-phone", maxlength: "40", autocomplete: "off", placeholder: "+1 876 555 0123" });
+    const email = el("input", { type: "email", id: "rent-email", maxlength: "120", autocomplete: "off", placeholder: "name@example.com" });
+    const err = el("p", { class: "con-error", role: "alert", hidden: true });
+    const go = el("button", { type: "submit", class: "btn btn-primary btn-block", id: "rent-create" }, "Create rental company and its 3 links");
+    show(el("div", { class: "ed-page con-file" }, ...top("New rental company"),
+      el("form", { class: "card con-card con-rent-new", novalidate: true, onsubmit: async (e) => {
+        e.preventDefault(); err.hidden = true;
+        const bad = cleanPhone(phone.value).error || cleanEmail(email.value).error;
+        if (bad) { err.textContent = bad; err.hidden = false; return; }
+        go.disabled = true;
+        const r = await api("/api/console/rental-company", { method: "POST", auth: true, body: { name: name.value, amount: amount.value, phone: phone.value, email: email.value } }).catch(() => ({ ok: false, data: { error: "No connection. Try again when you're online." } }));
+        go.disabled = false;
+        if (r.status === 401) { setToken(""); start(); return; }
+        if (!r.ok) { err.textContent = r.data.error || "That didn't work."; err.hidden = false; return; }
+        await reloadBuyers();
+        show(el("div", { class: "ed-page con-file" }, ...top("New rental company"),
+          el("div", { class: "card con-card con-created con-rent-created" }, el("h2", {}, `Links for ${r.data.buyer.name}`),
+            el("p", { class: "con-note" }, `Paid ${money(r.data.buyer.amountCents)}. All three were made together. They're also in the company's file.`),
+            el("h3", {}, "Owner dashboard link (for the owner)"), el("div", { class: "con-owner-link" }, linkBox(r.data.ownerLink)),
+            el("h3", {}, "Staff link (one staff phone)"), el("div", { class: "con-staff-link" }, linkBox(r.data.staffLink)),
+            el("h3", {}, "Booking link (for their customers)"), el("div", { class: "con-booking-link" }, linkBox(r.data.bookingLink))),
+          openFile(r.data.buyer.id)));
+      } },
+      el("p", { class: "con-note" }, "One package: the owner dashboard link, one staff link and the booking link, made together. The owner adds the items customers can book in their dashboard."),
+      el("label", { class: "con-field" }, "Company name", name),
+      el("label", { class: "con-field" }, "How much did they pay?", el("span", { class: "con-money" }, el("span", { "aria-hidden": "true" }, "$"), amount)),
+      el("label", { class: "con-field" }, el("span", {}, "Their phone ", el("small", {}, "(optional, with country code)")), phone),
+      el("label", { class: "con-field" }, el("span", {}, "Their email ", el("small", {}, "(optional)")), email),
+      err, go)));
+    return;
+  }
+  if (tab === "pay" || tab === "inventory") {
+    const name = el("input", { type: "text", id: `${tab}-new-name`, maxlength: "80", autocomplete: "off", autocapitalize: "words", placeholder: tab === "pay" ? "e.g. Hill Top Grocery" : "e.g. Phone Shop Downtown" });
+    const err = el("p", { class: "con-error", role: "alert", hidden: true });
+    show(el("div", { class: "ed-page con-file" }, ...top(tab === "pay" ? "New Marlon Pay store" : "New Marlon Inventory store"),
+      el("form", { class: "card con-card", novalidate: true, onsubmit: async (e) => {
+        e.preventDefault(); err.hidden = true;
+        if (tab === "pay") {
+          const x = await api("/api/console/pay", { method: "POST", auth: true, body: { name: name.value } }).catch(() => null);
+          if (!x?.ok) { err.textContent = x?.data?.error || "That didn't work."; err.hidden = false; return; }
+          await loadPay();
+          returnTo = "#tab/pay"; location.hash = `#pay/${x.data.store.id}`;
+        } else {
+          const x = await inv("create", { name: name.value });
+          if (x.error) { err.textContent = x.error; err.hidden = false; return; }
+          await loadInv();
+          returnTo = "#tab/inventory"; history.replaceState(null, "", `#inv/${x.store.id}`);
+          invFile(x.store.id, null, `Created ${x.store.name}. It starts unpaid: switch Paid on once they've paid.`);
+        }
+      } },
+      el("label", { class: "con-field" }, "Store name", name),
+      el("p", { class: "con-note" }, tab === "pay" ? "Makes the store and its two links: the boss link and the store pay link. It can't be used until you mark it paid." : "Makes the store and its owner link. It starts unpaid."),
+      err, el("button", { type: "submit", class: "btn btn-primary btn-block", id: `${tab}-create` }, "Create"))));
+    return;
+  }
+  history.replaceState(null, "", `#tab/${tabNow()}`);
+  render(lastStats, lastBuyers);
+}
+const openFile = (id) => el("a", { class: "btn btn-block con-open-file", href: `#buyer/${id}`, onclick: () => { returnTo = `#tab/${tabNow()}`; } }, "Open their file ›");
+async function reloadBuyers() { const b = await api("/api/console/buyers", { auth: true }).catch(() => ({ ok: false })); if (b.ok) lastBuyers = b.data; }
+
+/** "More": the money, the anonymous counts, team discounts, what blocked phones are told, terms, everything on one page. */
+function moreScreen(st, buyers) {
+  charts.clear();
+  show(el("div", { class: "con-more" },
+    backLink(),
+    el("h2", {}, "Numbers and settings"),
+    ...moneyTiles(buyers),
+    ...statsNodes(st),
+    tiersCard(buyers.teamTiers),
+    contactForm(buyers.contact, () => load()),
+    termsLinks(),
+    el("div", { class: "con-actions" },
+      el("a", { class: "btn con-all-btn", href: "#all" }, "Everything on one page"),
+      el("button", { type: "button", class: "btn", onclick: () => load() }, "Refresh"),
+      lockButton())));
+  for (const c of charts) c.draw();
+  window.scrollTo(0, 0);
+}
+
 async function load(notice = null) {
+  payData = null; invData = null; // Pay and Inventory stores load again with the tabs
   const fail = () => ({ ok: false, status: 0, data: {} });
   const [r, b] = await Promise.all([api("/api/console/stats", { auth: true }).catch(fail), api("/api/console/buyers", { auth: true }).catch(fail)]);
   if (r.ok && b.ok) { render(r.data, b.data, notice); if (notice) window.scrollTo(0, 0); return; }

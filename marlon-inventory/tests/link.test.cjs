@@ -211,6 +211,40 @@ async function main() {
     const after = await req("marlon", "/api/link/sale", { key: lic.key, device: lic.device, invoices: [{ id: "y", lines: [{ name: "Phone case black", qty: 1 }] }] });
     check(after.status === 409 && (await byName("Phone case black")).stock === base, "after unlinking, invoices no longer change the store's stock", `HTTP ${after.status}`);
 
+    // ── Marlon's Maker's Console, Marlon Inventory tab: the same stores and the same "Link Marlon invoicing" switch ─────
+    const mc = await (await browser.newContext({ ...PHONE })).newPage(); watch(mc, "marlon console");
+    mc.on("dialog", (d) => d.accept());
+    await mc.goto(`${M}/console`);
+    await mc.fill("#con-pass", "link-test-passcode"); await mc.click("button[type=submit]");
+    await mc.waitForSelector('.con-tab[data-tab="inventory"]');
+    await mc.click('.con-tab[data-tab="inventory"]');
+    const invRow = mc.locator('[data-list="inventory"] .con-row', { hasText: "Half Way Tree (test)" });
+    await invRow.waitFor({ timeout: 10000 });
+    check(true, "Marlon console: the Inventory tab lists the Inventory stores (through InvAdmin, Worker to Worker)");
+    await invRow.click();
+    await mc.waitForSelector("#inv-marlon");
+    check(!(await mc.isChecked("#inv-marlon")) && /Off\./.test(await mc.textContent(".inv-marlon-state")), "the store's file has the 'Link Marlon invoicing' switch, off");
+    check(/\/\?k=[0-9a-f]{32}$/.test(await mc.inputValue(".con-file .con-link")) && await mc.isChecked("#inv-paid") && await mc.locator(".inv-new-owner").count() === 1 && await mc.locator("#inv-import-go").count() === 1,
+      "…with the owner link (Copy, New link), the owner link switch, Paid and Import");
+    await mc.click(".inv-marlon-card .ed-switch-track");
+    await mc.waitForSelector("#inv-company");
+    await mc.selectOption("#inv-company", proCo.buyer.id);
+    await mc.click("#inv-link-go");
+    await mc.waitForFunction(() => /Linked to Pro Wholesale/.test(document.querySelector(".inv-marlon-state")?.textContent || ""), null, { timeout: 15000 });
+    const linkedNow = (await inv("stores")).stores.find((x) => x.id === store.id);
+    const proLic = await jsonOf(await req("marlon", "/api/console/buyers", undefined, { Authorization: `Bearer ${token}` }));
+    check(linkedNow.marlon?.id === proCo.buyer.id && proLic.buyers.find((b) => b.id === proCo.buyer.id).invStore === store.id && await mc.isChecked("#inv-marlon"),
+      "switching it on from Marlon's console links the store exactly as the Inventory console does (both sides know)");
+    await mc.screenshot({ path: path.join(OUT, "link-marlon-console-inventory-file.png"), fullPage: true });
+    await mc.click(".inv-marlon-card .ed-switch-track");
+    await mc.waitForFunction(() => /Unlinked/.test(document.querySelector(".inv-msg")?.textContent || ""), null, { timeout: 15000 });
+    check(!(await inv("stores")).stores.find((x) => x.id === store.id).marlon, "…and switching it off unlinks it");
+    await mc.click('summary:has-text("Import products")');
+    await mc.fill("#inv-import", "Test cable 3");
+    await mc.click("#inv-import-go");
+    await mc.waitForFunction(() => /Loaded 1 products/.test(document.querySelector(".inv-msg")?.textContent || ""), null, { timeout: 15000 });
+    check(Boolean(await byName("Test cable")), "Import from Marlon's console loads products into the store");
+
     check(errors.length === 0, "no errors in the pages", errors.slice(0, 5).join(" | "));
   } finally {
     await browser.close(); dev.kill(); fs.rmSync(path.join(ROOT, ".dev.vars"), { force: true });

@@ -4,7 +4,7 @@
  * newest version; the open app reloads itself if it's still on the splash, or offers "Refresh" otherwise.
  * VERSION is stamped by scripts/stamp-sw.cjs.
  */
-const VERSION = "4748e049ead1";
+const VERSION = "5827eda9f57d";
 const CACHE = `marlon-app-${VERSION}`;
 
 // On Cloudflare "/index.html" redirects to "/" and "/v.html" to "/v", so the pages are cached by those URLs.
@@ -58,6 +58,7 @@ const PRECACHE = [
   "/js/terms.js",
   "/boss",
   "/js/boss.js",
+  "/js/booking.js",
   "/js/ink-script.js",
   "/js/thankyou-strokes.js",
   "/js/vendor/qrcode.js",
@@ -100,6 +101,8 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   // The maker's console and the anonymous counts are always live, never kept for offline use.
   if (url.pathname.startsWith("/api/") || url.pathname === "/console" || url.pathname === "/js/console.js") return;
+  // A rental company's public booking page is always live (it needs the internet to check what's free anyway).
+  if (url.pathname === "/book" || url.pathname === "/js/book.js" || url.pathname === "/css/book.css") return;
   // A personal link's manifest (it starts the iPhone home-screen app at that link): from the server, not the cache.
   if (url.pathname === "/manifest.webmanifest" && url.searchParams.has("k")) {
     event.respondWith(fetch(req).catch(() => caches.match("/manifest.webmanifest")));

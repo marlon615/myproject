@@ -1,0 +1,30 @@
+/* The public booking page (/book?c=…) and a customer's own booking (/book?r=…): one column that fits a phone. */
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font); line-height: 1.45; }
+.bk { max-width: 600px; margin: 0 auto; padding: calc(16px + var(--safe-top)) var(--gutter) calc(32px + var(--safe-bottom)); display: grid; gap: 14px; }
+.bk-loading { text-align: center; color: var(--muted); padding: 40px 0; }
+.bk-card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow); }
+.bk-card h1 { margin: 0 0 4px; font-family: var(--font-display); font-size: clamp(24px, 7vw, 30px); line-height: 1.15; overflow-wrap: anywhere; }
+.bk-card h2 { margin: 0 0 10px; font-size: 17px; }
+.bk-lead { margin: 0; color: var(--ink-2); }
+.bk-note { margin: 6px 0 0; font-size: 14px; color: var(--muted); }
+.bk-msg { text-align: center; padding: 34px 20px; }
+.bk-field { display: grid; gap: 6px; margin: 0 0 12px; font-weight: 600; font-size: 15px; }
+.bk-field input { font: inherit; font-weight: 400; min-height: var(--tap); padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--paper); color: var(--ink); width: 100%; }
+.bk-field input.is-wrong { border-color: var(--danger); box-shadow: 0 0 0 2px var(--danger-soft); }
+.bk-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.bk-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--paper-2); }
+.bk-item.is-picked { border-color: var(--brand); background: var(--brand-soft); }
+.bk-item-name { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
+.bk-item-meta { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+.bk-step { display: flex; align-items: center; gap: 6px; flex: none; }
+.bk-step button { width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--line-strong); background: var(--paper); color: var(--ink); font-size: 22px; line-height: 1; cursor: pointer; }
+.bk-step button:disabled { opacity: .35; cursor: default; }
+.bk-step output { min-width: 28px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; font-size: 18px; }
+.bk-error { margin: 0 0 10px; color: var(--danger); font-weight: 600; }
+.bk-status { display: inline-block; padding: 4px 10px; border-radius: 999px; font-weight: 700; font-size: 14px; background: var(--accent-soft); color: var(--accent); }
+.bk-status.is-accepted { background: var(--brand-soft); color: var(--brand); }
+.bk-status.is-cancelled { background: var(--danger-soft); color: var(--danger); }
+.bk-lines { margin: 10px 0 0; padding-left: 20px; }
+.bk-link { width: 100%; font: inherit; font-size: 14px; padding: 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--paper-2); color: var(--ink); }
+.bk-foot { text-align: center; font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+.bk-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
