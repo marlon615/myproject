@@ -215,7 +215,7 @@ const savedInvoice = (page) => page.evaluate(async () => { const db = await impo
     check(await A.inputValue("#store") === "Kerry-Ann Brown", "6. tapping it opens the rental");
 
     // ── Step 7 ─────────────────────────────────────────────────────────────────────────────────────────────────
-    await A.getByRole("button", { name: "Return check: items back" }).click();
+    await A.getByRole("button", { name: "Return", exact: true }).click();
     await A.waitForSelector("dialog.rental-sheet[open]");
     const it = (n) => A.locator(".pickup-item", { hasText: n });
     await it("Folding chair").locator(".pickup-back").fill("18");
@@ -235,13 +235,13 @@ const savedInvoice = (page) => page.evaluate(async () => { const db = await impo
     await A.waitForFunction(() => !document.getElementById("pickup-finish").disabled);
     await shot(A, "7-return-check");
     for (const [i, sel] of [[1, ".pickup-items"], [2, "#pickup-charges"], [3, ".ret-sign"]]) { await A.locator(`dialog.rental-sheet ${sel}`).scrollIntoViewIfNeeded(); await A.screenshot({ path: path.join(OUT, `steps-7-view${i}.png`) }); }
-    await A.getByRole("button", { name: "Finish pickup" }).click();
+    await A.getByRole("button", { name: "Finish return" }).click();
     await A.waitForSelector("dialog.rental-sheet", { state: "detached" });
     await A.waitForSelector("#rental-final-pdf");
     check(/Balance due\$350\.00/.test((await A.textContent("#rental-rows")).replace(/\s+/g, " ")), "7. Finish pickup: the invoice shows balance due $350.00");
 
     // ── Step 8 ─────────────────────────────────────────────────────────────────────────────────────────────────
-    const [pdf2] = await Promise.all([A.waitForEvent("download"), A.getByRole("button", { name: "Share final invoice (PDF)" }).click()]);
+    const [pdf2] = await Promise.all([A.waitForEvent("download"), A.getByRole("button", { name: "Share return receipt (PDF)" }).click()]);
     const b2 = fs.readFileSync(await pdf2.path());
     check(b2.subarray(0, 5).toString() === "%PDF-" && b2.length > 30000, "8. Share final invoice: a real PDF", `${pdf2.suggestedFilename()} · ${b2.length} bytes`);
     const m2 = await A.evaluate(async () => { const db = await import("/js/db.js"); const r = await import("/js/receipt.js"); const m = r.receiptModel(await db.invoices.get(await db.settings.get("currentId"))); return { items: m.items.map((i) => `${i.name} ${i.totalText}`), total: m.totalText, dep: m.rental.depositText, bal: m.rental.balanceLabel + " " + m.rental.balanceText, check: m.rental.check, by: m.rental.pickupBy }; });

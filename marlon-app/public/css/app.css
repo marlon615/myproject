@@ -108,6 +108,9 @@ svg.icon {
 .prod-cb:checked + .prod-box .icon { opacity: 1; transform: none; }
 .prod-cb:focus-visible + .prod-box { outline: 3px solid var(--focus); outline-offset: 2px; }
 .prod-name { font-size: 17px; line-height: 1.25; }
+.prod-thumb { width: 36px; height: 36px; flex: none; border-radius: 8px; object-fit: cover; border: 1px solid var(--line); }
+/* A rental company's staff phone: items come only from the owner's Booking items (nothing typed or spoken). */
+.is-rental-list #prod-add, .is-rental-list #mic-btn, .is-rental-list #voice-panel { display: none !important; }
 .is-on .prod-name { font-weight: 650; }
 .prod-removed { display: block; font-size: 12.5px; font-weight: 500; color: var(--muted); }
 /* Linked Marlon Inventory: the store's stock under each product, and a warning when a line asks for more */

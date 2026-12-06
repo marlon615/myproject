@@ -4,7 +4,7 @@
  * newest version; the open app reloads itself if it's still on the splash, or offers "Refresh" otherwise.
  * VERSION is stamped by scripts/stamp-sw.cjs.
  */
-const VERSION = "5827eda9f57d";
+const VERSION = "9ce426717d85";
 const CACHE = `marlon-app-${VERSION}`;
 
 // On Cloudflare "/index.html" redirects to "/" and "/v.html" to "/v", so the pages are cached by those URLs.
@@ -18,6 +18,7 @@ const PRECACHE = [
   "/css/app.css",
   "/css/dashboard.css",
   "/css/view.css",
+  "/css/rental-sheet.css",
   "/js/app.js",
   "/js/db.js",
   "/js/util.js",
@@ -29,6 +30,7 @@ const PRECACHE = [
   "/js/codec.js",
   "/js/rental.js",
   "/js/rental-calc.js",
+  "/js/return-check.js",
   "/js/view.js",
   "/js/inventory-link.js",
   "/js/receipt.js",
@@ -58,6 +60,7 @@ const PRECACHE = [
   "/js/terms.js",
   "/boss",
   "/js/boss.js",
+  "/js/boss-rental.js",
   "/js/booking.js",
   "/js/ink-script.js",
   "/js/thankyou-strokes.js",

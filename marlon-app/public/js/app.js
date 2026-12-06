@@ -67,6 +67,12 @@ const state = {
 };
 const rows = new Map(); // productId → { li, cb, qty, price, total, detail, product }
 let pad = null;
+let rentalList = false; // a rental company's staff phone: items come only from the owner's Booking items (nothing typed)
+/** Rental company: the list is the owner's Booking items, so typing a new item (or speaking one) is switched off. */
+async function applyListMode() {
+  rentalList = Boolean((await cachedCatalog().catch(() => null))?.rental);
+  document.documentElement.classList.toggle("is-rental-list", rentalList);
+}
 let isRep = false; // a team sales rep: no owner dashboard on this phone (the boss has the dashboard)
 let thanks = null; // the signing thank-you: "Thank you" writes itself as the customer signs
 let rental = null; // Rental mode (rental.js): only does anything for a company whose business type includes Rentals
@@ -107,7 +113,8 @@ async function start() {
     el.brandBar.classList.add("is-setup");
     el.setup.hidden = false;
     signalReady();
-    me = await runSetup(el.setup, { team: access.team, company: access.company, repName: access.repName, askType: !access.businessType });
+    me = await runSetup(el.setup, { team: access.team, company: access.company, repName: access.repName, askType: !access.businessType,
+      ownerItems: Boolean(access.team && access.businessType === "rentals") }); // a rental company's staff: items come from the owner
     if (me.businessType) types = typesFrom({ businessType: await chooseBusinessType(me.businessType), bothTypes: access.bothTypes });
     el.setup.hidden = true;
     el.setup.replaceChildren();
@@ -121,6 +128,12 @@ async function start() {
   if (access.team) {
     startTeamSync(); // team rep: invoices go to the boss whenever there's internet
     document.addEventListener("team:paid", (e) => toast(`Your boss marked ${e.detail.changed} invoice${e.detail.changed === 1 ? "" : "s"} as paid.`));
+    // The owner did a rental's return on the owner dashboard: show it here (the open invoice too).
+    document.addEventListener("team:returned", async (e) => {
+      toast(`The owner finished the return on ${e.detail.changed} rental${e.detail.changed === 1 ? "" : "s"}.`);
+      const open = state.inv?.id ? await invoices.get(state.inv.id) : null;
+      if (open?.rental?.returned && !state.inv.rental?.returned) await loadInvoice(open);
+    });
   }
   startInventoryLink(); // Marlon Inventory (linked in the Inventory console, or a connection code saved in Settings)
   // Invoices just took stock off: fetch the new counts now (the list refresh then updates the stock warnings).
@@ -137,6 +150,7 @@ async function start() {
   // The first check may have brought news (e.g. the add-on) before this listener existed: read what the phone knows now.
   businessTypes().then((t) => { if (t.businessType && (t.businessType !== types.primary || t.bothTypes !== types.both)) { Object.assign(types, typesFrom(t)); rental.render(); } }).catch(() => {});
 
+  await applyListMode();
   const currentId = await settings.get("currentId", null);
   const current = currentId ? await invoices.get(currentId) : null;
   if (current) await loadInvoice(current);
@@ -418,7 +432,8 @@ function renderList() {
   rows.clear();
   const all = [...state.products, ...state.extra.map((x) => ({ ...x, removed: true }))];
   el.list.replaceChildren(...all.map(buildRow));
-  if (!all.length) el.list.append(h("li", { class: "prod-empty" }, isRep ? "No products yet. Add one below." : "No products yet. Add one below — or all of them, with prices, in the owner dashboard → Settings."));
+  if (!all.length) el.list.append(h("li", { class: "prod-empty" }, rentalList ? "No items yet. The owner adds them in the owner dashboard → Booking items, and they appear here by themselves."
+    : isRep ? "No products yet. Add one below." : "No products yet. Add one below — or all of them, with prices, in the owner dashboard → Settings."));
 }
 
 function buildRow(p) {
@@ -449,6 +464,7 @@ function buildRow(p) {
     h("label", { class: "prod-check", for: `${id}-cb` },
       cb,
       h("span", { class: "prod-box", "aria-hidden": "true" }, svgIcon(CHECK_PATH)),
+      p.thumb ? h("img", { class: "prod-thumb", src: `data:image/jpeg;base64,${p.thumb}`, alt: "", "aria-hidden": "true" }) : null,
       h("span", { class: "prod-name" }, p.name, p.removed ? h("span", { class: "prod-removed" }, "removed from list") : null,
         typeof p.stock === "number" ? h("span", { class: "prod-stock" }) : null)),
     detail);
@@ -791,6 +807,7 @@ function wireEvents() {
   el.addForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const name = el.addName.value.trim();
+    if (rentalList) { toast("Items come from the owner's Booking items. Ask the owner to add it there."); return; }
     if (!name) { el.addName.focus(); return; }
     if (!(await allowChange())) return;
     try {
@@ -1129,6 +1146,7 @@ const hooks = {
     go("#/");
   },
   async onProductsChanged() {
+    await applyListMode();
     state.products = await products.all();
     state.sentQty = state.inv.id ? await sentQtyFor(state.inv.id).catch(() => ({})) : {};
     // Ticked products that were removed from the list stay on this invoice (shown at the end).

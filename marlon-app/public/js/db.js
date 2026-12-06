@@ -100,6 +100,8 @@ export const settings = {
 const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name);
 
 /** A linked Marlon Inventory product also carries its barcode and the stock at the store (null = not linked). */
+/** A rental company's booking item: how many the company owns, and its photo thumbnail (JPEG base64). */
+const ownedField = (w) => (typeof w.owned === "number" ? { owned: w.owned, thumb: w.photos?.[0]?.thumb || "" } : {});
 const linkedFields = (w) => ({ barcode: w.barcode || "", stock: typeof w.stock === "number" ? w.stock : null });
 
 export const products = {
@@ -112,7 +114,7 @@ export const products = {
    * The company's saved products (My Products) become this phone's list. list: [{ id, name, size, price, unit }].
    * An empty list gives the phone its own products back. Resolves with true when anything changed.
    */
-  async applyCompany(list) {
+  async applyCompany(list, { only = false } = {}) { // only: the company list is the only list, even while it's empty
     return run("products", "readwrite", async (s) => {
       const rows = await done(s.products.getAll());
       const want = new Map((list || []).map((p, i) => [p.id, { ...p, order: i + 1 }]));
@@ -123,14 +125,14 @@ export const products = {
           const w = want.get(p.id);
           if (!w) { if (!p.hidden) await put({ ...p, hidden: true }); continue; }
           const name = w.size ? `${w.name} ${w.size}` : w.name;
-          const next = { ...p, name, baseName: w.name, size: w.size || "", price: w.price ?? null, unit: normalizeUnit(w.unit), order: w.order, hidden: false, ...linkedFields(w) };
+          const next = { ...p, name, baseName: w.name, size: w.size || "", price: w.price ?? null, unit: normalizeUnit(w.unit), order: w.order, hidden: false, ...linkedFields(w), ...ownedField(w) };
           if (JSON.stringify(next) !== JSON.stringify(p)) await put(next);
           want.delete(p.id);
-        } else if (Boolean(p.hiddenByCompany) !== Boolean(list?.length)) await put({ ...p, hiddenByCompany: Boolean(list?.length) });
+        } else if (Boolean(p.hiddenByCompany) !== (Boolean(list?.length) || only)) await put({ ...p, hiddenByCompany: Boolean(list?.length) || only });
       }
       for (const w of want.values()) {
         await put({ id: w.id, name: w.size ? `${w.name} ${w.size}` : w.name, baseName: w.name, size: w.size || "", price: w.price ?? null, unit: normalizeUnit(w.unit),
-          order: w.order, company: true, custom: false, hidden: false, ...linkedFields(w), createdAt: nowISO() });
+          order: w.order, company: true, custom: false, hidden: false, ...linkedFields(w), ...ownedField(w), createdAt: nowISO() });
       }
       return changed;
     });

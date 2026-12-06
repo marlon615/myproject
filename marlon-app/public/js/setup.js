@@ -19,7 +19,7 @@ const readDraft = () => { try { return JSON.parse(localStorage.getItem(DRAFT_KEY
 const writeDraft = (d) => { try { localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); } catch { /* private mode: fine */ } };
 const clearDraft = () => { try { localStorage.removeItem(DRAFT_KEY); } catch { /* fine */ } };
 
-export function runSetup(root, { team = false, company = "", repName: givenName = "", askType = false } = {}) {
+export function runSetup(root, { team = false, company = "", repName: givenName = "", askType = false, ownerItems = false } = {}) {
   return new Promise((resolve) => {
     const picked = (readDraft() || {}).type;
     if (!askType) renderForm(root, null, resolve);
@@ -107,14 +107,17 @@ export function runSetup(root, { team = false, company = "", repName: givenName 
         field("Company name", name, team && company ? "Your team's company (set by your boss's Marlon)." : "Shows at the top of the app and on every receipt."),
         field("Address", address),
         field("Phone", phone)),
-      h("section", { class: "card setup-card", "aria-labelledby": "setup-h-products" },
+      ownerItems ? h("section", { class: "card setup-card", "aria-labelledby": "setup-h-products", id: "setup-owner-items" },
+        h("h2", { class: "setup-h", id: "setup-h-products" }, "Your rental items"),
+        h("p", { class: "setup-hint setup-hint-top" }, "The owner keeps your company's items in the owner dashboard (Booking items): names, photos, prices and how many you own. They appear on this phone by themselves, and you pick from that list on every rental."))
+      : h("section", { class: "card setup-card", "aria-labelledby": "setup-h-products" },
         h("h2", { class: "setup-h", id: "setup-h-products" }, rentals ? "Your rental items" : "Your products"),
         h("p", { class: "setup-hint setup-hint-top" }, rentals
           ? "Add what you rent out: your usual price per rental, and what each item costs if it isn't returned (used for missing-item charges at pickup)."
           : "Add what you sell, with your usual price. You can change a price on any invoice."),
         list,
         h("button", { type: "button", class: "btn btn-ghost setup-add", onclick: () => { addRow().querySelector("input").focus(); } }, rentals ? "+ Add another item" : "+ Add another product")),
-      h("p", { class: "setup-note" }, team ? "You can add products later on the invoice screen, and change a price on any invoice." : "You can change all of this later: owner dashboard → Settings."),
+      ownerItems ? null : h("p", { class: "setup-note" }, team ? "You can add products later on the invoice screen, and change a price on any invoice." : "You can change all of this later: owner dashboard → Settings."),
       team
         ? h("p", { class: "setup-note setup-privacy" }, "Team version: every invoice you make is saved on this phone first, then sent to your company's boss dashboard whenever there's internet (it waits while there's no signal).")
         : h("p", { class: "setup-note setup-privacy" }, "Your customers, invoices and prices never leave this phone. The app only sends anonymous counts (how many invoices, no names or amounts) so its maker can see how many businesses use it. You can turn that off in Settings."),
@@ -163,7 +166,7 @@ export function runSetup(root, { team = false, company = "", repName: givenName 
       start.textContent = "Saving…";
       try {
         const seen = new Set();
-        for (const p of items) {
+        for (const p of ownerItems ? [] : items) {
           const key = p.name.toLowerCase();
           if (!p.name || seen.has(key)) continue;
           seen.add(key);

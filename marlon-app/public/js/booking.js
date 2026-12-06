@@ -2,7 +2,7 @@
  * Marlon Rentals booking link: the rules and words with no screen code. The Worker, the public booking page (/book) and
  * the owner dashboard all use this one file, so they can never disagree.
  *
- *   A booking: { id, ref, day: "YYYY-MM-DD", status: "new" | "accepted" | "cancelled", name, phone, email,
+ *   A booking: { id, ref, day: "YYYY-MM-DD", dayTo: last day (same as day for one day), status: "new" | "accepted" | "cancelled", name, phone, email,
  *                lines: [{ item, name, qty, priceCents }], created, decidedAt }
  *   "new" and "accepted" bookings hold their items for that day; a cancelled one frees them.
  */
@@ -10,7 +10,7 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 export const DAY = /^\d{4}-\d{2}-\d{2}$/;
 export const KEY = /^[0-9a-f]{32}$/;
-export const MAX_LINES = 50, MAX_QTY = 1000, MAX_ITEM_QTY = 10000;
+export const MAX_LINES = 50, MAX_QTY = 1000, MAX_ITEM_QTY = 10000, MAX_DAYS = 31; // a booking runs 1 to 31 days
 const EMAIL = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[A-Za-z]{2,}$/;
 
 const realDay = (d) => { if (!DAY.test(d || "")) return false; const t = new Date(`${d}T12:00:00Z`); return !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === d; };
@@ -19,6 +19,26 @@ export function bookingDayText(d) {
   if (!realDay(d)) return "";
   const t = new Date(`${d}T12:00:00Z`);
   return `${DAYS[t.getUTCDay()]} ${t.getUTCDate()} ${MONTHS[t.getUTCMonth()]} ${t.getUTCFullYear()}`;
+}
+/** The days a booking runs: "Saturday 12 Dec 2026", or "Sat 12 Dec – Mon 14 Dec 2026" for more than one day. */
+export function bookingWhenText(k) {
+  const from = k?.day, to = k?.dayTo && k.dayTo > from ? k.dayTo : null;
+  if (!to) return bookingDayText(from);
+  const a = bookingDayText(from).split(" "), b = bookingDayText(to).split(" ");
+  if (a.length < 4 || b.length < 4) return bookingDayText(from);
+  return `${a[0].slice(0, 3)} ${a[1]} ${a[2]}${a[3] !== b[3] ? ` ${a[3]}` : ""} – ${b[0].slice(0, 3)} ${b[1]} ${b[2]} ${b[3]}`;
+}
+/** The days from `from` to `to` (both included), at most MAX_DAYS. */
+export function daysOf(from, to = from) {
+  const out = [];
+  if (!realDay(from)) return out;
+  const end = realDay(to) && to >= from ? to : from;
+  for (let t = new Date(`${from}T12:00:00Z`); out.length < MAX_DAYS; t.setUTCDate(t.getUTCDate() + 1)) {
+    const d = t.toISOString().slice(0, 10);
+    if (d > end) break;
+    out.push(d);
+  }
+  return out;
 }
 export const linesText = (lines) => (lines || []).map((l) => `${l.qty} × ${l.name}`).join(", ");
 export const STATUS_TEXT = Object.freeze({ new: "Waiting for the company to accept", accepted: "Accepted", cancelled: "Cancelled" });
@@ -31,6 +51,9 @@ export function cleanBooking(raw) {
   const email = String(b.email ?? "").trim();
   const day = String(b.day ?? "");
   if (!realDay(day)) return { error: "Choose the date.", field: "day" };
+  const dayTo = b.dayTo === undefined || b.dayTo === null || b.dayTo === "" ? day : String(b.dayTo);
+  if (!realDay(dayTo) || dayTo < day) return { error: "The last day can't be before the first day.", field: "dayTo" };
+  if (daysOf(day, dayTo).slice(-1)[0] !== dayTo) return { error: `A booking can be up to ${MAX_DAYS} days.`, field: "dayTo" };
   const lines = [];
   for (const l of Array.isArray(b.lines) ? b.lines.slice(0, MAX_LINES) : []) {
     const item = typeof l?.item === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(l.item) ? l.item : null;
@@ -43,7 +66,7 @@ export function cleanBooking(raw) {
   const digits = phone.replace(/^00/, "").replace(/\D/g, "");
   if (!phone || /[^\d\s+().-]/.test(phone) || digits.length < 7 || digits.length > 15) return { error: "Type your phone number (digits only, at least 7).", field: "phone" };
   if (!email || email.length > 120 || !EMAIL.test(email)) return { error: "Type your email, e.g. name@example.com.", field: "email" };
-  return { booking: { day, lines, name, phone: phone.slice(0, 40), email } };
+  return { booking: { day, dayTo, lines, name, phone: phone.slice(0, 40), email } };
 }
 
 /** An item the owner can be booked for: name, price per day (optional) and how many they have. → { item } | { error } */
@@ -65,7 +88,7 @@ export function cleanBookItem(raw) {
 
 /** The confirmation the customer gets when the owner accepts or cancels: a text or email, the same words either way. */
 export function bookingMessage(company, k, origin = "") {
-  const when = bookingDayText(k.day), what = linesText(k.lines);
+  const when = bookingWhenText(k), what = linesText(k.lines);
   const look = origin && k.ref ? `\n\nYour booking: ${origin.replace(/\/$/, "")}/book?r=${k.ref}` : "";
   if (k.status === "accepted") {
     return { subject: `${company}: your booking for ${when} is confirmed`,

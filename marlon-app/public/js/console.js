@@ -999,7 +999,17 @@ function customerFile(b, back) {
   page.querySelector(".ed-form").before(sw, ...(rental ? [rental] : []),
     el("section", { class: "card con-card con-file-links", "aria-labelledby": "file-h-links" }, el("h2", { id: "file-h-links" }, team ? "Links, phones and reps" : "Link and phones"), card));
   page.append(pay, el("div", { class: "con-actions con-file-danger" }, del));
+  if (b.businessType === "rentals") staffWords(page); // a rental company has staff, not reps
   return page;
+}
+
+/** "rep" → "staff" in every word of a rental company's file (and its buttons' labels). */
+const toStaff = (t) => String(t).replace(/\breps'/g, "staff's").replace(/\ba rep\b/g, "staff").replace(/\bnew rep\b/g, "new staff member").replace(/\bsales reps?\b/g, "staff")
+  .replace(/\bReps\b/g, "Staff").replace(/\breps\b/g, "staff").replace(/\bRep\b/g, "Staff").replace(/\brep\b/g, "staff");
+function staffWords(node) {
+  const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  for (let t = walk.nextNode(); t; t = walk.nextNode()) { const v = toStaff(t.nodeValue); if (v !== t.nodeValue) t.nodeValue = v; }
+  for (const e of node.querySelectorAll("[aria-label]")) e.setAttribute("aria-label", toStaff(e.getAttribute("aria-label")));
 }
 
 /** A rental company's package: owner dashboard link, staff link and booking link (with its on/off switch). */

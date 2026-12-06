@@ -20,7 +20,7 @@
  *   startTeamSync()          // on a team rep's phone, after the app has opened
  *   syncNow() → { sent, waiting }
  */
-import { cleanRental } from "./rental-calc.js";
+import { CHARGE_PREFIX, cleanRental, rentItems } from "./rental-calc.js";
 import { credits, invoices, orders, profile, settings } from "./db.js";
 import { withTotals } from "./util.js";
 
@@ -48,6 +48,82 @@ async function applyBossPaid(list) {
   return changed;
 }
 
+/** The owner did a rental's return on the owner dashboard: it becomes this phone's return too (charges, deposit off, the
+ *  customer's signature), unless this phone already did the return itself. Old invoices sent before items carried their
+ *  id are matched by position ("n:0", "n:1"…). */
+async function applyBossReturns(list) {
+  let changed = 0;
+  for (const r of list || []) {
+    const inv = await invoices.get(r.id);
+    if (!inv?.rental || inv.rental.returned || !r.rental) continue;
+    const rent = rentItems(inv);
+    const realId = (pid) => { const m = /^n:(\d+)$/.exec(pid || ""); return m && rent[Number(m[1])] ? rent[Number(m[1])].productId : pid; };
+    const lines = (r.lines || []).map((l) => {
+      const m = /^(rc:[a-z]+:)(.*)$/.exec(l.productId || "");
+      return { productId: m ? m[1] + realId(m[2]) : l.productId, name: l.name, qty: l.qty, unit: l.unit || "each", price: l.price };
+    });
+    const check = (r.rental.check || []).map((c) => ({ ...c, productId: realId(c.productId) }));
+    const items = (inv.items || []).filter((it) => !String(it.productId || "").startsWith(CHARGE_PREFIX)).concat(lines);
+    await invoices.put({ ...inv, items, rental: { ...inv.rental, ...r.rental, check, returned: true } });
+    changed++;
+  }
+  if (changed) document.dispatchEvent(new CustomEvent("team:returned", { detail: { changed } }));
+  return changed;
+}
+
+/** Rental history: this phone sends each rental's full agreement to the owner dashboard (encrypted on the server): the
+ *  invoice and agreement without pictures ("main"), then each picture (signatures, ID photo, item photos) once, and again
+ *  only when it changes. One rental per request, pictures a few at a time. */
+const SENT_RECORDS = "teamRecordsSent"; // invoice id → { part: hash }
+export function hashText(s) { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return `${(h >>> 0).toString(16)}:${s.length}`; }
+export function recordParts(inv, extra = {}) {
+  const t = withTotals(inv), r = t.rental || {};
+  const pictures = {};
+  const pic = (v) => (typeof v === "string" && /^data:image\/(png|jpeg);base64,/.test(v) ? v : null);
+  if (pic(t.signature)) pictures.sig = t.signature;
+  if (pic(r.pickupSignature)) pictures.pickup = r.pickupSignature;
+  if (pic(r.idPhoto)) pictures.id = r.idPhoto;
+  for (const a of r.items || []) if (pic(a.photo) && a.productId) pictures[`item:${String(a.productId).replace(/[^A-Za-z0-9_:.-]/g, "").slice(0, 100)}`] = a.photo;
+  const main = { ...t, ...extra, signature: undefined, rental: { ...r, pickupSignature: undefined, idPhoto: undefined, items: (r.items || []).map((a) => ({ ...a, photo: undefined })) } };
+  return { main: JSON.stringify(main), pictures };
+}
+async function sendRecords(lic) {
+  const sent = (await settings.get(SENT_RECORDS, {})) || {};
+  const damagePct = await settings.get("rentalDamagePct", null); // so a return on the owner dashboard charges the same
+  let n = 0;
+  for (const inv of await invoices.all()) {
+    if (!inv.rental || !(inv.items || []).length || n >= 5) continue;
+    const had = sent[inv.id] || {};
+    if (had.main && inv.updatedAt && had.at === inv.updatedAt) continue; // unchanged since it was sent
+    const { main, pictures } = recordParts(inv, { damagePct });
+    const now = { main: hashText(main) };
+    for (const [k, v] of Object.entries(pictures)) now[k] = hashText(v);
+    if (JSON.stringify(had) === JSON.stringify(now)) continue;
+    n++;
+    const todo = Object.keys(pictures).filter((k) => had[k] !== now[k]);
+    const chunks = [[]];
+    let size = 0;
+    for (const k of todo) { if (size + pictures[k].length > 2_500_000 && chunks[chunks.length - 1].length) { chunks.push([]); size = 0; } chunks[chunks.length - 1].push(k); size += pictures[k].length; }
+    const done = { ...had };
+    for (let i = 0; i < chunks.length; i++) {
+      const parts = Object.fromEntries(chunks[i].map((k) => [k, pictures[k]]));
+      if (i === 0) parts.main = main;
+      let res;
+      try {
+        res = await fetch("/api/team/rental-record", { method: "POST", headers: { "content-type": "application/json" }, cache: "no-store",
+          body: JSON.stringify({ key: lic.key, device: lic.device, id: inv.id, parts, ...(i === 0 ? { keep: Object.keys(pictures) } : {}) }) });
+      } catch { return; } // no signal: next time
+      if (!res.ok) return;
+      for (const k of Object.keys(parts)) done[k] = now[k];
+    }
+    for (const k of Object.keys(done)) if (!(k in now)) delete done[k];
+    if (inv.updatedAt) done.at = inv.updatedAt;
+    const all = (await settings.get(SENT_RECORDS, {})) || {};
+    all[inv.id] = done;
+    await settings.set(SENT_RECORDS, all);
+  }
+}
+
 /** What the boss sees of an invoice. Drafts with nothing on them yet aren't sent. */
 function forBoss(inv) {
   const t = withTotals(inv);
@@ -55,7 +131,7 @@ function forBoss(inv) {
   return {
     id: t.id, number: t.number, date: t.date, store: t.store || "", address: t.address || "", total: t.total,
     signed: Boolean(t.signature),
-    items: t.items.map((it) => ({ name: it.name, qty: it.qty, unit: it.unit || "each", price: it.price, total: it.total })),
+    items: t.items.map((it) => ({ name: it.name, qty: it.qty, unit: it.unit || "each", price: it.price, total: it.total, ...(t.rental && it.productId ? { pid: String(it.productId) } : {}) })),
     payment: t.payment ? { status: t.payment.status, method: t.payment.method || "", termsDays: t.payment.termsDays ?? null, dueDate: t.payment.dueDate || "", paidAt: t.payment.paidAt || "",
       ...(t.payment.markedBy === "boss" ? { markedBy: "boss" } : {}) } : null,
     updatedAt: t.updatedAt || "",
@@ -132,8 +208,9 @@ export async function syncNow() {
       } catch { break; } // no signal: try again later
       if (!res.ok) break; // switched off (the licence check blocks the app) or a server hiccup: try later
       lastAsked = Date.now();
-      const { stored = [], storedCredits = [], storedOrders = [], paid = [] } = await res.json().catch(() => ({}));
+      const { stored = [], storedCredits = [], storedOrders = [], paid = [], returns = [] } = await res.json().catch(() => ({}));
       await applyBossPaid(paid);
+      await applyBossReturns(returns);
       const now = (await settings.get(SENT, {})) || {};
       for (const x of batch) if (stored.includes(x.b.id)) { now[x.b.id] = x.text; done++; }
       await settings.set(SENT, now);
@@ -148,6 +225,8 @@ export async function syncNow() {
         await settings.set(SENT_ORDERS, nowO);
       }
     }
+    // Rentals: the full signed agreement goes to the owner dashboard's history too (pictures only when they change).
+    await sendRecords(lic).catch(() => {});
     return { sent: done, waiting: pending.filter(Boolean).length - done };
   })().finally(() => { running = null; });
   return running;

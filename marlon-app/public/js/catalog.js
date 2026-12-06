@@ -14,6 +14,10 @@
  *     changed), so a price or product changed in either app shows on the phone within about 15 seconds. A solo phone's
  *     own products merge into the store's list once (same name = the same product, never a duplicate).
  *
+ *   - Marlon Rentals (a rental company's staff phones): the list IS the owner's Booking items (name, photo, price per day,
+ *     how many they own), the same list the booking page shows. Staff only pick from it (nothing typed); asked every 15
+ *     seconds while open, so a change in the owner dashboard reaches the phone within about 15 seconds.
+ *
  *   startCatalogSync({ onChanged })   syncCatalog() → catalog | null   catalogApi(sub, body)   cachedCatalog()
  */
 import { products, settings } from "./db.js";
@@ -42,13 +46,14 @@ export function syncCatalog() {
     const lic = await license();
     const cached = await cachedCatalog();
     if (!lic || lic.state === "off" || navigator.onLine === false) return cached;
-    if (!(lic.pro || lic.linked)) {
+    const rent = Boolean(lic.team && lic.businessType === "rentals"); // a rental company: the owner's Booking items are the list
+    if (!(lic.pro || lic.linked || rent)) {
       if (!cached?.linked) return cached;
       await settings.set(CACHE, null); // unlinked from Marlon Inventory (and no Pro): the phone's own list comes back
       if (await products.applyCompany([])) onChanged(null);
       return null;
     }
-    const since = lic.linked && cached?.linked && Array.isArray(cached.products) ? cached.version : undefined;
+    const since = ((lic.linked && cached?.linked) || (rent && cached?.rental)) && Array.isArray(cached.products) ? cached.version : undefined;
     let r = await catalogApi("", since ? { since } : {}).catch(() => null);
     if (r?.ok && r.data.unchanged && cached) return cached;
     if (r?.ok && !r.data.pro && !r.data.linked && cached?.linked) { // the store link was switched off: the phone's own list comes back
@@ -56,7 +61,12 @@ export function syncCatalog() {
       if (await products.applyCompany([])) onChanged(null);
       return null;
     }
-    if (!r?.ok || !(r.data.pro || r.data.linked)) return cachedCatalog();
+    if (r?.ok && !r.data.pro && !r.data.linked && !r.data.rental && cached?.rental) { // no longer a rental list: the phone's own list comes back
+      await settings.set(CACHE, null);
+      if (await products.applyCompany([])) onChanged(null);
+      return null;
+    }
+    if (!r?.ok || !(r.data.pro || r.data.linked || r.data.rental)) return cachedCatalog();
     lastFull = Date.now();
     // Linked: this solo phone's own products merge into the store's list, once per link (no duplicates).
     const linkTag = r.data.linked ? `${lic.linkedStore}|${lic.linkedAt}` : null;
@@ -73,11 +83,11 @@ export function syncCatalog() {
         if (s?.ok) { await settings.set(SEEDED, true); r = await catalogApi("").catch(() => r); }
       } else await settings.set(SEEDED, true);
     }
-    const cat = { version: r.data.version, canEdit: r.data.canEdit, team: r.data.team, linked: Boolean(r.data.linked), store: r.data.store || "", location: r.data.location || "",
+    const cat = { version: r.data.version, canEdit: r.data.canEdit, team: r.data.team, linked: Boolean(r.data.linked), rental: Boolean(r.data.rental), store: r.data.store || "", location: r.data.location || "",
       products: r.data.products, at: new Date().toISOString() };
     const before = cached;
     await settings.set(CACHE, cat);
-    const changedList = await products.applyCompany(cat.products);
+    const changedList = await products.applyCompany(cat.products, { only: cat.rental });
     if (changedList || before?.version !== cat.version) onChanged(cat);
     return cat;
   })().finally(() => { running = null; });
@@ -92,7 +102,7 @@ export function startCatalogSync(o = {}) {
   setInterval(async () => {
     if (document.visibilityState !== "visible") return;
     const lic = await license().catch(() => null);
-    if (lic?.linked || Date.now() - lastFull > 5 * 60 * 1000) kick();
+    if (lic?.linked || (lic?.team && lic.businessType === "rentals") || Date.now() - lastFull > 5 * 60 * 1000) kick();
   }, 15000);
   window.addEventListener("online", kick);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") kick(); });

@@ -1,11 +1,12 @@
 /**
  * The public booking page of a rental company: /book?c=<booking key>. The customer sees the company's name and items,
- * picks the date, sees only the items free that day, picks how many, types their name, phone and email and sends it.
+ * picks the dates (one day, or from one day to another), sees only the items free on all of those days (with their photos),
+ * picks how many, types their name, phone and email and sends it.
  * The booking goes straight to the company's owner dashboard and holds the items for that date.
  * /book?r=<ref> is the customer's own booking: where it stands (waiting, accepted or cancelled).
  * Bookings are checked again on the server, so two customers can never book the same last item.
  */
-import { DAY, KEY, STATUS_TEXT, bookingDayText, cleanBooking } from "./booking.js";
+import { DAY, KEY, MAX_DAYS, STATUS_TEXT, bookingWhenText, cleanBooking, daysOf } from "./booking.js";
 
 const root = document.getElementById("bk");
 const params = new URL(location.href).searchParams;
@@ -42,7 +43,7 @@ async function status(ref) {
   document.title = `Your booking · ${r.data.company}`;
   show(el("section", { class: "bk-card bk-mine", "data-status": k.status },
     el("h1", {}, r.data.company),
-    el("p", { class: "bk-lead" }, `Booking for ${bookingDayText(k.day)}`),
+    el("p", { class: "bk-lead" }, `Booking for ${bookingWhenText(k)}`),
     el("p", {}, el("span", { class: `bk-status is-${k.status}` }, STATUS_TEXT[k.status] || k.status)),
     el("ul", { class: "bk-lines" }, k.lines.map((l) => el("li", {}, `${l.qty} × ${l.name}${l.priceCents !== null && l.priceCents !== undefined ? ` (${money(l.priceCents)} a day)` : ""}`))),
     el("p", { class: "bk-note" }, `Booked by ${k.name} · ${k.phone} · ${k.email}`),
@@ -58,9 +59,12 @@ async function form(key) {
   const company = first.data.company;
   document.title = `Book with ${company}`;
   const picked = new Map(); // item id → how many
-  let items = first.data.items, dayChosen = "";
+  let items = first.data.items, dayChosen = "", dayToChosen = "";
   const minDay = [localToday(), first.data.today].sort()[0];
   const date = el("input", { type: "date", id: "bk-day", min: minDay, required: true, "aria-describedby": "bk-day-note" });
+  const dateTo = el("input", { type: "date", id: "bk-day-to", min: minDay, "aria-describedby": "bk-day-to-note" });
+  const when = () => bookingWhenText({ day: dayChosen, dayTo: dayToChosen });
+  const photo = (i) => (i.photo ? el("img", { class: "bk-item-photo", src: i.photo, alt: "", loading: "lazy" }) : null);
   const list = el("ul", { class: "bk-items", id: "bk-items" });
   const listNote = el("p", { class: "bk-note", id: "bk-day-note" });
   const name = el("input", { type: "text", id: "bk-name", autocomplete: "name", maxlength: "80", autocapitalize: "words" });
@@ -73,44 +77,51 @@ async function form(key) {
     if (!items.length) { list.replaceChildren(); listNote.textContent = `${company} hasn't listed any items yet. Please check back soon.`; return; }
     if (!dayChosen) {
       listNote.textContent = "Choose your date first to see which items are free that day.";
-      list.replaceChildren(...items.map((i) => el("li", { class: "bk-item is-preview" }, el("div", {}, el("p", { class: "bk-item-name" }, i.name), i.priceCents !== null ? el("p", { class: "bk-item-meta" }, `${money(i.priceCents)} a day`) : null))));
+      list.replaceChildren(...items.map((i) => el("li", { class: "bk-item is-preview" }, photo(i), el("div", { class: "bk-item-text" }, el("p", { class: "bk-item-name" }, i.name), i.priceCents !== null ? el("p", { class: "bk-item-meta" }, `${money(i.priceCents)} a day`) : null))));
       return;
     }
     const free = items.filter((i) => i.free > 0);
     for (const id of [...picked.keys()]) { const it = items.find((i) => i.id === id); if (!it || it.free <= 0) picked.delete(id); else if (picked.get(id) > it.free) picked.set(id, it.free); }
-    listNote.textContent = free.length ? `Free on ${bookingDayText(dayChosen)}:` : `Nothing is free on ${bookingDayText(dayChosen)}. Please choose another date.`;
+    const many = dayToChosen && dayToChosen !== dayChosen;
+    listNote.textContent = free.length ? `Free ${many ? "for all of" : "on"} ${when()}:` : `Nothing is free ${many ? "for all of" : "on"} ${when()}. Please choose other dates.`;
     list.replaceChildren(...free.map((i) => {
       const n = picked.get(i.id) || 0;
       const out = el("output", { "aria-live": "polite" }, String(n));
       const set = (v) => { const q = Math.max(0, Math.min(i.free, v)); if (q) picked.set(i.id, q); else picked.delete(i.id); drawItems(); };
-      return el("li", { class: `bk-item${n ? " is-picked" : ""}`, "data-item": i.id },
-        el("div", {}, el("p", { class: "bk-item-name" }, i.name), el("p", { class: "bk-item-meta" }, [i.priceCents !== null ? `${money(i.priceCents)} a day` : null, `${i.free} free`].filter(Boolean).join(" · "))),
+      return el("li", { class: `bk-item${n ? " is-picked" : ""}`, "data-item": i.id }, photo(i),
+        el("div", { class: "bk-item-text" }, el("p", { class: "bk-item-name" }, i.name), el("p", { class: "bk-item-meta" }, [i.priceCents !== null ? `${money(i.priceCents)} a day` : null, `${i.free} free`].filter(Boolean).join(" · "))),
         el("div", { class: "bk-step" },
           el("button", { type: "button", class: "bk-minus", "aria-label": `One less ${i.name}`, disabled: n <= 0, onclick: () => set(n - 1) }, "−"), out,
           el("button", { type: "button", class: "bk-plus", "aria-label": `One more ${i.name}`, disabled: n >= i.free, onclick: () => set(n + 1) }, "+")));
     }));
   };
+  const toNote = el("p", { class: "bk-note", id: "bk-day-to-note" }, `Optional: for more than one day (up to ${MAX_DAYS}).`);
   const loadDay = async () => {
     const d = date.value;
-    if (!DAY.test(d)) { dayChosen = ""; drawItems(); return; }
+    if (!DAY.test(d)) { dayChosen = ""; dayToChosen = ""; drawItems(); return; }
+    dateTo.min = d;
+    if (dateTo.value && dateTo.value < d) dateTo.value = "";
+    let t = DAY.test(dateTo.value) ? dateTo.value : d;
+    if (daysOf(d, t).slice(-1)[0] !== t) { t = daysOf(d, t).slice(-1)[0]; dateTo.value = t; toNote.textContent = `A booking can be up to ${MAX_DAYS} days.`; }
     listNote.textContent = "Checking what's free…";
-    const r = await post("/api/book/info", { key, day: d }).catch(() => null);
+    const r = await post("/api/book/info", { key, day: d, dayTo: t }).catch(() => null);
     if (!r) { listNote.textContent = "No connection. Try again when you're online."; return; }
     if (r.data.state === "closed") return message(company, "Bookings are closed right now. Please contact the company directly.", "closed");
-    items = r.data.items || []; dayChosen = d; drawItems();
+    items = r.data.items || []; dayChosen = d; dayToChosen = t; drawItems();
   };
   date.addEventListener("change", loadDay);
+  dateTo.addEventListener("change", loadDay);
   const wrong = (field, text) => {
     error.textContent = text; error.hidden = false;
-    const at = { day: date, name, phone, email }[field];
-    for (const x of [date, name, phone, email]) x.classList.toggle("is-wrong", x === at);
+    const at = { day: date, dayTo: dateTo, name, phone, email }[field];
+    for (const x of [date, dateTo, name, phone, email]) x.classList.toggle("is-wrong", x === at);
     (at || list).scrollIntoView?.({ block: "center", behavior: "smooth" }); at?.focus();
   };
 
   const page = el("form", { class: "bk-form", novalidate: true, onsubmit: async (e) => {
     e.preventDefault();
     error.hidden = true;
-    const body = { key, day: dayChosen, lines: [...picked].map(([item, qty]) => ({ item, qty })), name: name.value, phone: phone.value, email: email.value };
+    const body = { key, day: dayChosen, dayTo: dayToChosen || dayChosen, lines: [...picked].map(([item, qty]) => ({ item, qty })), name: name.value, phone: phone.value, email: email.value };
     const c = cleanBooking(body);
     if (c.error) return wrong(c.field, c.error);
     submit.disabled = true; submit.textContent = "Sending…";
@@ -121,8 +132,8 @@ async function form(key) {
     if (!r.ok) { if (r.status === 409 && r.data.field === "items") await loadDay(); return wrong(r.data.field, r.data.error || "That didn't work. Please try again."); }
     done(company, r.data.booking);
   } },
-  el("section", { class: "bk-card" }, el("h1", {}, company), el("p", { class: "bk-lead" }, "Book online: choose your date and items. You'll get a text or email when the booking is confirmed.")),
-  el("section", { class: "bk-card" }, el("h2", {}, "1. Date"), el("label", { class: "bk-field" }, "Which date?", date)),
+  el("section", { class: "bk-card" }, el("h1", {}, company), el("p", { class: "bk-lead" }, "Book online: choose your dates and items. You'll get a text or email when the booking is confirmed.")),
+  el("section", { class: "bk-card" }, el("h2", {}, "1. Dates"), el("label", { class: "bk-field" }, "From (or the one day)", date), el("label", { class: "bk-field" }, "To (last day)", dateTo), toNote),
   el("section", { class: "bk-card" }, el("h2", {}, "2. Items and how many"), listNote, list),
   el("section", { class: "bk-card" }, el("h2", {}, "3. Your details"),
     el("label", { class: "bk-field" }, "Your name", name),
@@ -138,7 +149,7 @@ function done(company, k) {
   const copy = el("button", { type: "button", class: "btn", onclick: async (e) => { const b = e.currentTarget; try { await navigator.clipboard.writeText(link); b.textContent = "Copied"; } catch { /* the link is on screen */ } } }, "Copy link");
   show(el("section", { class: "bk-card bk-done", id: "bk-done" },
     el("h1", {}, "Booking sent"),
-    el("p", { class: "bk-lead" }, `${company} has your booking for ${bookingDayText(k.day)}:`),
+    el("p", { class: "bk-lead" }, `${company} has your booking for ${bookingWhenText(k)}:`),
     el("ul", { class: "bk-lines" }, k.lines.map((l) => el("li", {}, `${l.qty} × ${l.name}`))),
     el("p", {}, el("span", { class: "bk-status is-new" }, STATUS_TEXT.new)),
     el("p", { class: "bk-note" }, `The items are held for you. ${company} will confirm by text or email. Keep this link to check your booking:`),

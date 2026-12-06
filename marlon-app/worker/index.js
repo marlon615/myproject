@@ -99,7 +99,7 @@ import { newVapidKeys, pushEndpointOk, sendPush } from "./webpush.js";
 import { shelfCount } from "./shelf.js";
 import { PRO_REP_CENTS, TIER_LABELS, TYPE_ADDON_CENTS, cleanEmail, cleanPhone, cleanReps, proPrice } from "../public/js/pricing.js";
 import { cleanRental } from "../public/js/rental-calc.js";
-import { KEY as BOOK_KEY, DAY as BOOK_DAY, bookingMessage, cleanBookItem, cleanBooking } from "../public/js/booking.js";
+import { KEY as BOOK_KEY, DAY as BOOK_DAY, bookingMessage, cleanBookItem, cleanBooking, daysOf } from "../public/js/booking.js";
 
 // Marlon Pro: the free-tier guard for shelf photos (the price lives in public/js/pricing.js).
 const SHELF_REP_DAILY = 20; // shelf photos per rep per day (a solo business counts as one rep), by the phone's own date
@@ -211,6 +211,27 @@ function cleanOrder(o) {
   };
 }
 
+const PID = /^[A-Za-z0-9_:.-]{1,100}$/;
+const RECORD_PART = /^(main|sig|pickup|id|item:[A-Za-z0-9_:.-]{1,100})$/;
+/** A return done on the owner dashboard, checked: { rental: { returnDate, lateDays, check, pickupSignature, … }, lines } | null */
+function cleanReturn(b) {
+  const txt = (v, n) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+  const int = (v) => Math.max(0, Math.min(1e6, Math.floor(Number(v) || 0)));
+  const num = (v) => { const n = Number(v); return v === null || v === "" || !Number.isFinite(n) ? null : Math.max(0, Math.min(1e8, Math.round(n * 100) / 100)); };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(b?.returnDate || "")) return null;
+  const sig = typeof b.pickupSignature === "string" && b.pickupSignature.length < 200000 && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(b.pickupSignature) ? b.pickupSignature : null;
+  if (!sig || !Array.isArray(b.check) || !b.check.length) return null;
+  const check = b.check.slice(0, 300).map((c) => {
+    const qty = int(c?.qty), back = Math.min(qty, int(c?.back)), damaged = Math.min(back, int(c?.damaged));
+    return { productId: typeof c?.productId === "string" && PID.test(c.productId) ? c.productId : "", name: txt(c?.name, 80), qty, back, missing: qty - back, damaged,
+      note: txt(c?.note, 200), condition: txt(c?.condition, 20), extra: num(c?.extra), extraWhy: txt(c?.extraWhy, 60) };
+  });
+  const lines = (Array.isArray(b.lines) ? b.lines.slice(0, 300) : []).map((l) => ({ productId: typeof l?.productId === "string" && /^rc:/.test(l.productId) && PID.test(l.productId) ? l.productId : null,
+    name: txt(l?.name, 120), qty: num(l?.qty), unit: "each", price: num(l?.price) })).filter((l) => l.productId && l.name && l.qty !== null && l.price !== null);
+  const now = new Date().toISOString();
+  return { lines, rental: { returned: true, returnDate: b.returnDate, returnedAt: now, lateDays: int(b.lateDays), check, pickupSignature: sig, pickupSignedAt: now,
+    pickupName: txt(b.pickupName, 80), returnedBy: "boss" } };
+}
 /** Only the fields the boss dashboard shows, with sane sizes (a rep's phone sends these; nothing else is kept). */
 function cleanInvoice(inv) {
   if (!inv || typeof inv !== "object" || typeof inv.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(inv.id)) return null;
@@ -220,7 +241,8 @@ function cleanInvoice(inv) {
   return {
     id: inv.id, number: num(inv.number), date: /^\d{4}-\d{2}-\d{2}$/.test(inv.date || "") ? inv.date : null,
     store: txt(inv.store, 120), address: txt(inv.address, 300), total: num(inv.total) ?? 0, signed: Boolean(inv.signed),
-    items: (Array.isArray(inv.items) ? inv.items.slice(0, 300) : []).map((it) => ({ name: txt(it?.name, 80), qty: num(it?.qty), unit: txt(it?.unit, 10), price: num(it?.price), total: num(it?.total) ?? 0 })),
+    items: (Array.isArray(inv.items) ? inv.items.slice(0, 300) : []).map((it) => ({ name: txt(it?.name, 80), qty: num(it?.qty), unit: txt(it?.unit, 10), price: num(it?.price), total: num(it?.total) ?? 0,
+      ...(typeof it?.pid === "string" && PID.test(it.pid) ? { pid: it.pid } : {}) })), // pid: the item picked from the list (rentals: holds and returns)
     payment: p ? { status: p.status === "paid" ? "paid" : "unpaid", method: txt(p.method, 10), termsDays: num(p.termsDays), dueDate: txt(p.dueDate, 10), paidAt: txt(p.paidAt, 30), ...(p.markedBy === "boss" ? { markedBy: "boss" } : {}) } : null,
     updatedAt: txt(inv.updatedAt, 30),
     ...(inv.credit ? { subtotal: num(inv.subtotal) ?? num(inv.total) ?? 0, credit: cleanCredit(inv.credit, num(inv.subtotal) ?? Infinity) } : {}),
@@ -245,6 +267,8 @@ async function hashPasscode(passcode, salt) {
 const sameText = (a, b) => { if (a.length !== b.length) return false; let x = 0; for (let i = 0; i < a.length; i++) x |= a.charCodeAt(i) ^ b.charCodeAt(i); return x === 0; };
 
 /** The maker's anonymous counts and the console's passcode, in one place. */
+/** A rental company (a team with a booking link): its booking items are the one item list for the booking page and staff. */
+const isRentalList = (b) => Boolean(b && b.kind === "team" && b.businessType === "rentals" && b.bookKey);
 /** What a phone is told about a linked Marlon Inventory store. */
 const linkInfo = (b) => ({ linked: Boolean(b.invStore), linkedAt: b.invAt || null, linkedStore: b.invStore ? b.invName : "" });
 const SINCE = (v) => (typeof v === "string" && /^i\d{1,15}$/.test(v) ? Number(v.slice(1)) : null);
@@ -341,6 +365,18 @@ export class Stats extends DurableObject {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS bookings (id TEXT PRIMARY KEY, buyer TEXT NOT NULL, ref TEXT NOT NULL UNIQUE, day TEXT NOT NULL, status TEXT NOT NULL,
       name TEXT NOT NULL, phone TEXT NOT NULL, email TEXT NOT NULL, lines TEXT NOT NULL, created TEXT NOT NULL, decided_at TEXT, emailed TEXT)`);
     this.sql.exec("CREATE INDEX IF NOT EXISTS bookings_day ON bookings (buyer, day)");
+    // A booking can run several days (day → day_to; NULL = one day). Booking items have a photo (480 px) and a thumbnail
+    // (120 px), both JPEG base64. For a rental company the booking items are the ONLY item list: the booking page and every
+    // staff phone use it (catalog_ver goes up with every change, so phones fetch it again).
+    addColumn("bookings", "day_to", "TEXT");
+    addColumn("book_items", "photo", "TEXT");
+    addColumn("book_items", "thumb", "TEXT");
+    // Rental history: each rental invoice's full signed agreement from the staff phone, in parts: "main" (the invoice and
+    // agreement without pictures) and one row per picture (signatures, ID photo, item photos). All encrypted (ENCRYPTION_KEY).
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS rental_records (buyer TEXT NOT NULL, id TEXT NOT NULL, part TEXT NOT NULL, sealed TEXT NOT NULL, hash TEXT NOT NULL,
+      updated TEXT NOT NULL, PRIMARY KEY (buyer, id, part))`);
+    // A return the owner did on the owner dashboard, waiting for the staff phone to take it (encrypted: it has the signature).
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS boss_returns (buyer TEXT NOT NULL, id TEXT NOT NULL, sealed TEXT NOT NULL, created TEXT NOT NULL, PRIMARY KEY (buyer, id))`);
     // Every company that existed before business types is Deliveries, automatically (once, when the column is added).
     if (!hadTypes) this.sql.exec("UPDATE buyers SET business_type = 'deliveries' WHERE business_type IS NULL");
   }
@@ -729,6 +765,8 @@ export class Stats extends DurableObject {
       b = this.#activePhone(who?.key, who?.device);
       if (!b) return { error: "off" };
     }
+    // A rental company's item list is its booking items (edited only in the owner dashboard's Booking items).
+    if (isRentalList(b)) { if (edit) return { error: "readonly" }; return { b, canEdit: false, rental: true }; }
     const linked = Boolean(b.invStore);
     if (!b.pro && !linked) return { error: "notpro", b };
     const canEdit = Boolean(who?.boss) || b.kind !== "team";
@@ -753,6 +791,13 @@ export class Stats extends DurableObject {
     const r = this.#catalogWho(who);
     if (r.error === "notpro") return { pro: false };
     if (r.error) return r;
+    if (r.rental) { // the booking items: the same list the booking page shows, with photos and how many the company owns
+      const version = `r${this.sql.exec("SELECT catalog_ver FROM buyers WHERE id = ?", r.b.id).toArray()[0].catalog_ver}`;
+      const base = { pro: r.b.pro, rental: true, canEdit: false, team: true, version };
+      if (since === version) return { ...base, unchanged: true };
+      return { ...base, products: this.#bookItems(r.b.id, { thumbs: true }).map((i) => ({ id: i.id, name: i.name, size: "", price: i.priceCents === null ? null : i.priceCents / 100,
+        unit: "each", owned: i.qty, photos: i.thumb ? [{ id: i.id, thumb: i.thumb }] : [] })) };
+    }
     if (r.linked) {
       const inv = await this.#inv("products", r.b, SINCE(since));
       if (inv.error) return inv;
@@ -824,6 +869,7 @@ export class Stats extends DurableObject {
   catalogPhotoGet(who, photoId) {
     const r = this.#catalogWho(who);
     if (r.error) return r;
+    if (r.rental) { const it = this.sql.exec("SELECT photo FROM book_items WHERE buyer = ? AND id = ?", r.b.id, photoId).toArray()[0]; return it?.photo ? { ok: true, image: it.photo } : { error: "unknown" }; }
     const row = this.sql.exec("SELECT image FROM product_photos WHERE buyer = ? AND id = ?", r.b.id, photoId).toArray()[0]; // only this company's photos
     return row ? { ok: true, image: row.image } : { error: "unknown" };
   }
@@ -885,7 +931,7 @@ export class Stats extends DurableObject {
   /** Deletes a buyer or team completely: its phones, rep links, boss phones, passcode, sessions and team invoices. */
   deleteBuyer(id) {
     if (!this.#buyer(id)) return false;
-    for (const t of ["buyer_devices", "team_slots", "team_invoices", "boss_paid", "boss_sessions", "team_credits", "shelf_daily", "shelf_rep_daily", "pro_notices", "team_orders", "company_products", "product_photos", "book_items", "bookings"]) this.sql.exec(`DELETE FROM ${t} WHERE buyer = ?`, id);
+    for (const t of ["buyer_devices", "team_slots", "team_invoices", "boss_paid", "boss_sessions", "team_credits", "shelf_daily", "shelf_rep_daily", "pro_notices", "team_orders", "company_products", "product_photos", "book_items", "bookings", "rental_records", "boss_returns"]) this.sql.exec(`DELETE FROM ${t} WHERE buyer = ?`, id);
     this.sql.exec("DELETE FROM buyers WHERE id = ?", id);
     return true;
   }
@@ -894,7 +940,8 @@ export class Stats extends DurableObject {
   leftovers(id) {
     const n = (t, col = "buyer") => this.sql.exec(`SELECT COUNT(*) AS n FROM ${t} WHERE ${col} = ?`, id).toArray()[0].n;
     return { buyers: n("buyers", "id"), devices: n("buyer_devices"), slots: n("team_slots"), invoices: n("team_invoices"), paid: n("boss_paid"), sessions: n("boss_sessions"),
-      credits: n("team_credits"), shelf: n("shelf_daily") + n("shelf_rep_daily"), notices: n("pro_notices"), orders: n("team_orders"), products: n("company_products"), photos: n("product_photos"), bookItems: n("book_items"), bookings: n("bookings") };
+      credits: n("team_credits"), shelf: n("shelf_daily") + n("shelf_rep_daily"), notices: n("pro_notices"), orders: n("team_orders"), products: n("company_products"), photos: n("product_photos"), bookItems: n("book_items"), bookings: n("bookings"),
+      rentalRecords: n("rental_records"), bossReturns: n("boss_returns") };
   }
 
   setBuyerOff(id, off) {
@@ -1005,7 +1052,17 @@ export class Stats extends DurableObject {
     this.sql.exec("UPDATE buyer_devices SET last_at = ?, rep_name = ? WHERE buyer = ? AND device = ?", now, repName, id, device);
     const stored = [];
     const bossPaid = new Map(this.sql.exec("SELECT id, paid_at FROM boss_paid WHERE buyer = ?", id).toArray().map((r) => [r.id, r.paid_at]));
+    const bossRet = new Set(this.sql.exec("SELECT id FROM boss_returns WHERE buyer = ?", id).toArray().map((r) => r.id));
     for (const inv of invoices) {
+      // The owner did this rental's return on the owner dashboard: until the phone has it, its older copy never undoes it.
+      if (bossRet.has(inv.id)) {
+        if (inv.rental?.returned) { this.sql.exec("DELETE FROM boss_returns WHERE buyer = ? AND id = ?", id, inv.id); bossRet.delete(inv.id); }
+        else {
+          const was = this.sql.exec("SELECT data FROM team_invoices WHERE buyer = ? AND id = ?", id, inv.id).toArray()[0];
+          const old = was ? JSON.parse(was.data) : null;
+          if (old?.rental?.returned) Object.assign(inv, { items: old.items, total: old.total, rental: old.rental });
+        }
+      }
       // The boss marked it paid: an older "not paid" copy from the phone never undoes that.
       if (bossPaid.has(inv.id) && inv.payment?.status !== "paid") {
         inv.payment = { ...(inv.payment || { method: "boss", termsDays: null, dueDate: "" }), status: "paid", paidAt: bossPaid.get(inv.id), markedBy: "boss" };
@@ -1032,7 +1089,66 @@ export class Stats extends DurableObject {
     // What the boss marked paid on this phone's invoices, so the phone shows it too.
     const paid = this.sql.exec("SELECT p.id, p.paid_at FROM boss_paid p JOIN team_invoices t ON t.buyer = p.buyer AND t.id = p.id WHERE p.buyer = ? AND t.device = ?", id, device)
       .toArray().map((r) => ({ id: r.id, paidAt: r.paid_at }));
-    return { ok: true, stored, storedCredits, storedOrders, paid };
+    // Returns the owner did on the owner dashboard for this phone's rentals (still encrypted: the route opens them).
+    const returns = this.sql.exec("SELECT r.id, r.sealed FROM boss_returns r JOIN team_invoices t ON t.buyer = r.buyer AND t.id = r.id WHERE r.buyer = ? AND t.device = ?", id, device).toArray()
+      .map((r) => ({ id: r.id, sealed: r.sealed }));
+    return { ok: true, stored, storedCredits, storedOrders, paid, returns };
+  }
+
+  // ── Rental history: the full signed agreement of each rental, from the staff phone ─────────────────────────────
+  /** The staff phone sends a rental's agreement: "main" (no pictures) and/or pictures, already encrypted by the route.
+   *  `keep` (with main) lists every picture the agreement has now; pictures no longer on it are removed. */
+  rentalRecordSave(key, device, invId, parts, keep = null) {
+    const { b } = this.#resolve(key);
+    if (!b || b.kind !== "team") return { error: "unknown" };
+    const d = b.phones.find((x) => x.device === device);
+    if (b.off || !d || d.off) return { error: "off" };
+    const now = new Date().toISOString();
+    for (const x of parts) this.sql.exec(`INSERT INTO rental_records (buyer, id, part, sealed, hash, updated) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(buyer, id, part) DO UPDATE SET sealed = excluded.sealed, hash = excluded.hash, updated = excluded.updated`, b.id, invId, x.part, x.sealed, x.hash, now);
+    if (Array.isArray(keep)) {
+      const want = new Set(["main", "return", ...keep]);
+      for (const r of this.sql.exec("SELECT part FROM rental_records WHERE buyer = ? AND id = ?", b.id, invId).toArray()) if (!want.has(r.part)) this.sql.exec("DELETE FROM rental_records WHERE buyer = ? AND id = ? AND part = ?", b.id, invId, r.part);
+    }
+    return { ok: true, saved: parts.map((x) => x.part) };
+  }
+  /** The owner opens a rental from the history: the invoice the dashboard has, and the agreement's parts (encrypted). */
+  bossRentalRecord(token, invId) {
+    const { b, error } = this.#bossSession(token);
+    if (error) return { error };
+    const row = this.sql.exec("SELECT device, data FROM team_invoices WHERE buyer = ? AND id = ?", b.id, invId).toArray()[0];
+    if (!row) return { error: "unknown" };
+    const parts = this.sql.exec("SELECT part, sealed, updated FROM rental_records WHERE buyer = ? AND id = ?", b.id, invId).toArray().map((r) => ({ part: r.part, sealed: r.sealed, updated: r.updated }));
+    return { ok: true, invoice: { ...JSON.parse(row.data), rep: row.device }, parts, company: b.name };
+  }
+  /** The owner does a rental's return on the owner dashboard: what came back, the charges, the deposit off, the customer's
+   *  signature. The dashboard copy is updated now (the items are free to book again at once) and the staff phone takes the
+   *  return the next time it's online. `ret` is already checked; `sealed` (the whole return) and `pickup` are encrypted. */
+  bossRentalReturn(token, invId, ret, sealed, pickup) {
+    const { b, error } = this.#bossSession(token);
+    if (error) return { error };
+    const row = this.sql.exec("SELECT data FROM team_invoices WHERE buyer = ? AND id = ?", b.id, invId).toArray()[0];
+    if (!row) return { error: "unknown" };
+    const inv = JSON.parse(row.data);
+    if (!inv.rental) return { error: "notrental" };
+    if (inv.rental.returned) return { error: "returned", invoice: inv };
+    const c = (n) => Math.round(Number(n || 0) * 100);
+    const kept = (inv.items || []).filter((it) => !String(it.pid || "").startsWith("rc:"));
+    const charges = ret.lines.map((l) => ({ name: l.name, qty: l.qty, unit: "each", price: l.price, total: c(l.qty * l.price) / 100, pid: l.productId }));
+    inv.items = [...kept, ...charges];
+    const subtotal = inv.items.reduce((t, it) => t + c(it.total), 0);
+    if (inv.credit) inv.subtotal = subtotal / 100;
+    inv.total = Math.max(0, subtotal - c(inv.credit?.amount)) / 100;
+    inv.rental = { ...inv.rental, returned: true, returnDate: ret.returnDate, lateDays: ret.lateDays, pickupSigned: true, returnedBy: "boss",
+      check: ret.check.map((x) => ({ name: x.name, qty: x.qty, back: x.back, missing: x.missing, damaged: x.damaged, note: x.note, condition: x.condition, extra: x.extra })) };
+    const now = new Date().toISOString();
+    this.sql.exec("UPDATE team_invoices SET data = ?, updated = ? WHERE buyer = ? AND id = ?", JSON.stringify(inv), now, b.id, invId);
+    this.sql.exec("INSERT OR REPLACE INTO boss_returns (buyer, id, sealed, created) VALUES (?, ?, ?, ?)", b.id, invId, sealed, now);
+    this.sql.exec(`INSERT INTO rental_records (buyer, id, part, sealed, hash, updated) VALUES (?, ?, 'return', ?, 'boss', ?)
+      ON CONFLICT(buyer, id, part) DO UPDATE SET sealed = excluded.sealed, hash = excluded.hash, updated = excluded.updated`, b.id, invId, sealed, now);
+    if (pickup) this.sql.exec(`INSERT INTO rental_records (buyer, id, part, sealed, hash, updated) VALUES (?, ?, 'pickup', ?, 'boss', ?)
+      ON CONFLICT(buyer, id, part) DO UPDATE SET sealed = excluded.sealed, hash = excluded.hash, updated = excluded.updated`, b.id, invId, pickup, now);
+    return { ok: true, invoice: inv };
   }
 
   /** The boss ticks an invoice as paid (the only change the boss can make). */
@@ -1189,53 +1305,74 @@ export class Stats extends DurableObject {
   // that date from the moment it's sent (status "new"), until the owner cancels it. This Durable Object handles one
   // request at a time, so the check "is it free?" and saving the booking can never be split by another booking.
 
-  #bookItems(buyerId) {
-    return this.sql.exec("SELECT id, name, price_cents, qty FROM book_items WHERE buyer = ? ORDER BY position, created", buyerId).toArray()
-      .map((r) => ({ id: r.id, name: r.name, priceCents: r.price_cents, qty: r.qty }));
+  #bookItems(buyerId, { thumbs = false } = {}) {
+    return this.sql.exec(`SELECT id, name, price_cents, qty, photo IS NOT NULL AS has_photo${thumbs ? ", thumb" : ""} FROM book_items WHERE buyer = ? ORDER BY position, created`, buyerId).toArray()
+      .map((r) => ({ id: r.id, name: r.name, priceCents: r.price_cents, qty: r.qty, photo: Boolean(r.has_photo), ...(thumbs ? { thumb: r.thumb || null } : {}) }));
   }
-  /** How many of each item are taken on `day`: bookings (new or accepted) plus the staff's rentals out that day (synced to
-   *  the owner dashboard, not returned yet, matched to a booking item by name). → Map(itemId → qty) */
-  #heldOn(buyerId, day, items = this.#bookItems(buyerId)) {
-    const held = new Map(items.map((i) => [i.id, 0]));
-    for (const r of this.sql.exec("SELECT lines FROM bookings WHERE buyer = ? AND day = ? AND status IN ('new', 'accepted')", buyerId, day).toArray())
-      for (const l of JSON.parse(r.lines)) if (held.has(l.item)) held.set(l.item, held.get(l.item) + l.qty);
+  /** How many of each item are taken on each day from `from` to `to`: bookings (new or accepted) plus the staff's rentals
+   *  out that day (synced to the owner dashboard and not returned yet; matched by the item they picked from the list, or by
+   *  name for invoices made before the list). → Map(itemId → most taken on any one of those days) */
+  #heldOn(buyerId, from, to = from, items = this.#bookItems(buyerId)) {
+    const days = daysOf(from, to);
+    const per = new Map(days.map((d) => [d, new Map(items.map((i) => [i.id, 0]))]));
+    const add = (d, id, n) => { const m = per.get(d); if (m && m.has(id)) m.set(id, m.get(id) + n); };
+    const last = days[days.length - 1] || from;
+    for (const r of this.sql.exec("SELECT day, day_to, lines FROM bookings WHERE buyer = ? AND day <= ? AND COALESCE(day_to, day) >= ? AND status IN ('new', 'accepted')", buyerId, last, from).toArray()) {
+      const lines = JSON.parse(r.lines);
+      for (const d of days) if (d >= r.day && d <= (r.day_to || r.day)) for (const l of lines) add(d, l.item, l.qty);
+    }
+    const ids = new Set(items.map((i) => i.id));
     const byName = new Map(items.map((i) => [i.name.trim().toLowerCase(), i.id]));
     for (const r of this.sql.exec("SELECT data FROM team_invoices WHERE buyer = ?", buyerId).toArray()) {
       const inv = JSON.parse(r.data), rent = inv.rental;
-      if (!rent || rent.returned || !rent.out || !rent.due || day < rent.out || day > rent.due) continue;
+      if (!rent || rent.returned || !rent.out || !rent.due || last < rent.out || from > rent.due) continue;
       for (const it of inv.items || []) {
-        const id = byName.get(String(it.name || "").trim().toLowerCase());
-        if (id && Number(it.qty) > 0) held.set(id, held.get(id) + Math.ceil(Number(it.qty)));
+        const id = it.pid && ids.has(it.pid) ? it.pid : byName.get(String(it.name || "").trim().toLowerCase());
+        if (id && Number(it.qty) > 0) for (const d of days) if (d >= rent.out && d <= rent.due) add(d, id, Math.ceil(Number(it.qty)));
       }
     }
+    const held = new Map(items.map((i) => [i.id, 0]));
+    for (const m of per.values()) for (const [id, n] of m) if (n > held.get(id)) held.set(id, n);
     return held;
   }
   #bookingOut(r) {
-    return { id: r.id, ref: r.ref, day: r.day, status: r.status, name: r.name, phone: r.phone, email: r.email, lines: JSON.parse(r.lines),
+    return { id: r.id, ref: r.ref, day: r.day, dayTo: r.day_to || r.day, status: r.status, name: r.name, phone: r.phone, email: r.email, lines: JSON.parse(r.lines),
       created: r.created, decidedAt: r.decided_at || null, emailed: r.emailed || null };
   }
   #bookCompany(key) { return key ? this.sql.exec("SELECT id FROM buyers WHERE book_key = ?", key).toArray()[0]?.id || null : null; }
 
-  /** The public booking page: the company, its items and (for a date) how many of each are free. */
-  bookInfo(key, day = null) {
+  /** The public booking page: the company, its items and (for a date, or from one date to another) how many are free. */
+  bookInfo(key, day = null, dayTo = null) {
     const id = this.#bookCompany(key);
     if (!id) return { state: "unknown" };
     const b = this.#buyer(id);
     if (b.off || b.bookOff) return { state: "closed", company: b.name };
-    const items = this.#bookItems(id), held = day ? this.#heldOn(id, day, items) : null;
-    return { state: "open", company: b.name, today: todayUTC(), items: items.map((i) => ({ id: i.id, name: i.name, priceCents: i.priceCents, free: held ? Math.max(0, i.qty - held.get(i.id)) : null })) };
+    const items = this.#bookItems(id), held = day ? this.#heldOn(id, day, dayTo || day, items) : null;
+    const ver = this.sql.exec("SELECT catalog_ver FROM buyers WHERE id = ?", id).toArray()[0].catalog_ver;
+    return { state: "open", company: b.name, today: todayUTC(), items: items.map((i) => ({ id: i.id, name: i.name, priceCents: i.priceCents, photo: i.photo ? `/api/book/photo?c=${key}&i=${i.id}&v=${ver}` : null,
+      free: held ? Math.max(0, i.qty - held.get(i.id)) : null })) };
+  }
+  /** An item's photo for the public booking page (only that company's items). */
+  bookPhoto(key, itemId) {
+    const id = this.#bookCompany(key);
+    if (!id) return null;
+    const b = this.#buyer(id);
+    if (b.off || b.bookOff) return null;
+    return this.sql.exec("SELECT photo FROM book_items WHERE buyer = ? AND id = ?", id, itemId).toArray()[0]?.photo || null;
   }
 
-  /** A customer sends a booking. Everything is checked again here: an item can't be booked beyond what's free that day. */
-  bookSubmit(key, { day, lines, name, phone, email }) {
+  /** A customer sends a booking. Everything is checked again here: an item can't be booked beyond what's free on any of
+   *  its days. */
+  bookSubmit(key, { day, dayTo, lines, name, phone, email }) {
     const id = this.#bookCompany(key);
     if (!id) return { error: "unknown" };
     const b = this.#buyer(id);
     if (b.off || b.bookOff) return { error: "closed", company: b.name };
     const today = todayUTC();
-    if (day < addDays(today, -1) || day > addDays(today, 366)) return { error: "day" };
+    const to = dayTo && dayTo >= day ? dayTo : day;
+    if (day < addDays(today, -1) || to > addDays(today, 366) || daysOf(day, to).slice(-1)[0] !== to) return { error: "day" };
     if (this.sql.exec("SELECT COUNT(*) AS n FROM bookings WHERE buyer = ? AND created >= ?", id, today).toArray()[0].n >= BOOK_DAILY_LIMIT) return { error: "busy" };
-    const items = this.#bookItems(id), held = this.#heldOn(id, day, items);
+    const items = this.#bookItems(id), held = this.#heldOn(id, day, to, items);
     const want = new Map();
     for (const l of lines) want.set(l.item, (want.get(l.item) || 0) + l.qty);
     const out = [], short = [];
@@ -1249,8 +1386,8 @@ export class Stats extends DurableObject {
     if (short.length) return { error: "taken", short };
     if (!out.length) return { error: "empty" };
     const row = { id: `bk_${randomHex(8)}`, ref: randomHex(16), created: new Date().toISOString() };
-    this.sql.exec("INSERT INTO bookings (id, buyer, ref, day, status, name, phone, email, lines, created) VALUES (?, ?, ?, ?, 'new', ?, ?, ?, ?, ?)",
-      row.id, id, row.ref, day, name, phone, email, JSON.stringify(out), row.created);
+    this.sql.exec("INSERT INTO bookings (id, buyer, ref, day, day_to, status, name, phone, email, lines, created) VALUES (?, ?, ?, ?, ?, 'new', ?, ?, ?, ?, ?)",
+      row.id, id, row.ref, day, to === day ? null : to, name, phone, email, JSON.stringify(out), row.created);
     return { ok: true, company: b.name, booking: this.#bookingOut(this.sql.exec("SELECT * FROM bookings WHERE id = ?", row.id).one()) };
   }
 
@@ -1267,8 +1404,8 @@ export class Stats extends DurableObject {
     const { b, error } = this.#bossSession(token);
     if (error) return { error };
     if (!b.bookKey) return { none: true };
-    const rows = this.sql.exec("SELECT * FROM bookings WHERE buyer = ? AND (day >= ? OR status = 'new') ORDER BY day, created LIMIT 300", b.id, addDays(todayUTC(), -30)).toArray();
-    return { key: b.bookKey, off: b.bookOff || b.off, company: b.name, items: this.#bookItems(b.id), bookings: rows.map((r) => this.#bookingOut(r)) };
+    const rows = this.sql.exec("SELECT * FROM bookings WHERE buyer = ? AND (COALESCE(day_to, day) >= ? OR status = 'new') ORDER BY day, created LIMIT 300", b.id, addDays(todayUTC(), -30)).toArray();
+    return { key: b.bookKey, off: b.bookOff || b.off, company: b.name, items: this.#bookItems(b.id, { thumbs: true }), bookings: rows.map((r) => this.#bookingOut(r)) };
   }
   bossBookItemSave(token, item) {
     const { b, error } = this.#bossSession(token);
@@ -1285,13 +1422,24 @@ export class Stats extends DurableObject {
       const pos = this.sql.exec("SELECT COALESCE(MAX(position), 0) AS m FROM book_items WHERE buyer = ?", b.id).one().m + 1;
       this.sql.exec("INSERT INTO book_items (buyer, id, name, price_cents, qty, position, created) VALUES (?, ?, ?, ?, ?, ?, ?)", b.id, item.id, item.name, item.priceCents, item.qty, pos, new Date().toISOString());
     }
-    return { ok: true, items: this.#bookItems(b.id) };
+    this.#bumpCatalog(b.id); // staff phones take the change
+    return { ok: true, id: item.id, items: this.#bookItems(b.id, { thumbs: true }) };
   }
   bossBookItemDelete(token, itemId) {
     const { b, error } = this.#bossSession(token);
     if (error) return { error };
     this.sql.exec("DELETE FROM book_items WHERE buyer = ? AND id = ?", b.id, itemId);
-    return { ok: true, items: this.#bookItems(b.id) };
+    this.#bumpCatalog(b.id);
+    return { ok: true, items: this.#bookItems(b.id, { thumbs: true }) };
+  }
+  /** A booking item's photo (480 px + 120 px thumbnail, JPEG base64), or null to remove it. */
+  bossBookItemPhoto(token, itemId, photo, thumb) {
+    const { b, error } = this.#bossSession(token);
+    if (error) return { error };
+    if (!this.sql.exec("SELECT 1 FROM book_items WHERE buyer = ? AND id = ?", b.id, itemId).toArray().length) return { error: "unknown" };
+    this.sql.exec("UPDATE book_items SET photo = ?, thumb = ? WHERE buyer = ? AND id = ?", photo, thumb, b.id, itemId);
+    this.#bumpCatalog(b.id);
+    return { ok: true, items: this.#bookItems(b.id, { thumbs: true }) };
   }
   /** Accept (a new booking) or cancel (a new or accepted one). A cancelled booking frees its items for that date. */
   async bossBookDecide(token, bookingId, action) {
@@ -1555,7 +1703,69 @@ async function api(request, env, path) {
       for (const c of (Array.isArray(body.orders) ? body.orders.slice(0, 10) : []).map(cleanOrder).filter(Boolean)) orders.push({ order: c.order, sealed: await seal(env, JSON.stringify(c.secret)) });
     }
     const r = await stub.teamSync(key, device, String(body.rep || "").replace(/\s+/g, " ").trim().slice(0, 60), clean, credits, orders);
-    return r.ok ? json({ ok: true, stored: r.stored, storedCredits: r.storedCredits, storedOrders: r.storedOrders, paid: r.paid }) : json({ ok: false, reason: r.reason, contact: await stub.contact() }, 403);
+    if (!r.ok) return json({ ok: false, reason: r.reason, contact: await stub.contact() }, 403);
+    const returns = [];
+    for (const x of r.returns || []) { try { returns.push({ id: x.id, ...JSON.parse(await unseal(env, x.sealed)) }); } catch { /* unreadable: skipped */ } }
+    return json({ ok: true, stored: r.stored, storedCredits: r.storedCredits, storedOrders: r.storedOrders, paid: r.paid, returns });
+  }
+  // Rental history: one rental's full agreement from the staff phone, in parts (encrypted here before it's stored).
+  if (path === "/api/team/rental-record" && request.method === "POST") {
+    let body;
+    try { body = await readJson(request, 4_000_000); } catch { return json({ error: "too big or not JSON" }, 400); }
+    const key = hex32(body.key), device = hex32(body.device);
+    const invId = typeof body.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(body.id) ? body.id : null;
+    if (!key || !device || !invId || !body.parts || typeof body.parts !== "object") return json({ error: "bad request" }, 400);
+    if (!SIGN_KEY_OK(env)) return json({ error: "Not set up on this server." }, 503);
+    const parts = [];
+    for (const [part, value] of Object.entries(body.parts).slice(0, 40)) {
+      if (!RECORD_PART.test(part) || typeof value !== "string") return json({ error: "bad part" }, 400);
+      if (part === "main") { if (value.length > 400_000) return json({ error: "too big" }, 400); try { JSON.parse(value); } catch { return json({ error: "bad main" }, 400); } }
+      else if (value.length > 1_400_000 || !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(value)) return json({ error: "bad picture" }, 400);
+      parts.push({ part, sealed: await seal(env, value), hash: await sha256Hex(value) });
+    }
+    const keep = Array.isArray(body.keep) ? body.keep.filter((k) => typeof k === "string" && RECORD_PART.test(k)).slice(0, 400) : null;
+    const r = await stub.rentalRecordSave(key, device, invId, parts, keep);
+    if (r.error === "off") return json({ ok: false, reason: "off" }, 403);
+    if (r.error) return json({ ok: false, reason: r.error }, 400);
+    return json(r);
+  }
+  // The owner opens one rental from the history: everything the staff phone sent, opened here.
+  if (path === "/api/boss/rental-record" && request.method === "POST") {
+    let body;
+    try { body = await readJson(request, 500); } catch { return json({ error: "bad request" }, 400); }
+    const invId = typeof body.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(body.id) ? body.id : null;
+    if (!invId) return json({ error: "bad request" }, 400);
+    const r = await stub.bossRentalRecord((request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, ""), invId);
+    if (r.error === "signin") return json({ error: "Please enter your passcode again." }, 401);
+    if (r.error === "off") return json({ error: "This phone's access has been switched off.", reason: "off", contact: await stub.contact() }, 403);
+    if (r.error) return json({ error: "That rental isn't here." }, 404);
+    let main = null, ret = null;
+    const pictures = {};
+    for (const x of r.parts) {
+      let v;
+      try { v = await unseal(env, x.sealed); } catch { continue; }
+      if (x.part === "main") { try { main = JSON.parse(v); } catch { /* skipped */ } }
+      else if (x.part === "return") { try { ret = JSON.parse(v); } catch { /* skipped */ } }
+      else pictures[x.part] = v;
+    }
+    return json({ ok: true, company: r.company, invoice: r.invoice, main, ret, pictures });
+  }
+  // The owner does a rental's return on the owner dashboard.
+  if (path === "/api/boss/rental-return" && request.method === "POST") {
+    let body;
+    try { body = await readJson(request, 400_000); } catch { return json({ error: "That was too big." }, 400); }
+    const invId = typeof body.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(body.id) ? body.id : null;
+    const ret = cleanReturn(body);
+    if (!invId || !ret) return json({ error: "Something's missing from the return. Check it and try again." }, 400);
+    if (!SIGN_KEY_OK(env)) return json({ error: "Not set up on this server." }, 503);
+    const sealed = await seal(env, JSON.stringify(ret));
+    const pickup = ret.rental.pickupSignature ? await seal(env, ret.rental.pickupSignature) : null;
+    const r = await stub.bossRentalReturn((request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, ""), invId, { ...ret.rental, lines: ret.lines }, sealed, pickup);
+    if (r.error === "signin") return json({ error: "Please enter your passcode again." }, 401);
+    if (r.error === "off") return json({ error: "This phone's access has been switched off.", reason: "off", contact: await stub.contact() }, 403);
+    if (r.error === "returned") return json({ error: "This rental has already been returned.", invoice: r.invoice }, 409);
+    if (r.error) return json({ error: "That rental isn't here." }, 404);
+    return json({ ok: true, invoice: r.invoice });
   }
   if (path === "/api/pro/shelf" && request.method === "POST") {
     let body;
@@ -1722,6 +1932,14 @@ async function api(request, env, path) {
     return json({ ok: true, link: r.key ? `${origin}/?k=${r.key}` : null, n: r.n ?? n, slots: r.slots.map((x) => ({ ...x, link: `${origin}/?k=${x.key}`, key: undefined })) });
   }
   // ── Marlon Rentals booking link: the public booking page and the owner dashboard's Bookings ──────────────────
+  // A booking item's photo on the public booking page (cached: the address changes when the photo changes).
+  if (path === "/api/book/photo" && request.method === "GET") {
+    const q = new URL(request.url).searchParams, key = q.get("c"), item = q.get("i");
+    if (!BOOK_KEY.test(key || "") || !/^bi_[0-9a-f]{16}$/.test(item || "")) return new Response("Not found", { status: 404 });
+    const photo = await stub.bookPhoto(key, item);
+    if (!photo) return new Response("Not found", { status: 404 });
+    return new Response(Uint8Array.from(atob(photo), (c) => c.charCodeAt(0)), { headers: { "content-type": "image/jpeg", "cache-control": "public, max-age=86400" } });
+  }
   if (path.startsWith("/api/book/") && request.method === "POST") {
     let body;
     try { body = await readJson(request, 8000); } catch { return json({ error: "bad request" }, 400); }
@@ -1733,7 +1951,8 @@ async function api(request, env, path) {
     const key = typeof body.key === "string" && BOOK_KEY.test(body.key) ? body.key : null;
     if (!key) return json({ state: "unknown" }, 404);
     if (path === "/api/book/info") {
-      const r = await stub.bookInfo(key, typeof body.day === "string" && BOOK_DAY.test(body.day) ? body.day : null);
+      const day = typeof body.day === "string" && BOOK_DAY.test(body.day) ? body.day : null;
+      const r = await stub.bookInfo(key, day, day && typeof body.dayTo === "string" && BOOK_DAY.test(body.dayTo) && body.dayTo >= day ? body.dayTo : null);
       return json(r, r.state === "unknown" ? 404 : 200);
     }
     if (path === "/api/book/submit") {
@@ -1742,9 +1961,9 @@ async function api(request, env, path) {
       const r = await stub.bookSubmit(key, c.booking);
       if (r.error === "unknown") return json({ state: "unknown", error: "This booking link isn't valid." }, 404);
       if (r.error === "closed") return json({ state: "closed", company: r.company, error: "Bookings are closed." }, 409);
-      if (r.error === "day") return json({ error: "Choose a date from today on (up to a year ahead).", field: "day" }, 400);
+      if (r.error === "day") return json({ error: "Choose dates from today on (up to a year ahead, at most 31 days).", field: "day" }, 400);
       if (r.error === "busy") return json({ error: "This company has had a lot of bookings today. Please try again tomorrow or contact them." }, 429);
-      if (r.error === "taken") return json({ error: `Not enough free on that date: ${r.short.map((x) => x.name ? `${x.name} (${x.free} free)` : "an item that's no longer offered").join(", ")}. Please change how many and try again.`, field: "items", short: r.short }, 409);
+      if (r.error === "taken") return json({ error: `Not enough free on those dates: ${r.short.map((x) => x.name ? `${x.name} (${x.free} free)` : "an item that's no longer offered").join(", ")}. Please change how many and try again.`, field: "items", short: r.short }, 409);
       if (r.error) return json({ error: "Choose at least one item and how many.", field: "items" }, 400);
       return json({ ok: true, company: r.company, booking: r.booking });
     }
@@ -1752,9 +1971,20 @@ async function api(request, env, path) {
   }
   if (path.startsWith("/api/boss/book") && request.method === "POST") {
     let body;
-    try { body = await readJson(request, 2000); } catch { return json({ error: "bad request" }, 400); }
+    try { body = await readJson(request, path === "/api/boss/book-item-photo" ? 400000 : 2000); } catch { return json({ error: path === "/api/boss/book-item-photo" ? "That photo is too big." : "bad request" }, 400); }
     let r;
+    const jpeg = (v, max) => (typeof v === "string" && v.length > 100 && v.length < max && /^[A-Za-z0-9+/=]+$/.test(v) ? v : null);
     if (path === "/api/boss/bookings") r = await stub.bossBookings(bossToken);
+    else if (path === "/api/boss/book-item-photo") {
+      const id = typeof body.id === "string" && /^bi_[0-9a-f]{16}$/.test(body.id) ? body.id : null;
+      if (!id) return json({ error: "bad request" }, 400);
+      if (body.remove) r = await stub.bossBookItemPhoto(bossToken, id, null, null);
+      else {
+        const photo = jpeg(body.photo, 300000), thumb = jpeg(body.thumb, 40000);
+        if (!photo || !thumb) return json({ error: "That photo couldn't be used. Take it again." }, 400);
+        r = await stub.bossBookItemPhoto(bossToken, id, photo, thumb);
+      }
+    }
     else if (path === "/api/boss/book-item") {
       const c = cleanBookItem(body);
       if (c.error) return json({ error: c.error }, 400);
@@ -2009,7 +2239,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/")) {
-      try { return await api(request, env, url.pathname); } catch (err) { return json({ error: "Something went wrong." }, 500); }
+      try { return await api(request, env, url.pathname); } catch (err) { console.error("api error", url.pathname, err?.message || err); return json({ error: "Something went wrong." }, 500); }
     }
     if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
     let path;
