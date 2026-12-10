@@ -30,10 +30,26 @@ counts (products, units, low, moves, last used), and **Import products**: paste 
 (`iPhone 13 case black 12`, `Screen protector, 35`, `Tempered glass - 7`). Prices stay blank. A name the store already
 has gets its count set to the new number (recorded as "Import" in its history); lines with no count load as 0 and are listed.
 
+## Power Dashboard (store chains)
+
+One link for the boss of a store chain, at `/power?k=<power key>`. Only the maker can set it up, in Marlon's Maker's Console:
+Marlon Inventory tab → **+ New Power Dashboard** → name the chain → attach its Inventory stores (a store loaded later can
+be attached at any time and shows at once). The link opens on up to **2 phones** (on iPhone, Safari and the Home Screen
+icon count as two); the console can switch it off, **Move to a new phone**, or make a **New link**.
+
+The boss sees chain totals (stock, value at cost and at sell price, sales today / this week / this month), a card per
+store (its totals, low-stock count, manager link on/off), one low-stock list across stores with **Order more**, an
+activity log (stock in/out, counts, price changes, sales: store, item, amount, time and who: Boss, Manager link,
+Invoicing link with the person's name, a checkout, Maker's Console), and daily/weekly reports per store and for the chain
+with PDF. **Move stock** between stores (both counts change; the item is made in the other store if missing) and **Change
+a price** in one store or all. Tapping a store opens the store's own app (`/?p=<power key>&s=<store id>`), so the boss can
+do everything the manager can; managers keep using their own store links, and changes show on both within about 10 seconds.
+
 ## Develop, test, deploy
 
 ```bash
 npm test         # end to end on phone-sized Chromium against wrangler dev (fresh local data)
+node tests/power.test.cjs   # Power Dashboard end to end (both Workers, the real Maker's Console)
 npm run deploy   # build (stamps the service worker version, packs public/) and deploy
 ```
 Secret (set once, never in files): `wrangler secret put CONSOLE_KEY` (32 hex characters).

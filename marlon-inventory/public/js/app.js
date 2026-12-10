@@ -4,12 +4,12 @@
  * history, checkout connection, unmatched sales, locations). Works offline; syncs when there's signal.
  */
 import { keepData, meta, newId, queue, snapshot, useDb } from "./db.js";
-import { api, onSync, startSync, syncNow } from "./sync.js";
+import { api, onSync, setAuthExtra, startSync, syncNow } from "./sync.js";
 import { startScanner } from "./scan.js";
 import { $, $$, centsInput, closeSheet, esc, money, pickItem, qtyText, sheet, toast, toCents, vlist } from "./ui.js";
 import * as screens from "./screens.js";
 
-export const S = { snap: null, loc: "", tab: "items", q: "", stopScan: null, view: null };
+export const S = { snap: null, loc: "", tab: "items", q: "", stopScan: null, view: null, boss: null };
 const app = $("#app");
 
 // ── Stock helpers ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -33,25 +33,43 @@ function splash() {
 }
 const gate = (text) => { app.innerHTML = `<main class="gate"><h1>Marlon Inventory</h1><p>${esc(text)}</p></main>`; };
 
+/** This phone's id for the Power Dashboard (the same on the dashboard and in each store it opens). */
+export function powerDevice() {
+  let d = null;
+  try { d = localStorage.getItem("marlon-power-dev"); } catch { /* private mode */ }
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(d || "")) { d = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join(""); try { localStorage.setItem("marlon-power-dev", d); } catch { /* fine */ } }
+  return d;
+}
 async function boot() {
   splash();
-  const key = /^[0-9a-f]{32}$/.test(new URL(location.href).searchParams.get("k") || "") ? new URL(location.href).searchParams.get("k") : null;
+  const u = new URL(location.href), hex = (v) => (/^[0-9a-f]{32}$/.test(v || "") ? v : null);
+  // The chain boss opening one store from the Power Dashboard: /?p=<power key>&s=<store id> (everything the manager can do).
+  const pk = hex(u.searchParams.get("p")), sid = hex(u.searchParams.get("s"));
+  if (pk && sid) S.boss = { key: pk, store: sid, order: /^[A-Za-z0-9_-]{4,64}$/.test(u.searchParams.get("order") || "") ? u.searchParams.get("order") : null };
+  const key = S.boss ? pk : hex(u.searchParams.get("k"));
   if (!key) return gate("Open the link you were sent for your store.");
-  $('link[rel="manifest"]')?.setAttribute("href", `/manifest.webmanifest?k=${key}`);
-  useDb(key);
+  $('link[rel="manifest"]')?.setAttribute("href", S.boss ? `/manifest.webmanifest?p=${pk}` : `/manifest.webmanifest?k=${key}`);
+  if (S.boss) { setAuthExtra({ store: sid, dev: powerDevice(), label: navigator.userAgent.slice(0, 80) }); document.documentElement.classList.add("is-boss"); }
+  useDb(S.boss ? `b${sid}` : key);
   await meta.set("key", key);
   try { const d = await api("/api/open"); await meta.set("storeName", d.store.name); await meta.set("opened", true); }
   catch (e) { if (e.reason) return gate(e.message); if (!(await meta.get("opened"))) return gate("No internet. Open this link once with internet to set it up; after that it works offline."); }
   keepData();
   if ("serviceWorker" in navigator) keepUpdated();
   document.addEventListener("inv:changed", () => refresh());
-  document.addEventListener("inv:blocked", (e) => { if (["off", "unknown", "unpaid"].includes(e.detail.reason)) gate(e.detail.message); });
+  document.addEventListener("inv:blocked", (e) => { if (["off", "unknown", "unpaid", "full", "moved", "device", "notinchain"].includes(e.detail.reason)) gate(e.detail.message); });
   document.addEventListener("inv:failed", (e) => toast(`Not saved: ${e.detail[0].error}`, 4000));
   onSync(() => status());
   window.addEventListener("online", status); window.addEventListener("offline", status);
   S.loc = await meta.get("loc", "");
   await shell();
   startSync();
+  if (S.boss?.order) { // "Order more" from the Power Dashboard's low-stock list: a draft order for that item, ready to send
+    await syncNow(); await refresh(false);
+    const it = itemOf(S.boss.order);
+    history.replaceState(null, "", `/?p=${S.boss.key}&s=${S.boss.store}`);
+    if (it) screens.draftOrder([it]); else toast("That item isn't in this store any more.");
+  }
 }
 
 const svg = (d) => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -63,7 +81,7 @@ const ICONS = {
   more: svg('<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>'),
 };
 async function shell() {
-  app.innerHTML = `<header class="top"><div class="ttl"><b id="sname"></b><small id="st"></small></div><select id="locpick" aria-label="Location"></select></header>
+  app.innerHTML = `<header class="top">${S.boss ? `<a class="pback" id="pback" href="/power?k=${S.boss.key}" aria-label="Back to all stores">‹ Stores</a>` : ""}<div class="ttl"><b id="sname"></b><small id="st"></small></div><select id="locpick" aria-label="Location"></select></header>
     <section id="view"></section>
     <nav class="bnav">${[["items", "Items", ICONS.items], ["scan", "Scan", ICONS.scan], ["orders", "Orders", ICONS.orders], ["reports", "Reports", ICONS.reports], ["more", "More", ICONS.more]].map(([k, l, i]) => `<button data-tab="${k}">${i}${l}<em id="b-${k}"></em></button>`).join("")}</nav>
     <div id="sheet" class="sheet" hidden></div>`;
@@ -75,7 +93,7 @@ async function shell() {
 export async function status() {
   const st = $("#st"); if (!st) return;
   const n = S.snap?.ops.length || 0;
-  st.textContent = navigator.onLine === false ? (n ? `Offline · ${n} to send` : "Offline · saved on this phone") : n ? `Sending ${n}…` : "All saved";
+  st.textContent = (S.boss ? "Boss · " : "") + (navigator.onLine === false ? (n ? `Offline · ${n} to send` : "Offline · saved on this phone") : n ? `Sending ${n}…` : "All saved");
   st.className = navigator.onLine === false ? "off" : n ? "wait" : "ok";
 }
 export async function refresh(draw = true) {

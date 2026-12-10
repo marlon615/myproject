@@ -148,3 +148,6 @@ label { display: grid; gap: 4px; font-size: 14px; color: var(--mute); margin-top
 .sw input:focus-visible + span { outline: 2px solid var(--dark); outline-offset: 2px; }
 .mpick { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .mpick select { flex: 1 1 220px; min-height: 40px; }
 .msg.ok { color: var(--green); }
+/* The boss inside one store (opened from the Power Dashboard) */
+.pback { color: #8fd3a8; text-decoration: none; font-weight: 700; font-size: 15px; white-space: nowrap; padding: 6px 10px 6px 0; margin-right: 2px; border-right: 1px solid #2c3b32; }
+.is-boss .top .ttl { flex: 1; }

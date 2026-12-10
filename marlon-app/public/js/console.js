@@ -846,7 +846,9 @@ const buyerRow = (b) => row({ name: b.name, id: b.id, kind: "buyer", href: `#buy
 const payRow = (st) => row({ name: st.name, id: st.id, kind: "pay", href: `#pay/${st.id}`, off: st.off, sub: `${st.devices} device${st.devices === 1 ? "" : "s"} · ${st.payouts} payment${st.payouts === 1 ? "" : "s"} signed`,
   badges: [[st.paid ? "Paid" : "Unpaid", st.paid ? "con-badge-pro" : "con-badge-off"], st.problems30 ? [`${st.problems30} problem${st.problems30 === 1 ? "" : "s"}`, "con-badge-new"] : null, st.off ? ["Off", ""] : null] });
 const invRow = (st) => row({ name: st.name, id: st.id, kind: "inv", href: `#inv/${st.id}`, off: st.ownerOff, sub: `${st.products.toLocaleString()} products · ${Number(st.units).toLocaleString()} units`,
-  badges: [[st.paid ? "Paid" : "Unpaid", st.paid ? "con-badge-pro" : "con-badge-off"], st.marlon ? ["Linked to Marlon", "con-badge-team"] : null, st.ownerOff ? ["Link off", ""] : null] });
+  badges: [[st.paid ? "Paid" : "Unpaid", st.paid ? "con-badge-pro" : "con-badge-off"], st.marlon ? ["Linked to Marlon", "con-badge-team"] : null, st.chain ? [st.chain.name, "con-badge-power"] : null, st.ownerOff ? ["Link off", ""] : null] });
+const chainRow = (c) => row({ name: c.name, id: c.id, kind: "power", href: `#power/${c.id}`, off: c.off,
+  sub: `Power Dashboard · ${c.stores.length} store${c.stores.length === 1 ? "" : "s"} · ${c.phones.filter((x) => !x.off).length} of ${c.places} phones`, badges: [["Power", "con-badge-power"], c.off ? ["Off", ""] : null] });
 
 /** One tab: what it's for, a "new" button, the search, and the list (filtered as you type). */
 function panel(tab, buyers) {
@@ -854,6 +856,7 @@ function panel(tab, buyers) {
   const count = el("p", { class: "con-note con-count", "aria-live": "polite" });
   const search = el("input", { type: "search", class: "con-search", id: `con-search-${tab.id}`, placeholder: "Search by name", autocomplete: "off", enterkeyhint: "search", "aria-label": `Search ${tab.label}`, value: searches[tab.id] || "" });
   const NEW = { invoicing: "+ New customer", pay: "+ New Pay store", inventory: "+ New Inventory store", rentals: "+ New rental company" }[tab.id];
+  const powerList = el("div", { class: "con-power-box" });
   let items = null; // the rows' data (Pay and Inventory arrive a moment later)
   const fill = () => {
     if (items === null) { list.replaceChildren(el("li", { class: "con-note" }, "Loading…")); count.textContent = ""; return; }
@@ -872,15 +875,20 @@ function panel(tab, buyers) {
     invoicing: `Every customer using Marlon invoicing (Deliveries). Money collected: ${money(buyers.totalCents)}.`,
     pro: `Companies with Marlon Pro on. ${money(buyers.proMonthlyCents || 0)} a month after discounts. To switch Pro on, open the customer from Marlon invoicing (or Rentals) and use its Marlon Pro switch.`,
     pay: "Stores using Marlon Pay, the signed cash-payout book.",
-    inventory: "Marlon Inventory stores (US$149 each, one-time). Link one to its Marlon company inside the store's file.",
+    inventory: "Marlon Inventory stores (US$149 each, one-time). Link one to its Marlon company inside the store's file. A Power Dashboard gives the boss of a store chain all his stores on one link.",
     rentals: "Rental companies. Each gets three links together: the owner dashboard, one staff link and its booking link.",
   }[tab.id];
   const box = el("section", { class: "con-panel", id: `con-panel-${tab.id}`, "data-tab": tab.id, role: "tabpanel", "aria-label": tab.label },
     el("p", { class: "con-note con-panel-lead" }, head),
     NEW ? el("a", { class: "btn btn-primary btn-block con-new-btn", href: `#new/${tab.id}`, onclick: () => { returnTo = `#tab/${tab.id}`; } }, NEW) : null,
+    tab.id === "inventory" ? el("a", { class: "btn btn-block con-new-btn con-new-power", id: "con-new-power", href: "#new/power", onclick: () => { returnTo = "#tab/inventory"; } }, "+ New Power Dashboard") : null,
+    tab.id === "inventory" ? powerList : null,
     tab.id === "pro" ? tiersCard(buyers.teamTiers) : null,
     el("div", { class: "con-search-row" }, search), count, list);
   box.set = set;
+  box.setChains = (chains) => {
+    powerList.replaceChildren(...(chains?.length ? [el("h3", { class: "con-sub-h" }, "Power Dashboards (store chains)"), el("ul", { class: "con-list con-power-list", "data-list": "power" }, chains.map(chainRow)), el("h3", { class: "con-sub-h" }, "Stores")] : []));
+  };
   return box;
 }
 
@@ -895,8 +903,8 @@ async function inv(action, body = {}) {
   return r.ok && r.data.connected !== false ? r.data : { error: r.data.error || "That didn't work." };
 }
 async function loadInv() {
-  const r = await inv("stores");
-  invData = r.error ? { error: r.error, stores: [] } : r;
+  const [r, c] = await Promise.all([inv("stores"), inv("chains")]);
+  invData = r.error ? { error: r.error, stores: [], chains: [] } : { ...r, chains: c.error ? [] : c.chains };
   return invData;
 }
 
@@ -905,6 +913,7 @@ function renderLayer(st, buyers, notice) {
   let m;
   if ((m = /^#pay\/([0-9a-f]{32})$/.exec(route))) return payFile(m[1], notice);
   if ((m = /^#inv\/([0-9a-f]{32})$/.exec(route))) return invFile(m[1], notice);
+  if ((m = /^#power\/([0-9a-f]{32})$/.exec(route))) return powerFile(m[1], notice);
   if ((m = /^#new\/([a-z]+)$/.exec(route))) return newScreen(m[1], buyers, notice);
   if (route === "#more") return moreScreen(st, buyers);
   charts.clear();
@@ -936,7 +945,7 @@ function renderLayer(st, buyers, notice) {
   requestAnimationFrame(() => go(current, false));
   const payPanel = panels[2], invPanel = panels[3];
   (payData ? Promise.resolve(payData) : loadPay()).then((d) => payPanel.set(d.error ? { error: d.error } : [...d.stores].sort(byName)));
-  (invData ? Promise.resolve(invData) : loadInv()).then((d) => invPanel.set(d.error ? { error: d.error } : [...d.stores].sort(byName)));
+  (invData ? Promise.resolve(invData) : loadInv()).then((d) => { invPanel.set(d.error ? { error: d.error } : [...d.stores].sort(byName)); invPanel.setChains(d.chains || []); });
 }
 
 const backLink = (label = "‹ Back") => el("a", { class: "btn btn-ghost ed-back con-file-back", href: returnTo || `#tab/${tabNow()}` }, label);
@@ -1114,6 +1123,17 @@ async function invFile(id, notice, flash = "") {
         if (!confirm("Make a new link? The old link stops working at once; send the new one to the store.")) return;
         if (await setStore({ newOwner: true })) again("New link made. Copy it and send it to the store.");
       } }, "New owner link"))),
+    el("section", { class: "card con-card inv-power-card", "aria-labelledby": "inv-h-power" }, el("h2", { id: "inv-h-power" }, "Power Dashboard"),
+      st.chain ? el("p", { class: "con-note" }, "Part of ", el("a", { href: `#power/${st.chain.id}` }, st.chain.name), "'s Power Dashboard.")
+        : (d.chains || []).length ? el("div", { class: "con-actions" }, ...(() => {
+          const ps = el("select", { id: "inv-power-chain", "aria-label": "Power Dashboard" }, el("option", { value: "" }, "Attach to a Power Dashboard…"), d.chains.map((c) => el("option", { value: c.id }, c.name)));
+          return [ps, el("button", { type: "button", class: "btn btn-small", id: "inv-power-go", onclick: async () => {
+            if (!ps.value) { alert("Choose the Power Dashboard."); return; }
+            const r = await inv("chain-store", { chain: ps.value, store: st.id, attach: true });
+            if (r.error) { alert(r.error); return; }
+            again(`Attached to ${r.chain.name}'s Power Dashboard.`);
+          } }, "Attach")];
+        })()) : el("p", { class: "con-note" }, "Not part of a store chain. Make a Power Dashboard from the Marlon Inventory tab to give a chain's boss all his stores on one link.")),
     el("section", { class: "card con-card inv-marlon-card", "aria-labelledby": "inv-h-marlon" }, el("h2", { id: "inv-h-marlon" }, "Link Marlon invoicing"),
       el("div", { class: "con-switch-row" }, el("strong", {}, "Linked"), el("label", { class: "ed-switch" }, linkSw, el("span", { class: "ed-switch-track", "aria-hidden": "true" }), el("span", { class: "ed-switch-text" }, st.marlon ? "On" : "Off"))),
       el("p", { class: "con-note inv-marlon-state" }, st.marlon ? `Linked to ${st.marlon.name} since ${dateText(st.marlon.at)}. One product list; every Marlon invoice takes stock off here.` : "Off. Switch on to link this store to the Marlon company that owns it."),
@@ -1135,6 +1155,62 @@ async function invFile(id, notice, flash = "") {
   window.scrollTo(0, 0);
 }
 const INV_ORIGIN = "https://marlon-inventory.marlon615.workers.dev";
+
+/** A Power Dashboard's file: its link (copy, on/off, move to a new phone), its phones, and the chain's stores (attach, remove). */
+async function powerFile(id, notice, flash = "") {
+  const d = invData || await loadInv();
+  const c = (d.chains || []).find((x) => x.id === id);
+  if (!c) { show(backLink("‹ Marlon Inventory"), el("p", { class: "con-note" }, d.error || "That Power Dashboard isn't there any more.")); return; }
+  const again = async (text = "") => { await loadInv(); powerFile(id, null, text); };
+  const link = `${d.invOrigin || INV_ORIGIN}/power?k=${c.powerKey}`;
+  const set = async (change) => { const r = await inv("chain-set", { chain: c.id, ...change }); if (r.error) { alert(r.error); return null; } return r; };
+  const attachTo = async (store, attach) => { const r = await inv("chain-store", { chain: c.id, store, attach }); if (r.error) { alert(r.error); return null; } return r; };
+  const inChain = new Set(c.stores.map((s) => s.id)), others = [...(d.stores || [])].filter((s) => !inChain.has(s.id)).sort(byName);
+  const sel = el("select", { id: "power-attach-store", "aria-label": "Store to attach" }, el("option", { value: "" }, others.length ? "Choose a store to attach…" : "Every store is attached"),
+    others.map((s) => el("option", { value: s.id }, `${s.name}${s.chain ? ` (now in ${s.chain.name})` : ""}${s.paid ? "" : " · unpaid"}`)));
+  const active = c.phones.filter((p) => !p.off);
+  show(...(notice ? [notice] : []), el("div", { class: "ed-page con-file", "data-kind": "power", "data-id": c.id },
+    backLink("‹ Marlon Inventory"),
+    el("div", { class: "ed-title" }, el("h1", {}, c.name), el("span", { class: "con-badge con-badge-power" }, "Power Dashboard")),
+    el("p", { class: "con-note" }, `${c.stores.length} store${c.stores.length === 1 ? "" : "s"} · ${active.length} of ${c.places} phones in use · made ${dateText(c.created)} · last used ${c.lastActive ? dateText(c.lastActive) : "never"}`),
+    el("p", { class: `con-note inv-msg${flash ? " is-ok" : ""}`, role: "status" }, flash),
+    onOff("Power Dashboard on", !c.off, async (on) => {
+      if (!on && !confirm(`Switch off ${c.name}'s Power Dashboard? It stops on every phone at once. The store links keep working.`)) return false;
+      const ok = Boolean(await set({ off: !on })); if (ok) again(on ? "Switched on." : "Switched off."); return ok;
+    }, { id: "power-on", cls: "con-file-switch" }),
+    el("section", { class: "card con-card", "aria-labelledby": "power-h-link" }, el("h2", { id: "power-h-link" }, "Power Dashboard link"),
+      el("p", { class: "con-note" }, c.off ? "Switched off: it doesn't open until it's on again." : `Send it to the boss. It opens on up to ${c.places} phones (on iPhone, Safari and the Home Screen icon count as two).`),
+      linkBox(link),
+      el("h3", { class: "con-sub-h" }, `Phones (${active.length} of ${c.places})`),
+      active.length ? el("ul", { class: "con-phones power-phones" }, active.map((p) => el("li", {}, el("strong", {}, p.label ? p.label.replace(/^Mozilla\/5\.0 \(([^;)]+).*/, "$1") : "Phone"), el("small", { class: "con-note" }, ` · first opened ${dateText(p.firstAt)} · last used ${dateText(p.lastAt)}`))))
+        : el("p", { class: "con-note" }, "Not opened on a phone yet."),
+      el("div", { class: "con-actions" },
+        el("button", { type: "button", class: "btn btn-small power-move", id: "power-move", onclick: async () => {
+          if (!confirm("Move the Power Dashboard to a new phone? It stops on the phones using it now; the next phone that opens the same link takes its place.")) return;
+          if (await set({ move: true })) again("Done. The same link now opens on the boss's new phone (up to 2).");
+        } }, "Move to a new phone"),
+        el("button", { type: "button", class: "btn btn-small btn-ghost power-newkey", onclick: async () => {
+          if (!confirm("Make a new link? The old link stops at once on every phone; send the new one to the boss.")) return;
+          if (await set({ newKey: true })) again("New link made. Copy it and send it to the boss.");
+        } }, "New link"))),
+    el("section", { class: "card con-card", "aria-labelledby": "power-h-stores" }, el("h2", { id: "power-h-stores" }, "Stores in this chain"),
+      el("p", { class: "con-note" }, "Each store attached here shows on the boss's dashboard straight away. The store's own manager link keeps working."),
+      c.stores.length ? el("ul", { class: "con-list power-stores" }, c.stores.map((s) => el("li", { class: "power-store" },
+        el("span", { class: "con-row-main" }, el("strong", { class: "con-row-name" }, s.name), el("small", { class: "con-row-sub" }, [s.paid ? "Paid" : "Unpaid", s.ownerOff ? "manager link off" : "manager link on"].join(" · "))),
+        el("button", { type: "button", class: "btn btn-small btn-ghost power-detach", "data-store": s.id, onclick: async () => {
+          if (!confirm(`Take ${s.name} off ${c.name}'s Power Dashboard? Nothing in the store is deleted.`)) return;
+          if (await attachTo(s.id, false)) again(`${s.name} taken off.`);
+        } }, "Remove"))))
+        : el("p", { class: "con-note" }, "No stores attached yet."),
+      el("div", { class: "con-actions power-attach" }, sel, el("button", { type: "button", class: "btn btn-primary btn-small", id: "power-attach", onclick: async (e) => {
+        if (!sel.value) { alert("Choose the store first."); return; }
+        e.currentTarget.disabled = true;
+        const r = await attachTo(sel.value, true);
+        if (r) again(`${(d.stores || []).find((s) => s.id === sel.value)?.name || "Store"} attached${r.movedFrom ? ` (moved from ${r.movedFrom})` : ""}. It shows on the dashboard now.`);
+        else e.currentTarget.disabled = false;
+      } }, "Attach")))));
+  window.scrollTo(0, 0);
+}
 
 /** "+ New …" from a tab: the form, then the new links right there. */
 function newScreen(tab, buyers, notice) {
@@ -1176,6 +1252,23 @@ function newScreen(tab, buyers, notice) {
       el("label", { class: "con-field" }, el("span", {}, "Their phone ", el("small", {}, "(optional, with country code)")), phone),
       el("label", { class: "con-field" }, el("span", {}, "Their email ", el("small", {}, "(optional)")), email),
       err, go)));
+    return;
+  }
+  if (tab === "power") {
+    const name = el("input", { type: "text", id: "power-new-name", maxlength: "80", autocomplete: "off", autocapitalize: "words", placeholder: "e.g. S and S Phone Stores" });
+    const err = el("p", { class: "con-error", role: "alert", hidden: true });
+    show(el("div", { class: "ed-page con-file" }, backLink("‹ Marlon Inventory"), el("div", { class: "ed-title" }, el("h1", {}, "New Power Dashboard")),
+      el("form", { class: "card con-card", novalidate: true, onsubmit: async (e) => {
+        e.preventDefault(); err.hidden = true;
+        const x = await inv("chain-create", { name: name.value });
+        if (x.error) { err.textContent = x.error; err.hidden = false; return; }
+        await loadInv();
+        returnTo = "#tab/inventory"; history.replaceState(null, "", `#power/${x.chain.id}`);
+        powerFile(x.chain.id, null, `Made the Power Dashboard for ${x.chain.name}. Now attach the chain's stores below, then send the boss the link.`);
+      } },
+      el("label", { class: "con-field" }, "Chain name", name),
+      el("p", { class: "con-note" }, "One link for the boss of a store chain: every store's stock, prices, sales, low stock, activity and reports, with full control. It opens on up to 2 phones. Next you attach the chain's Inventory stores."),
+      err, el("button", { type: "submit", class: "btn btn-primary btn-block", id: "power-create" }, "Create"))));
     return;
   }
   if (tab === "pay" || tab === "inventory") {

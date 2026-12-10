@@ -73,7 +73,7 @@ export function fromLightspeed(b) {
 export function fromMarlon(b) {
   const id = s(b?.id, 80);
   if (!id) return null;
-  return { ext: `invoice:${id}`, type: "sale", ref: `Marlon invoice No. ${s(b.number, 20) || "?"}`, at: iso(b.at), location: "",
+  return { ext: `invoice:${id}`, type: "sale", ref: `Marlon invoice No. ${s(b.number, 20) || "?"}`, at: iso(b.at), location: "", by: s(b.by, 60),
     lines: b.deleted ? [] : keep((b.lines || []).slice(0, 500).map((l) => ({ name: l.name, key: l.productId ? `marlon:${l.productId}` : "", qty: l.qty, priceCents: l.price != null ? cents(l.price) : null }))) };
 }
 

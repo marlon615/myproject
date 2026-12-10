@@ -116,6 +116,7 @@ async function qrText(page) {
     await page.waitForTimeout(900);
     check(/Saved on this phone/.test(await page.textContent("#save-status")), "autosaved on the phone");
     await page.reload(); await page.waitForFunction(() => window.__appReady === true); await page.addScriptTag({ path: require.resolve("jsqr/dist/jsQR.js") });
+    await page.waitForFunction(() => document.querySelector("#store")?.value === "Hill Top Grocery" && document.querySelector("#grand-amount")?.textContent === "$4,701.00", null, { timeout: 5000 }).catch(() => {}); // (the saved invoice draws a moment after the app is ready)
     check(await page.inputValue("#store") === "Hill Top Grocery" && await page.textContent("#grand-amount") === "$4,701.00" && await page.textContent("#invoice-no") === "No. 0001", "everything survives a reload", await page.textContent("#grand-amount"));
     check(await page.locator(".prod-row").count() === BUSINESS.products.length + 1, "added product stays in the list");
     check(await page.textContent(".masthead-name") === BUSINESS.name && await page.locator("#setup").isHidden(), "the business's name stays at the top and setup doesn't come back");
@@ -135,6 +136,7 @@ async function qrText(page) {
     await page.waitForTimeout(700);
     check(/^Signed ✓/.test(await page.textContent("#sign-status")) && await page.locator("#signed-badge").isVisible(), "customer signature captured");
     await page.reload(); await page.waitForFunction(() => window.__appReady === true); await page.addScriptTag({ path: require.resolve("jsqr/dist/jsQR.js") });
+    await page.waitForFunction(() => /^Signed ✓/.test(document.querySelector("#sign-status")?.textContent || ""), null, { timeout: 5000 }).catch(() => {});
     check(/^Signed ✓/.test(await page.textContent("#sign-status")), "signature survives a reload");
     await row(page, "Scallion").locator(".prod-check").click();
     await page.waitForSelector("dialog.sheet[open]");
@@ -255,6 +257,7 @@ async function qrText(page) {
     await ctx.setOffline(true);
     await page.reload();
     await page.waitForFunction(() => window.__appReady === true, null, { timeout: 8000 });
+    await page.waitForFunction((n) => document.querySelector("#store")?.value === "Hill Top Grocery" && document.querySelector(".masthead-name")?.textContent === n, BUSINESS.name, { timeout: 5000 }).catch(() => {});
     check(await page.inputValue("#store") === "Hill Top Grocery" && await page.textContent(".masthead-name") === BUSINESS.name, "app opens and works with no internet (business name still at the top)");
     await v.goto(url);
     await v.waitForSelector(".sheet .seller", { timeout: 8000 });

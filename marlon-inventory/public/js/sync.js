@@ -1,11 +1,13 @@
-/** Sends this phone's changes and brings back the store's: on open, every 15 s, when the signal returns, after each change. */
+/** Sends this phone's changes and brings back the store's: on open, every 10 s, when the signal returns, after each change. */
 import { applySync, meta, pendingOps } from "./db.js";
 
 let running = null, listener = () => {};
 export const onSync = (fn) => { listener = fn; };
+let extra = {}; // the boss opening a store from the Power Dashboard: { store, dev } go with every call
+export const setAuthExtra = (x) => { extra = x || {}; };
 export async function api(path, body = {}) {
   const key = await meta.get("key");
-  const r = await fetch(path, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ key, ...body }) });
+  const r = await fetch(path, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ key, ...extra, ...body }) });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(d.error || "That didn't work. Check the internet and try again."), { reason: d.reason });
   return d;
@@ -36,7 +38,7 @@ export function syncNow() {
 export function startSync() {
   const kick = () => { if (document.visibilityState !== "hidden") syncNow(); };
   kick();
-  setInterval(kick, 15000);
+  setInterval(kick, 10000); // (a change made on the Power Dashboard or another phone shows within about 10 seconds)
   window.addEventListener("online", kick);
   window.addEventListener("offline", () => listener(-1));
   document.addEventListener("visibilitychange", kick);

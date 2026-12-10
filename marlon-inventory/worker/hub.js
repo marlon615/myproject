@@ -14,6 +14,8 @@ const now = () => new Date().toISOString();
 const J = (v, d) => { try { return JSON.parse(v); } catch { return d; } };
 const SALE_SOURCES = ["api", "shopify", "square", "lightspeed", "loyverse", "clover", "marlon", "file"];
 export const norm = (v) => String(v || "").trim().toLowerCase().replace(/\s+/g, " ");
+export const POWER_PLACES = 2; // phones per Power Dashboard (on iPhone, Safari and the Home Screen icon count as two, like boss links)
+const PROVIDERS = { api: "Checkout (API)", shopify: "Shopify POS", square: "Square", lightspeed: "Lightspeed", loyverse: "Loyverse", clover: "Clover", marlon: "Invoicing link", file: "Sales file" };
 
 export class InvHub extends DurableObject {
   constructor(ctx, env) {
@@ -49,7 +51,18 @@ export class InvHub extends DurableObject {
     q(`CREATE TABLE IF NOT EXISTS unmatched (store TEXT, akey TEXT, source TEXT, label TEXT NOT NULL, loc TEXT NOT NULL, qty REAL NOT NULL, last_at TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (store, akey, source, loc))`);
     q(`CREATE TABLE IF NOT EXISTS ops_seen (store TEXT, id TEXT, PRIMARY KEY (store, id))`);
     q(`CREATE TABLE IF NOT EXISTS hooklog (store TEXT, n INTEGER, at TEXT, source TEXT, result TEXT, PRIMARY KEY (store, n))`);
+    // Who made each stock change: "boss" (Power Dashboard), "manager" (the store's own link), "console", "invoicing:<name>", or a checkout.
+    try { q("ALTER TABLE mv ADD COLUMN who TEXT NOT NULL DEFAULT ''"); } catch { /* there */ }
+    q(`CREATE TABLE IF NOT EXISTS price_log (n INTEGER PRIMARY KEY AUTOINCREMENT, store TEXT NOT NULL, item TEXT NOT NULL, field TEXT NOT NULL, old INTEGER, new INTEGER, at TEXT NOT NULL, who TEXT NOT NULL DEFAULT '')`);
+    q("CREATE INDEX IF NOT EXISTS price_log_at ON price_log (store, at)");
+    // Power Dashboards: one link for the boss of a store chain (made only in the Maker's Console), locked to POWER_PLACES phones.
+    q(`CREATE TABLE IF NOT EXISTS chains (id TEXT PRIMARY KEY, name TEXT NOT NULL, power_key TEXT NOT NULL UNIQUE, off INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, last_at TEXT)`);
+    q(`CREATE TABLE IF NOT EXISTS chain_stores (chain TEXT NOT NULL, store TEXT NOT NULL UNIQUE, added TEXT NOT NULL, PRIMARY KEY (chain, store))`);
+    q(`CREATE TABLE IF NOT EXISTS chain_devices (chain TEXT NOT NULL, device TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', first_at TEXT NOT NULL, last_at TEXT NOT NULL, off INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (chain, device))`);
+    q("CREATE INDEX IF NOT EXISTS mv_at2 ON mv (at)");
   }
+  /** Who the current change is from (set for one request; these methods never wait, so requests can't interleave). */
+  #who = "";
 
   // ── Basics ───────────────────────────────────────────────────────────────────────────────────────────────────
   #one(sql, ...a) { return this.sql.exec(sql, ...a).toArray()[0] || null; }
@@ -71,14 +84,44 @@ export class InvHub extends DurableObject {
     this.sql.exec("UPDATE stores SET v2 = 1, api_key = COALESCE(api_key, ?), settings = ? WHERE id = ?", randomHex(16), JSON.stringify({ ...this.#settings(s), salesLoc: loc }), s.id);
     return this.#store(s.id);
   }
-  #auth(key) {
+  /** The store's own link (the manager), or the chain boss's Power Dashboard opening one of its stores (via { store, dev }). */
+  #auth(key, via = null) {
+    if (via?.store) {
+      const p = this.#power(key, via.dev, via.label);
+      if (p.error) return p;
+      if (!this.#one("SELECT 1 AS x FROM chain_stores WHERE chain = ? AND store = ?", p.chain.id, via.store)) return { error: "notinchain" };
+      let s = this.#store(via.store);
+      if (!s) return { error: "notinchain" };
+      if (!s.paid) return { error: "unpaid" };
+      this.#who = "boss";
+      return { store: this.#ensure(s), boss: true };
+    }
     let s = this.#one("SELECT * FROM stores WHERE owner_key = ?", key);
     if (!s) return { error: "unknown" };
     if (s.owner_off) return { error: "off" };
     if (!s.paid) return { error: "unpaid" };
     s = this.#ensure(s);
     this.sql.exec("UPDATE stores SET last_at = ? WHERE id = ?", now(), s.id);
+    this.#who = "manager";
     return { store: s };
+  }
+  /** A Power Dashboard link on a phone: the first POWER_PLACES phones take its places; a moved or switched-off link stops. */
+  #power(key, dev, label = "") {
+    const c = this.#one("SELECT * FROM chains WHERE power_key = ?", key);
+    if (!c) return { error: "unknown" };
+    if (c.off) return { error: "off" };
+    if (!dev) return { error: "device" };
+    const t = now(), d = this.#one("SELECT * FROM chain_devices WHERE chain = ? AND device = ?", c.id, dev);
+    if (d) {
+      if (d.off) return { error: "moved" };
+      this.sql.exec("UPDATE chain_devices SET last_at = ? WHERE chain = ? AND device = ?", t, c.id, dev);
+    } else {
+      if (this.#one("SELECT COUNT(*) AS n FROM chain_devices WHERE chain = ? AND off = 0", c.id).n >= POWER_PLACES) return { error: "full" };
+      this.sql.exec("INSERT INTO chain_devices (chain, device, label, first_at, last_at) VALUES (?, ?, ?, ?, ?)", c.id, dev, String(label || "").slice(0, 80), t, t);
+    }
+    this.sql.exec("UPDATE chains SET last_at = ? WHERE id = ?", t, c.id);
+    this.#who = "boss";
+    return { chain: c };
   }
   #byApiKey(apiKey) {
     let s = this.#one("SELECT * FROM stores WHERE api_key = ?", apiKey);
@@ -92,19 +135,19 @@ export class InvHub extends DurableObject {
   #move(store, item, loc, delta, source, ref, { at = now(), price = null } = {}) {
     if (!delta) return;
     const it = this.#item(store, item);
-    this.sql.exec("INSERT INTO mv (store, item, loc, delta, source, ref, at, cost, price) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", store, item, loc, delta, source, String(ref).slice(0, 160), at, it?.cost ?? null, price ?? it?.price ?? null);
+    this.sql.exec("INSERT INTO mv (store, item, loc, delta, source, ref, at, cost, price, who) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", store, item, loc, delta, source, String(ref).slice(0, 160), at, it?.cost ?? null, price ?? it?.price ?? null, this.#who || "");
     this.sql.exec(`INSERT INTO stock (store, item, loc, qty, seq) VALUES (?, ?, ?, ?, ?) ON CONFLICT(store, item, loc) DO UPDATE SET qty = qty + excluded.qty, seq = excluded.seq`,
       store, item, loc, delta, this.#seq(store));
   }
   #qty(store, item, loc) { return this.#one("SELECT qty FROM stock WHERE store = ? AND item = ? AND loc = ?", store, item, loc)?.qty || 0; }
 
   // ── Opening and syncing the owner's phone ─────────────────────────────────────────────────────────────────────
-  open(key) {
-    const a = this.#auth(key);
-    return a.error ? { ok: false, reason: a.error } : { ok: true, store: { name: a.store.name } };
+  open(key, via = null) {
+    const a = this.#auth(key, via);
+    return a.error ? { ok: false, reason: a.error } : { ok: true, store: { name: a.store.name }, boss: Boolean(a.boss) };
   }
-  sync(key, ops, cursor) {
-    const a = this.#auth(key);
+  sync(key, ops, cursor, via = null) {
+    const a = this.#auth(key, via);
     if (a.error) return { error: a.error };
     const store = a.store.id, done = [], failed = [];
     for (const op of ops) {
@@ -138,6 +181,7 @@ export class InvHub extends DurableObject {
         if (!cur && !d.name) return { error: "no name" };
         const v = { name: d.name ?? cur?.name, sku: d.sku ?? cur?.sku ?? "", barcode: d.barcode ?? cur?.barcode ?? "", cost: d.cost !== undefined ? d.cost : cur?.cost ?? null,
           price: d.price !== undefined ? d.price : cur?.price ?? null, low: d.low !== undefined ? d.low : cur?.low ?? null, supplier: d.supplier ?? cur?.supplier ?? "", archived: d.archived !== undefined ? (d.archived ? 1 : 0) : cur?.archived ?? 0 };
+        if (cur) for (const f of ["price", "cost"]) if ((cur[f] ?? null) !== (v[f] ?? null)) this.#priceLog(store, d.id, f, cur[f] ?? null, v[f] ?? null, at);
         if (v.barcode) for (const o of this.#all("SELECT id FROM items WHERE store = ? AND barcode = ? AND id != ?", store, v.barcode, d.id)) // a barcode belongs to one item
           this.sql.exec("UPDATE items SET barcode = '', seq = ? WHERE store = ? AND id = ?", this.#seq(store), store, o.id);
         this.sql.exec(`INSERT INTO items (store, id, name, sku, barcode, cost, price, low, supplier, archived, updated, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -267,6 +311,12 @@ export class InvHub extends DurableObject {
   /** A sale (or refund) from a checkout. The same sale id sent again only applies what changed since. */
   #applySale(store, source, sale, locHint = "") {
     if (sale.skip) return { ok: true, skipped: true };
+    const keepWho = this.#who;
+    if (source === "marlon") this.#who = `invoicing:${String(sale.by || "").slice(0, 60)}`;
+    else if (source !== "file") this.#who = source;
+    try { return this.#applySaleNow(store, source, sale, locHint); } finally { this.#who = keepWho; }
+  }
+  #applySaleNow(store, source, sale, locHint) {
     const s = this.#store(store), st = this.#settings(s), locs = this.#locs(store);
     const prev = this.#one("SELECT * FROM sales WHERE store = ? AND source = ? AND ext = ?", store, source, sale.ext);
     const loc = prev?.loc || locs.find((l) => l.id === locHint || l.id === sale.location || norm(l.name) === norm(sale.location))?.id || st.salesLoc || locs[0]?.id;
@@ -333,6 +383,7 @@ export class InvHub extends DurableObject {
     if (!s) return { error: "notlinked" };
     const cur = p.id ? this.#item(s.id, p.id) : null;
     if (p.id && (!cur || cur.archived)) return { error: "unknown" };
+    if (cur && (cur.price ?? null) !== (p.priceCents ?? null)) { this.#who = "invoicing"; this.#priceLog(s.id, cur.id, "price", cur.price ?? null, p.priceCents ?? null, now()); }
     if (this.#one("SELECT id FROM items WHERE store = ? AND archived = 0 AND id != ? AND name = ? COLLATE NOCASE", s.id, p.id || "", p.name.trim())) return { error: "duplicate" };
     const id = cur?.id || "p_" + randomHex(8), barcode = p.barcode !== undefined ? p.barcode : cur?.barcode || "";
     if (barcode) for (const o of this.#all("SELECT id FROM items WHERE store = ? AND barcode = ? AND id != ?", s.id, barcode, id)) // a barcode belongs to one item
@@ -391,8 +442,8 @@ export class InvHub extends DurableObject {
   }
 
   // ── Owner-only, online: connections, history, reports ───────────────────────────────────────────────────────
-  conn(key, change) {
-    const a = this.#auth(key);
+  conn(key, change, via = null) {
+    const a = this.#auth(key, via);
     if (a.error) return { error: a.error };
     let s = a.store;
     if (change?.newApiKey) this.sql.exec("UPDATE stores SET api_key = ? WHERE id = ?", randomHex(16), s.id);
@@ -402,8 +453,8 @@ export class InvHub extends DurableObject {
     return { ok: true, apiKey: s.api_key, saved: Object.fromEntries(Object.entries(sec).filter(([, v]) => v).map(([k]) => [k, true])), cloverCode: sec.cloverCode || null,
       log: this.#all("SELECT at, source, result FROM hooklog WHERE store = ? ORDER BY n DESC LIMIT 15", s.id) };
   }
-  history(key, f = {}) {
-    const a = this.#auth(key);
+  history(key, f = {}, via = null) {
+    const a = this.#auth(key, via);
     if (a.error) return { error: a.error };
     const where = ["m.store = ?"], args = [a.store.id];
     if (f.item) { where.push("m.item = ?"); args.push(f.item); }
@@ -414,8 +465,8 @@ export class InvHub extends DurableObject {
       WHERE ${where.join(" AND ")} ORDER BY m.n DESC LIMIT 100`, ...args);
     return { ok: true, rows, more: rows.length === 100 };
   }
-  report(key, { from, to, loc, idleDays = 30 }) {
-    const a = this.#auth(key);
+  report(key, { from, to, loc, idleDays = 30 }, via = null) {
+    const a = this.#auth(key, via);
     if (a.error) return { error: a.error };
     const store = a.store.id, lf = loc ? " AND loc = ?" : "", la = loc ? [loc] : [];
     const ph = SALE_SOURCES.map(() => "?").join(",");
@@ -438,6 +489,232 @@ export class InvHub extends DurableObject {
       idle: items.filter((i) => i.onHand > 0 && (!i.lastSale || i.lastSale < idleSince)).sort((x, y) => y.valueCost - x.valueCost).map((i) => i.id) };
   }
 
+  // ── Power Dashboard: the boss of a store chain, every store in one place ─────────────────────────────────────
+  #priceLog(store, item, field, old, nu, at = now()) {
+    this.sql.exec("INSERT INTO price_log (store, item, field, old, new, at, who) VALUES (?, ?, ?, ?, ?, ?, ?)", store, item, field, old, nu, at, this.#who || "");
+  }
+  #chainStores(chainId) {
+    return this.#all("SELECT s.* FROM chain_stores c JOIN stores s ON s.id = c.store WHERE c.chain = ? ORDER BY s.name COLLATE NOCASE", chainId).map((s) => this.#ensure(s));
+  }
+  #inChain(chainId, storeId) { return this.#chainStores(chainId).find((s) => s.id === storeId) || null; }
+  /** Who a change came from, in words. */
+  static whoText(who, source) {
+    const w = String(who || "");
+    if (w === "boss") return "Boss (Power Dashboard)";
+    if (w === "manager") return "Manager link";
+    if (w === "console") return "Maker's Console";
+    if (w.startsWith("invoicing")) { const n = w.slice(10); return n ? `Invoicing link · ${n}` : "Invoicing link"; }
+    if (PROVIDERS[w]) return PROVIDERS[w];
+    if (source === "import") return "Maker's Console";
+    if (SALE_SOURCES.includes(source)) return source === "file" ? "Sales file (manager link)" : PROVIDERS[source];
+    return "Manager link";
+  }
+  /** The stock and money numbers of one store. `since`: { today, week, month } (ISO, the phone's own midnight, Monday, 1st). */
+  #storeTotals(s, since) {
+    const locs = this.#locs(s.id), ph = SALE_SOURCES.map(() => "?").join(",");
+    const v = this.#one(`SELECT COALESCE(SUM(st.qty), 0) AS units, COALESCE(SUM(MAX(st.qty, 0) * COALESCE(i.cost, 0)), 0) AS cost, COALESCE(SUM(MAX(st.qty, 0) * COALESCE(i.price, 0)), 0) AS retail,
+      COUNT(DISTINCT CASE WHEN st.qty > 0 AND i.cost IS NULL THEN i.id END) AS nocost
+      FROM stock st JOIN items i ON i.store = st.store AND i.id = st.item JOIN locations l ON l.store = st.store AND l.id = st.loc
+      WHERE st.store = ? AND i.archived = 0 AND l.archived = 0`, s.id);
+    const sales = (from) => this.#one(`SELECT COALESCE(SUM(-delta * COALESCE(price, 0)), 0) AS money, COALESCE(-SUM(delta), 0) AS units FROM mv WHERE store = ? AND source IN (${ph}) AND at >= ?`, s.id, ...SALE_SOURCES, from);
+    const t = sales(since.today), w = sales(since.week), m = sales(since.month);
+    const items = this.#one("SELECT COUNT(*) AS n FROM items WHERE store = ? AND archived = 0", s.id).n;
+    return { units: v.units, valueCost: Math.round(v.cost), valueRetail: Math.round(v.retail), noCost: v.nocost, items, locations: locs.length,
+      salesToday: Math.round(t.money), salesWeek: Math.round(w.money), salesMonth: Math.round(m.money), unitsToday: t.units, unitsWeek: w.units, unitsMonth: m.units };
+  }
+  /** Every item at or below its low-stock level, in each of the store's locations. */
+  #lowOf(s) {
+    const locs = this.#locs(s.id), q = new Map(this.#all("SELECT item, loc, qty FROM stock WHERE store = ?", s.id).map((r) => [`${r.item}|${r.loc}`, r.qty]));
+    const sup = new Map(this.#all("SELECT id, name FROM suppliers WHERE store = ?", s.id).map((r) => [r.id, r.name]));
+    const out = [];
+    for (const i of this.#all("SELECT id, name, low, supplier, cost FROM items WHERE store = ? AND archived = 0 AND low IS NOT NULL ORDER BY name COLLATE NOCASE", s.id))
+      for (const l of locs) { const qty = q.get(`${i.id}|${l.id}`) || 0; if (qty <= i.low) out.push({ store: s.id, storeName: s.name, item: i.id, name: i.name, qty, low: i.low, loc: l.id, locName: locs.length > 1 ? l.name : "", supplier: sup.get(i.supplier) || "" }); }
+    return out;
+  }
+  powerOverview(key, dev, label, since) {
+    const p = this.#power(key, dev, label);
+    if (p.error) return { error: p.error };
+    const stores = this.#chainStores(p.chain.id);
+    let version = 0, low = [];
+    const list = stores.map((s) => {
+      version += s.seq;
+      const lw = this.#lowOf(s); low = low.concat(lw);
+      return { id: s.id, name: s.name, paid: Boolean(s.paid), managerOff: Boolean(s.owner_off), lastActive: s.last_at, marlon: s.marlon_name || null, low: lw.length, ...this.#storeTotals(s, since) };
+    });
+    const sum = (k) => list.reduce((t, s) => t + (s[k] || 0), 0);
+    const totals = Object.fromEntries(["units", "valueCost", "valueRetail", "salesToday", "salesWeek", "salesMonth", "unitsToday", "unitsWeek", "unitsMonth", "low", "items", "noCost"].map((k) => [k, sum(k)]));
+    return { ok: true, chain: { name: p.chain.name }, stores: list, totals, low: low.slice(0, 3000), version: `${version}:${stores.length}:${this.#one("SELECT COALESCE(MAX(n), 0) AS n FROM price_log").n}` };
+  }
+  /** One store's items, for moving stock and changing prices (count at its main location). */
+  powerItems(key, dev, storeId) {
+    const p = this.#power(key, dev);
+    if (p.error) return { error: p.error };
+    const s = this.#inChain(p.chain.id, storeId);
+    if (!s) return { error: "notinchain" };
+    const loc = this.#salesLoc(s), q = new Map(this.#all("SELECT item, qty FROM stock WHERE store = ? AND loc = ?", s.id, loc).map((r) => [r.item, r.qty]));
+    const items = this.#all("SELECT id, name, sku, barcode, cost, price, low FROM items WHERE store = ? AND archived = 0 ORDER BY name COLLATE NOCASE", s.id).map((i) => ({ ...i, qty: q.get(i.id) || 0 }));
+    return { ok: true, store: { id: s.id, name: s.name, location: this.#locs(s.id).find((l) => l.id === loc)?.name || "" }, items };
+  }
+  /** The same product in another store: the same barcode, else the same name (any case or spacing). */
+  #twin(storeId, it) {
+    if (it.barcode) { const r = this.#one("SELECT * FROM items WHERE store = ? AND barcode = ? AND archived = 0", storeId, it.barcode); if (r) return r; }
+    return this.#one("SELECT * FROM items WHERE store = ? AND archived = 0 AND name = ? COLLATE NOCASE", storeId, String(it.name).trim())
+      || this.#all("SELECT * FROM items WHERE store = ? AND archived = 0", storeId).find((r) => norm(r.name) === norm(it.name)) || null;
+  }
+  /** Moves stock from one store to another (main locations): both counts change at once. Applied once per id. */
+  powerMove(key, dev, m) {
+    const p = this.#power(key, dev);
+    if (p.error) return { error: p.error };
+    const seen = `chain:${p.chain.id}`;
+    if (this.#one("SELECT 1 AS x FROM ops_seen WHERE store = ? AND id = ?", seen, m.id)) return { ok: true, again: true };
+    const from = this.#inChain(p.chain.id, m.from), to = this.#inChain(p.chain.id, m.to);
+    if (!from || !to) return { error: "notinchain" };
+    if (from.id === to.id) return { fail: "Choose two different stores." };
+    const it = this.#item(from.id, m.item);
+    if (!it || it.archived) return { fail: "That item isn't in the store any more." };
+    const sl = this.#salesLoc(from), dl = this.#salesLoc(to), have = this.#qty(from.id, it.id, sl);
+    if (m.qty > have) return { fail: `${from.name} has only ${have} of ${it.name}.` };
+    let tw = this.#twin(to.id, it), made = false;
+    if (!tw) {
+      const id = "p_" + randomHex(8), bc = it.barcode && !this.#one("SELECT 1 AS x FROM items WHERE store = ? AND barcode = ?", to.id, it.barcode) ? it.barcode : "";
+      this.sql.exec("INSERT INTO items (store, id, name, sku, barcode, cost, price, low, unit, updated, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        to.id, id, it.name, it.sku || "", bc, it.cost, it.price, it.low, it.unit || "each", now(), this.#seq(to.id));
+      tw = this.#item(to.id, id); made = true;
+    }
+    const at = now();
+    this.#move(from.id, it.id, sl, -m.qty, "transfer", `Moved to ${to.name}`, { at });
+    this.#move(to.id, tw.id, dl, m.qty, "transfer", `Moved from ${from.name}`, { at });
+    this.sql.exec("INSERT OR IGNORE INTO ops_seen (store, id) VALUES (?, ?)", seen, m.id);
+    return { ok: true, made, from: { name: from.name, qty: this.#qty(from.id, it.id, sl) }, to: { name: to.name, qty: this.#qty(to.id, tw.id, dl) } };
+  }
+  /** A selling price for one store, or for the same product in every store of the chain. */
+  powerPrice(key, dev, c) {
+    const p = this.#power(key, dev);
+    if (p.error) return { error: p.error };
+    const home = this.#inChain(p.chain.id, c.store);
+    if (!home) return { error: "notinchain" };
+    const it = this.#item(home.id, c.item);
+    if (!it || it.archived) return { fail: "That item isn't in the store any more." };
+    const targets = c.all ? this.#chainStores(p.chain.id) : [home], updated = [], missing = [], at = now();
+    for (const s of targets) {
+      const t = s.id === home.id ? it : this.#twin(s.id, it);
+      if (!t) { missing.push(s.name); continue; }
+      if ((t.price ?? null) !== c.price) {
+        this.#priceLog(s.id, t.id, "price", t.price ?? null, c.price, at);
+        this.sql.exec("UPDATE items SET price = ?, updated = ?, seq = ? WHERE store = ? AND id = ?", c.price, at, this.#seq(s.id), s.id, t.id);
+      }
+      updated.push(s.name);
+    }
+    return { ok: true, updated, missing };
+  }
+  powerManager(key, dev, storeId, off) {
+    const p = this.#power(key, dev);
+    if (p.error) return { error: p.error };
+    if (!this.#inChain(p.chain.id, storeId)) return { error: "notinchain" };
+    this.sql.exec("UPDATE stores SET owner_off = ? WHERE id = ?", off ? 1 : 0, storeId);
+    return { ok: true, managerOff: Boolean(off) };
+  }
+  /** Every stock in, stock out, count, price change and sale in the chain (or one store), newest first, 100 at a time. */
+  powerActivity(key, dev, f = {}) {
+    const p = this.#power(key, dev);
+    if (p.error) return { error: p.error };
+    const all = this.#chainStores(p.chain.id), stores = f.store ? all.filter((s) => s.id === f.store) : all;
+    if (!stores.length) return { ok: true, rows: [], more: false };
+    const names = new Map(all.map((s) => [s.id, s.name])), sin = stores.map(() => "?").join(","), sp = SALE_SOURCES.map(() => "?").join(",");
+    const before = f.before || "9999";
+    const mvWhere = { in: ` AND delta > 0 AND source NOT IN (${sp}) AND source != 'count'`, out: ` AND delta < 0 AND source NOT IN (${sp}) AND source != 'count'`, count: " AND source = 'count'", sale: ` AND source IN (${sp})` }[f.kind] ?? "";
+    const mvArgs = ["in", "out", "sale"].includes(f.kind) ? SALE_SOURCES : [];
+    const mvq = (cmp, at, lim) => f.kind === "price" ? [] : this.#all(`SELECT m.n, m.store, m.item, i.name, m.delta, m.source, m.ref, m.at, m.price, m.who, l.name AS loc FROM mv m
+      LEFT JOIN items i ON i.store = m.store AND i.id = m.item LEFT JOIN locations l ON l.store = m.store AND l.id = m.loc
+      WHERE m.store IN (${sin}) AND m.at ${cmp} ?${mvWhere} ORDER BY m.at DESC, m.n DESC${lim ? " LIMIT 101" : ""}`, ...stores.map((s) => s.id), at, ...mvArgs);
+    const prq = (cmp, at, lim) => (f.kind && f.kind !== "price") ? [] : this.#all(`SELECT pl.n, pl.store, pl.item, i.name, pl.field, pl.old, pl.new, pl.at, pl.who FROM price_log pl
+      LEFT JOIN items i ON i.store = pl.store AND i.id = pl.item WHERE pl.store IN (${sin}) AND pl.at ${cmp} ? ORDER BY pl.at DESC, pl.n DESC${lim ? " LIMIT 101" : ""}`, ...stores.map((s) => s.id), at);
+    const toRow = (r, kind) => {
+      if (kind === "price") return { id: `p${r.n}`, kind: "price", label: r.field === "cost" ? "Cost price change" : "Price change", at: r.at, store: r.store, storeName: names.get(r.store), item: r.item, name: r.name || "(removed item)", old: r.old, new: r.new, who: InvHub.whoText(r.who, "") };
+      const sale = SALE_SOURCES.includes(r.source), k = sale ? "sale" : r.source === "count" ? "count" : r.delta > 0 ? "in" : "out";
+      const label = sale ? (r.delta < 0 ? "Sale" : "Refund / sale undone") : r.source === "count" ? "Count change" : r.source === "po" ? "Order received" : r.source === "transfer" ? (r.delta > 0 ? "Moved in" : "Moved out") : r.source === "import" ? "Import" : r.delta > 0 ? "Stock in" : "Stock out";
+      return { id: `m${r.n}`, kind: k, label, at: r.at, store: r.store, storeName: names.get(r.store), item: r.item, name: r.name || "(removed item)", qty: r.delta, ref: r.ref, loc: r.loc || "",
+        money: sale && r.price != null ? Math.round(-r.delta * r.price) : null, who: InvHub.whoText(r.who, r.source) };
+    };
+    let rows = [...mvq("<", before, true).map((r) => toRow(r, "mv")), ...prq("<", before, true).map((r) => toRow(r, "price"))].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id));
+    const more = rows.length > 100;
+    rows = rows.slice(0, 100);
+    if (more && rows.length) { // never split one moment (a count or a move writes several rows at the same time) across two pages
+      const last = rows.at(-1).at;
+      rows = rows.filter((r) => r.at !== last).concat([...mvq("=", last).map((r) => toRow(r, "mv")), ...prq("=", last).map((r) => toRow(r, "price"))]);
+    }
+    return { ok: true, rows, more, next: rows.length ? rows.at(-1).at : null };
+  }
+  /** What came in, what went out, what sold and the money, for each store (or one) between two moments. */
+  powerReport(key, dev, { from, to, store }) {
+    const p = this.#power(key, dev);
+    if (p.error) return { error: p.error };
+    const all = this.#chainStores(p.chain.id), stores = store ? all.filter((s) => s.id === store) : all;
+    if (store && !stores.length) return { error: "notinchain" };
+    const sp = SALE_SOURCES.map(() => "?").join(",");
+    const IN = { manual: "Stock in", po: "Orders received", transfer: "Moved in", import: "Imports", count: "Counts (extra found)" };
+    const OUT = { manual: "Stock out", transfer: "Moved out", count: "Counts (missing)", import: "Imports (counts lowered)", po: "Orders (corrected)" };
+    const out = stores.map((s) => {
+      const rows = this.#all(`SELECT m.item, i.name, m.source, SUM(CASE WHEN m.delta > 0 THEN m.delta ELSE 0 END) AS inq, SUM(CASE WHEN m.delta < 0 THEN -m.delta ELSE 0 END) AS outq,
+        SUM(CASE WHEN m.delta > 0 THEN m.delta * COALESCE(m.cost, 0) ELSE 0 END) AS inc, SUM(CASE WHEN m.delta < 0 THEN -m.delta * COALESCE(m.cost, 0) ELSE 0 END) AS outc,
+        SUM(-m.delta * COALESCE(m.price, 0)) AS rev, SUM(-m.delta * COALESCE(m.cost, 0)) AS cogs
+        FROM mv m LEFT JOIN items i ON i.store = m.store AND i.id = m.item WHERE m.store = ? AND m.at >= ? AND m.at < ? GROUP BY m.item, m.source`, s.id, from, to);
+      const items = new Map(), inBy = {}, outBy = {};
+      const T = { soldUnits: 0, revenue: 0, cogs: 0, inUnits: 0, inCost: 0, outUnits: 0, outCost: 0 };
+      for (const r of rows) {
+        const it = items.get(r.item) || { name: r.name || "(removed item)", sold: 0, revenue: 0, inQ: 0, outQ: 0 };
+        if (SALE_SOURCES.includes(r.source)) { const u = r.outq - r.inq; it.sold += u; it.revenue += r.rev; T.soldUnits += u; T.revenue += r.rev; T.cogs += r.cogs; }
+        else {
+          if (r.inq) { it.inQ += r.inq; T.inUnits += r.inq; T.inCost += r.inc; inBy[IN[r.source] || r.source] = (inBy[IN[r.source] || r.source] || 0) + r.inq; }
+          if (r.outq) { it.outQ += r.outq; T.outUnits += r.outq; T.outCost += r.outc; outBy[OUT[r.source] || r.source] = (outBy[OUT[r.source] || r.source] || 0) + r.outq; }
+        }
+        items.set(r.item, it);
+      }
+      const prices = this.#one("SELECT COUNT(*) AS n FROM price_log WHERE store = ? AND at >= ? AND at < ?", s.id, from, to).n;
+      const list = [...items.values()].map((i) => ({ ...i, revenue: Math.round(i.revenue) })).sort((a, b) => b.sold - a.sold || b.inQ + b.outQ - a.inQ - a.outQ || a.name.localeCompare(b.name));
+      return { id: s.id, name: s.name, soldUnits: T.soldUnits, revenue: Math.round(T.revenue), cogs: Math.round(T.cogs), profit: Math.round(T.revenue - T.cogs), inUnits: T.inUnits, inCost: Math.round(T.inCost),
+        outUnits: T.outUnits, outCost: Math.round(T.outCost), inBy, outBy, prices, items: list.slice(0, 500) };
+    });
+    const sum = (k) => out.reduce((t, s) => t + s[k], 0);
+    return { ok: true, chain: p.chain.name, from, to, stores: out, totals: Object.fromEntries(["soldUnits", "revenue", "cogs", "profit", "inUnits", "inCost", "outUnits", "outCost", "prices"].map((k) => [k, sum(k)])) };
+  }
+
+  // ── Power Dashboards in the Maker's Console ───────────────────────────────────────────────────────────────────
+  adminChains() {
+    return { chains: this.#all("SELECT * FROM chains ORDER BY name COLLATE NOCASE").map((c) => ({
+      id: c.id, name: c.name, powerKey: c.power_key, off: Boolean(c.off), created: c.created, lastActive: c.last_at, places: POWER_PLACES,
+      stores: this.#all("SELECT s.id, s.name, s.paid, s.owner_off FROM chain_stores x JOIN stores s ON s.id = x.store WHERE x.chain = ? ORDER BY s.name COLLATE NOCASE", c.id).map((s) => ({ id: s.id, name: s.name, paid: Boolean(s.paid), ownerOff: Boolean(s.owner_off) })),
+      phones: this.#all("SELECT device, label, first_at, last_at, off FROM chain_devices WHERE chain = ? ORDER BY first_at", c.id).map((d) => ({ label: d.label, firstAt: d.first_at, lastAt: d.last_at, off: Boolean(d.off) })),
+    })) };
+  }
+  adminChainCreate(name) {
+    const id = randomHex(16);
+    this.sql.exec("INSERT INTO chains (id, name, power_key, created) VALUES (?, ?, ?, ?)", id, name, randomHex(16), now());
+    return { ok: true, chain: this.adminChains().chains.find((c) => c.id === id) };
+  }
+  /** Attach a store to a chain (a store is in one chain at a time) or take it off. */
+  adminChainStore(chainId, storeId, attach) {
+    if (!this.#one("SELECT 1 AS x FROM chains WHERE id = ?", chainId)) return { error: "unknown" };
+    if (!this.#store(storeId)) return { error: "unknown store" };
+    if (attach) {
+      const was = this.#one("SELECT c.name FROM chain_stores x JOIN chains c ON c.id = x.chain WHERE x.store = ? AND x.chain != ?", storeId, chainId);
+      this.sql.exec("DELETE FROM chain_stores WHERE store = ?", storeId);
+      this.sql.exec("INSERT INTO chain_stores (chain, store, added) VALUES (?, ?, ?)", chainId, storeId, now());
+      return { ok: true, movedFrom: was?.name || null, chain: this.adminChains().chains.find((c) => c.id === chainId) };
+    }
+    this.sql.exec("DELETE FROM chain_stores WHERE chain = ? AND store = ?", chainId, storeId);
+    return { ok: true, chain: this.adminChains().chains.find((c) => c.id === chainId) };
+  }
+  /** Switch off/on, rename, or "move to a new phone" (every phone now using it stops; the next phone that opens it takes a place). */
+  adminChainSet(chainId, c) {
+    if (!this.#one("SELECT 1 AS x FROM chains WHERE id = ?", chainId)) return { error: "unknown" };
+    if (c.off !== undefined) this.sql.exec("UPDATE chains SET off = ? WHERE id = ?", c.off ? 1 : 0, chainId);
+    if (c.name) this.sql.exec("UPDATE chains SET name = ? WHERE id = ?", c.name, chainId);
+    if (c.move) this.sql.exec("UPDATE chain_devices SET off = 1 WHERE chain = ?", chainId);
+    if (c.newKey) { this.sql.exec("UPDATE chains SET power_key = ? WHERE id = ?", randomHex(16), chainId); this.sql.exec("UPDATE chain_devices SET off = 1 WHERE chain = ?", chainId); }
+    return { ok: true, chain: this.adminChains().chains.find((x) => x.id === chainId) };
+  }
+
   // ── The Maker's Console ─────────────────────────────────────────────────────────────────────────────────────
   adminStores(price) {
     const n = (sql, ...a) => this.#one(sql, ...a).n;
@@ -449,6 +726,7 @@ export class InvHub extends DurableObject {
       moves: n("SELECT COUNT(*) AS n FROM mv WHERE store = ?", s.id),
       checkout: this.#settings(s).checkout || "",
       marlon: s.marlon_buyer ? { id: s.marlon_buyer, name: s.marlon_name || "", at: s.marlon_at } : null,
+      chain: this.#one("SELECT c.id, c.name FROM chain_stores x JOIN chains c ON c.id = x.chain WHERE x.store = ?", s.id),
     })) };
   }
   adminCreate(name, price) {
@@ -484,6 +762,7 @@ export class InvHub extends DurableObject {
     s = this.#ensure(s);
     const locs = this.#locs(id), loc = locs.find((l) => norm(l.name) === norm(locName))?.id || this.#settings(s).salesLoc || locs[0].id;
     let added = 0, updated = 0, same = 0;
+    this.#who = "console";
     const byName = new Map(this.#all("SELECT id, name FROM items WHERE store = ? AND archived = 0", id).map((r) => [norm(r.name), r.id]));
     for (const it of items) {
       let pid = byName.get(norm(it.name));

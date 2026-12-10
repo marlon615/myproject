@@ -1,6 +1,6 @@
 /* Marlon Inventory offline: the app's files are kept on the phone, so it opens and works with no signal.
    /api/ always goes to the network (changes are saved in the app's own storage and sent by sync.js). */
-const VERSION = "bea709976318";
+const VERSION = "f64d9059eaa5";
 const CACHE = `marlon-inv-${VERSION}`;
 const PRECACHE = [
   "/",
@@ -27,9 +27,10 @@ self.addEventListener("activate", (e) => {
 });
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith("/console")) return;
+  // The Power Dashboard (/power) is online only (live numbers from every store): left to the network, never kept as "/".
+  if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith("/console") || url.pathname.startsWith("/power")) return;
   if (e.request.mode === "navigate") {
-    e.respondWith(fetch(e.request).then((r) => { if (r.ok) { const copy = r.clone(); caches.open(CACHE).then((c) => c.put("/", copy)); } return r; }).catch(() => caches.match("/")));
+    e.respondWith(fetch(e.request).then((r) => { if (r.ok && url.pathname === "/") { const copy = r.clone(); caches.open(CACHE).then((c) => c.put("/", copy)); } return r; }).catch(() => caches.match("/")));
     return;
   }
   e.respondWith(caches.match(e.request, { ignoreSearch: true }).then((hit) => hit || fetch(e.request)));

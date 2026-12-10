@@ -902,7 +902,8 @@ export class Stats extends DurableObject {
     const b = this.#activePhone(key, device);
     if (!b) return { error: "off" };
     if (!b.invStore) return { error: "notlinked" };
-    return this.#inv("sale", b, invoices);
+    const d = b.phones.find((x) => x.device === device), by = String((b.kind === "team" ? d?.boss_name || d?.rep_name : b.name) || d?.label || "").slice(0, 60); // who made the invoice (Power Dashboard activity)
+    return this.#inv("sale", b, (Array.isArray(invoices) ? invoices : []).map((i) => (i && typeof i === "object" ? { ...i, by } : i)));
   }
   /** For the Inventory console's company picker. */
   linkCompanies() {
@@ -2187,7 +2188,7 @@ async function api(request, env, path) {
     try { body = await readJson(request, 2_000_000); } catch { return json({ error: "bad request" }, 400); }
     if (!env.INVADMIN) return json({ connected: false, error: "Marlon Inventory isn't connected to this console yet." });
     const action = typeof body.action === "string" ? body.action : "";
-    if (!["stores", "create", "set", "import", "marlon-companies", "marlon-link"].includes(action)) return json({ error: "not found" }, 404);
+    if (!["stores", "create", "set", "import", "marlon-companies", "marlon-link", "chains", "chain-create", "chain-store", "chain-set"].includes(action)) return json({ error: "not found" }, 404);
     try {
       const r = await env.INVADMIN.run(action, body);
       return json({ connected: true, invOrigin: String(env.INV_ORIGIN || "https://marlon-inventory.marlon615.workers.dev").replace(/\/$/, ""), ...r.body }, r.status);

@@ -11,6 +11,10 @@
  * Checkouts (with the store's API key):
  *   POST /api/v1/sales  Authorization: Bearer <API key>   { id, type?, location?, at?, lines: [{ sku|barcode|name, quantity, price? }] }
  *   POST /hook/<shopify|square|lightspeed|loyverse|clover|marlon>/<API key>   each POS's own webhook
+ * Power Dashboard (the boss of a store chain; made only in the Maker's Console; locked to 2 phones):
+ *   page /power?k=<power key>; POST /api/power/<overview|items|move|price|manager|activity|report> { k, dev, … }
+ *   The boss opens a store with the store's own app at /?p=<power key>&s=<store id>: the owner API above with { key: power
+ *   key, store, dev }, so the boss can do everything the store's manager can, and each change records who made it.
  * Maker's Console: page /console, API /api/console/<action> { ck } (CONSOLE_KEY secret).
  *   POST /api/console/marlon-companies → { companies }  Marlon companies (through the MARLON service binding)
  *   POST /api/console/marlon-link { id, buyer|null }     "Link Marlon invoicing": one shared product list for that store and
@@ -67,7 +71,13 @@ const REASON = {
   unknown: "This link isn't valid. Ask for the current link.",
   off: "This link has been switched off.",
   unpaid: "Marlon Inventory isn't active for this store yet, because payment hasn't been completed. Please contact us at marlonapp.sales@gmail.com.",
+  full: "This Power Dashboard is already open on 2 phones. Ask Marlon to move it to this phone.",
+  moved: "This Power Dashboard was moved to a new phone, so it no longer opens here. Ask Marlon if this phone should have it.",
+  device: "This phone couldn't be checked. Close the page and open the link again.",
+  notinchain: "This store isn't part of your Power Dashboard any more.",
 };
+const POWER_OFF = "This Power Dashboard has been switched off. Please contact Marlon.";
+const devId = (v) => (typeof v === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(v) ? v : null);
 
 // ── Encrypted keys (the store's POS access tokens and signing secrets), AES-256-GCM with ENCRYPTION_KEY ──────────
 const KEY_OK = (env) => typeof env?.ENCRYPTION_KEY === "string" && /^[A-Za-z0-9+/]{43}=$/.test(env.ENCRYPTION_KEY);
@@ -147,17 +157,19 @@ async function ownerApi(request, env, path) {
   try { body = await readJson(request, 6_000_000); } catch { return json({ error: "That was too big or not readable." }, 400); }
   const key = hex32(body.key);
   if (!key) return json({ ok: false, reason: "unknown", error: REASON.unknown }, 403);
-  const h = hub(env), fail = (r) => json({ ok: false, reason: r, error: REASON[r] || "That didn't work." }, 403);
+  // The chain boss opening one of the stores from the Power Dashboard: the Power Dashboard link + the store + this phone.
+  const via = hex32(body.store) ? { store: body.store, dev: devId(body.dev), label: txt(body.label, 80) } : null;
+  const h = hub(env), fail = (r) => json({ ok: false, reason: r, error: (via && r === "off" ? POWER_OFF : REASON[r]) || "That didn't work." }, 403);
   let r;
-  if (path === "/api/open") r = await h.open(key);
+  if (path === "/api/open") r = await h.open(key, via);
   else if (path === "/api/sync") {
     const ops = (Array.isArray(body.ops) ? body.ops.slice(0, 300) : []).map(cleanOp);
-    r = await h.sync(key, ops.filter(Boolean), body.cursor);
+    r = await h.sync(key, ops.filter(Boolean), body.cursor, via);
     if (r.ok) for (const [i, o] of ops.entries()) if (!o && body.ops[i]?.id) r.failed.push({ id: String(body.ops[i].id).slice(0, 64), error: "not readable" });
-  } else if (path === "/api/history") r = await h.history(key, { item: oid(body.item), loc: oid(body.loc), source: txt(body.source, 20), before: Number.isInteger(body.before) ? body.before : undefined });
+  } else if (path === "/api/history") r = await h.history(key, { item: oid(body.item), loc: oid(body.loc), source: txt(body.source, 20), before: Number.isInteger(body.before) ? body.before : undefined }, via);
   else if (path === "/api/report") {
     if (!DAY.test(body.from || "") || !DAY.test(body.to || "")) return json({ error: "Choose the dates." }, 400);
-    r = await h.report(key, { from: body.from, to: body.to, loc: oid(body.loc), idleDays: n(body.idleDays, 1, 3650) || 30 });
+    r = await h.report(key, { from: body.from, to: body.to, loc: oid(body.loc), idleDays: n(body.idleDays, 1, 3650) || 30 }, via);
   } else if (path === "/api/conn") {
     const secrets = {};
     if (body.secrets && typeof body.secrets === "object") {
@@ -167,10 +179,42 @@ async function ownerApi(request, env, path) {
         secrets[k] = v ? (k === "cloverMerchant" ? v : await seal(env, v)) : "";
       }
     }
-    r = await h.conn(key, { newApiKey: Boolean(body.newApiKey), secrets: Object.keys(secrets).length ? secrets : null });
+    r = await h.conn(key, { newApiKey: Boolean(body.newApiKey), secrets: Object.keys(secrets).length ? secrets : null }, via);
   } else return json({ error: "Not found" }, 404);
   if (r.error) return fail(r.error);
   if (r.ok === false) return fail(r.reason);
+  return json(r);
+}
+
+// ── The Power Dashboard (/power?k=<power key>): the boss of a store chain ────────────────────────────────────────
+const ISO = (v) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(v) ? v : null);
+async function powerApi(request, env, action) {
+  let body;
+  try { body = await readJson(request, 200_000); } catch { return json({ error: "That was too big or not readable." }, 400); }
+  const key = hex32(body.k), dev = devId(body.dev);
+  if (!key) return json({ ok: false, reason: "unknown", error: "This link isn't valid. Ask Marlon for the current link." }, 403);
+  const h = hub(env);
+  let r;
+  if (action === "overview") {
+    const since = body.since || {}, d = (v) => ISO(v) || new Date(Date.now() - 864e5).toISOString();
+    r = await h.powerOverview(key, dev, txt(body.label, 80), { today: d(since.today), week: d(since.week), month: d(since.month) });
+  } else if (action === "items") r = await h.powerItems(key, dev, hex32(body.store));
+  else if (action === "move") {
+    const qty = n(body.qty, 0.001, 1e7), id = oid(body.id);
+    if (!qty || !id || !hex32(body.from) || !hex32(body.to) || !oid(body.item)) return json({ error: "Choose the stores, the item and how many." }, 400);
+    r = await h.powerMove(key, dev, { id, from: body.from, to: body.to, item: body.item, qty });
+  } else if (action === "price") {
+    const price = centsOrNull(body.price);
+    if (price === undefined || !hex32(body.store) || !oid(body.item)) return json({ error: "Type the price like 2500 or 2500.00." }, 400);
+    r = await h.powerPrice(key, dev, { store: body.store, item: body.item, price, all: Boolean(body.all) });
+  } else if (action === "manager") r = await h.powerManager(key, dev, hex32(body.store), Boolean(body.off));
+  else if (action === "activity") r = await h.powerActivity(key, dev, { store: hex32(body.store), kind: ["in", "out", "count", "price", "sale"].includes(body.kind) ? body.kind : "", before: ISO(body.before) });
+  else if (action === "report") {
+    if (!ISO(body.from) || !ISO(body.to)) return json({ error: "Choose the dates." }, 400);
+    r = await h.powerReport(key, dev, { from: body.from, to: body.to, store: hex32(body.store) });
+  } else return json({ error: "Not found" }, 404);
+  if (r.error) return json({ ok: false, reason: r.error, error: r.error === "off" ? POWER_OFF : REASON[r.error] || "That didn't work." }, 403);
+  if (r.fail) return json({ error: r.fail }, 400);
   return json(r);
 }
 
@@ -244,6 +288,16 @@ async function consoleAction(env, action, body) {
   const h = hub(env), id = hex32(body.id);
   if (action === "stores") return json(await h.adminStores(PRICE_USD));
   if (action === "create") { const nm = txt(body.name, 80); return nm ? json(await h.adminCreate(nm, PRICE_USD)) : json({ error: "Type the store's name." }, 400); }
+  // Power Dashboards: made only here (a chain name, then its stores attached).
+  if (action === "chains") return json({ ok: true, ...(await h.adminChains()) });
+  if (action === "chain-create") { const nm = txt(body.name, 80); return nm ? json(await h.adminChainCreate(nm)) : json({ error: "Type the chain's name." }, 400); }
+  if (action === "chain-store" || action === "chain-set") {
+    const chain = hex32(body.chain);
+    if (!chain) return json({ error: "unknown Power Dashboard" }, 400);
+    const r = action === "chain-store" ? (hex32(body.store) ? await h.adminChainStore(chain, body.store, body.attach !== false) : { error: "Choose the store." })
+      : await h.adminChainSet(chain, { off: body.off === undefined ? undefined : Boolean(body.off), move: Boolean(body.move), newKey: Boolean(body.newKey), name: body.name ? txt(body.name, 80) : "" });
+    return r.error ? json({ error: r.error === "unknown" ? "That Power Dashboard isn't there any more." : r.error }, 400) : json(r);
+  }
   if (action === "marlon-companies") {
     if (!env.MARLON) return json({ error: "Marlon isn't connected to Inventory yet." }, 503);
     return json({ ok: true, companies: (await env.MARLON.companies()).companies });
@@ -287,7 +341,7 @@ async function consoleAction(env, action, body) {
  *  and only behind Marlon's console passcode). The same actions as this Worker's own console. */
 export class InvAdmin extends WorkerEntrypoint {
   async run(action, body) {
-    if (!["stores", "create", "set", "import", "marlon-companies", "marlon-link"].includes(action)) return { status: 404, body: { error: "Not found" } };
+    if (!["stores", "create", "set", "import", "marlon-companies", "marlon-link", "chains", "chain-create", "chain-store", "chain-set"].includes(action)) return { status: 404, body: { error: "Not found" } };
     try { return await consoleAction(this.env, action, body && typeof body === "object" ? body : {}); }
     catch { return { status: 500, body: { error: "Something went wrong in Marlon Inventory. Try again." } }; }
   }
@@ -316,16 +370,21 @@ export default {
         return await webhook(request, env, m[1], m[2], url);
       }
       if (path.startsWith("/api/console/")) return request.method === "POST" ? await consoleApi(request, env, path.slice(13)) : json({ error: "Not found" }, 404);
+      if (path.startsWith("/api/power/")) {
+        if (request.method !== "POST" || !/^application\/json\b/i.test(request.headers.get("content-type") || "")) return json({ error: "Not found" }, 404);
+        return await powerApi(request, env, path.slice(11));
+      }
       if (path.startsWith("/api/")) {
         if (request.method !== "POST" || !/^application\/json\b/i.test(request.headers.get("content-type") || "")) return json({ error: "Not found" }, 404);
         return await ownerApi(request, env, path);
       }
     } catch (e) { return json({ error: "Something went wrong. Your changes are safe on this phone." }, 500, isHook || isV1 ? CORS : {}); }
     if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405 });
-    const k = url.searchParams.get("k");
-    if (path === "/manifest.webmanifest" && hex32(k)) {
+    const k = url.searchParams.get("k"), pk = url.searchParams.get("p");
+    if (path === "/manifest.webmanifest" && (hex32(k) || hex32(pk))) {
       const m = JSON.parse(FILES[path].text);
-      m.start_url = `/?k=${k}`; m.id = `/?k=${k}`;
+      if (hex32(pk)) { m.start_url = `/power?k=${pk}`; m.id = `/power?k=${pk}`; m.name = "Marlon Power Dashboard"; m.short_name = "Marlon"; }
+      else { m.start_url = `/?k=${k}`; m.id = `/?k=${k}`; }
       return new Response(JSON.stringify(m), { headers: { "Content-Type": FILES[path].type, "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" } });
     }
     const f = path === "/" ? FILES["/index.html"] : FILES[path] || FILES[path + ".html"];
