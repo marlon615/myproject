@@ -109,6 +109,10 @@ const NO_MONEY = /\$|\bprice|\btotal|\bbalance|\bowe|overdue|\bpaid\b|\bpay\b/i;
     check(t1.ordersOn && t1.ordersCents === 25000 && t1.warehouseOn && /\/w\?k=[0-9a-f]{32}$/.test(whLink), "switched on: Orders on, $250.00 one-time recorded, warehouse link made", whLink);
     check(/Marlon Orders\s*\$250\.00 one-time/.test(await con.textContent(".con-file-pay")), "the file's Payments shows Marlon Orders: $250.00 one-time");
     await con.screenshot({ path: path.join(OUT, "orders-1-console-file.png"), fullPage: true });
+    await con.fill("#file-orders-amount", "275.50");
+    await con.locator("#file-orders-amount").dispatchEvent("change");
+    check(Boolean(await until(async () => (await buyers()).find((b) => b.id === team.buyer.id).ordersCents === 27550)) && /Saved/.test(await con.textContent(".con-orders-saved")),
+      "changing the amount paid saves by itself ('Saved'; the page keeps one Save button)");
     await con.click(".ed-back");
     await con.waitForSelector("#con-orders-overview");
     check(/S and S Distributors/.test(await con.textContent("#con-orders-overview")) && /warehouse on/.test(await con.textContent("#con-orders-overview")), "the Invoicing tab's owner view lists companies with Orders on (shops, orders, warehouse)");

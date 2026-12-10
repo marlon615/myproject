@@ -1019,7 +1019,14 @@ function ordersBox(b, refresh) {
   const team = b.kind === "team";
   const amount = el("input", { type: "text", inputmode: "decimal", id: "file-orders-amount", class: "con-orders-amount", autocomplete: "off", placeholder: "e.g. 250",
     value: b.ordersCents === null || b.ordersCents === undefined ? "" : String(b.ordersCents / 100), "aria-label": "Paid for Marlon Orders (one-time, US$)" });
-  const saveAmount = el("button", { type: "button", class: "btn", id: "file-orders-amount-save", onclick: async () => { const r = await post("/api/console/orders", { id: b.id, on: b.ordersOn, amount: amount.value }); if (r) refresh(); } }, "Save");
+  // The amount saves by itself when it's changed (the page keeps its one Save button, for Contact).
+  const saved = el("span", { class: "con-orders-saved", role: "status", "aria-live": "polite" }, "");
+  amount.addEventListener("change", async () => {
+    if (!/^\d+(\.\d{1,2})?$/.test(amount.value.trim())) { saved.textContent = amount.value.trim() ? "Type a number, e.g. 250" : ""; return; }
+    saved.textContent = "Saving…";
+    const r = await post("/api/console/orders", { id: b.id, on: b.ordersOn, amount: amount.value.trim() });
+    saved.textContent = r ? "Saved" : "Not saved. Try again.";
+  });
   const box = el("section", { class: "card con-card con-orders-box", id: "file-orders", "aria-labelledby": "file-h-orders" },
     el("h2", { id: "file-h-orders" }, "Marlon Orders"),
     el("p", { class: "con-note" }, "One-time paid add-on. Each shop gets a private order link from its rep (4-number ordering password, no prices shown). Orders land on the rep's phone, the boss dashboard and, if switched on, the warehouse link. Switch it on once they've paid; while it's off they see nothing of it."),
@@ -1029,7 +1036,7 @@ function ordersBox(b, refresh) {
       if (r) refresh();
       return Boolean(r);
     }, { id: "file-orders-on", cls: "con-orders-switch" }),
-    el("label", { class: "con-orders-paid" }, el("span", {}, "Paid for Orders (one-time, US$)"), el("span", { class: "con-orders-paid-row" }, amount, saveAmount)),
+    el("label", { class: "con-orders-paid" }, el("span", {}, "Paid for Orders (one-time, US$)"), el("span", { class: "con-orders-paid-row" }, amount, saved)),
     el("dl", { class: "con-pay-counts con-orders-counts" },
       el("dt", {}, "Since"), el("dd", {}, b.ordersSince ? dateText(b.ordersSince) : "—"),
       el("dt", {}, "Shop links"), el("dd", { class: "num", id: "file-orders-shops" }, fmt(b.shopLinks || 0)),
