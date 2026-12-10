@@ -22,6 +22,8 @@ const CACHE = "shopOrders";        // the last answer from the server (for offli
 const SEEN = "shopOrdersSeen";     // order id → the status (and rev) this phone last saw, to tell the rep what's new
 let opts = {};
 let on = false;
+// append that skips empty (null) parts, so "null" never shows on screen
+const put = (el, ...kids) => el.append(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false));
 let data = null;
 let running = null;
 let sheetApi = null;               // the open sheet: { render }
@@ -251,7 +253,7 @@ function orderDetail(id, render, closeSheet) {
     return true;
   };
   const table = h("div", { class: "orders-inv" }, h("p", { class: "orders-loading" }, "Working out the invoice…"));
-  box.append(
+  put(box, 
     h("button", { type: "button", class: "btn btn-ghost orders-back", onclick: () => { view.order = null; render(); } }, "‹ All orders"),
     h("div", { class: "orders-detail-head" }, h("div", {}, h("h3", {}, o.shop), h("p", { class: "orders-card-meta" }, `${orderNo(o.number)} · sent ${whenText(o.created)}${o.updated !== o.created && o.status === "new" ? ` · changed ${whenText(o.updated)}` : ""}`)),
       h("span", { class: `so-chip so-chip-${o.status}` }, ORDER_STATUS[o.status])),
@@ -346,7 +348,7 @@ function shopsTab(render, setBusy) {
   const fresh = view.fresh && (data?.links || []).find((l) => l.key === view.fresh.key);
   if (fresh) made.append(linkCard(fresh, render, true, view.fresh.existed));
   const links = [...(data?.links || [])].sort((a, b) => a.shop.localeCompare(b.shop, undefined, { sensitivity: "base", numeric: true }));
-  box.append(form, made, links.length ? h("h3", { class: "orders-h" }, `Your shops (${links.length})`) : null,
+  put(box, form, made, links.length ? h("h3", { class: "orders-h" }, `Your shops (${links.length})`) : null,
     h("ul", { class: "orders-links", id: "orders-links" }, links.map((l) => h("li", {}, linkCard(l, render)))));
   return box;
 }
@@ -410,6 +412,6 @@ function stockTab() {
   };
   search.addEventListener("input", fill);
   api("/products").then((r) => { if (!r.ok) { list.replaceChildren(h("li", { class: "orders-empty" }, r.data.error || "Couldn't load the products.")); return; } items = r.data.products || []; fill(); });
-  box.append(h("p", { class: "orders-note" }, `Switch an item to Out and it disappears from every shop's order link until you switch it back. ${out ? `${out} out of stock now.` : ""}`), search, list);
+  put(box, h("p", { class: "orders-note" }, `Switch an item to Out and it disappears from every shop's order link until you switch it back. ${out ? `${out} out of stock now.` : ""}`), search, list);
   return box;
 }

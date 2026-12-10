@@ -6,3 +6,13 @@ compatibility_date = "2026-10-01"
 account_id = "30f2c89d75621ddef8b783383296410f"
 workers_dev = true
 preview_urls = false
+
+# Shop order links (worker/orders.js): shops' orders wait here until the owner's phone picks them up.
+# The owner's phone is set up once with /?orders=<ORDERS_SETUP> (a Worker secret).
+[[durable_objects.bindings]]
+name = "ORDERS"
+class_name = "OrdersHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["OrdersHub"]

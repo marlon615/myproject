@@ -4,6 +4,9 @@
  * _headers rules applied, ETag revalidation, friendly 404 page.
  */
 import { FILES, RULES } from "./assets.generated.js";
+import { ordersApi } from "./orders.js";
+
+export { OrdersHub } from "./orders.js"; // shop order links (worker/orders.js)
 
 const bodies = new Map(); // decoded binary bodies, made once per isolate
 const bodyOf = (path, f) => {
@@ -21,7 +24,9 @@ function respond(request, path, f, status = 200) {
 }
 
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
+    const apiPath = new URL(request.url).pathname;
+    if (apiPath.startsWith("/api/")) return ordersApi(request, env, apiPath); // shop order links
     if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
     const url = new URL(request.url);
     let path;

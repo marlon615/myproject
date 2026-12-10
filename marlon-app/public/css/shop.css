@@ -53,8 +53,8 @@
 .so-step { flex: none; display: flex; align-items: center; gap: 4px; }
 .so-minus, .so-plus { width: 42px; height: 42px; border-radius: 11px; border: 0; background: var(--brand); color: var(--brand-ink); font: 700 22px/1 var(--font); cursor: pointer; }
 .so-minus { background: var(--paper); color: var(--brand); border: 1.5px solid var(--brand); }
-.so-qty { width: 56px; height: 42px; text-align: center; font: 700 17px var(--font); color: var(--ink); background: var(--paper); border: 1.5px solid var(--line-strong); border-radius: 10px; }
-.so-qty:focus { outline: none; border-color: var(--brand); }
+.so-step .so-qty { flex: none; width: 56px; min-width: 0; height: 42px; padding: 0 4px; min-height: 0; text-align: center; font: 700 17px var(--font); color: var(--ink); background: var(--paper); border: 1.5px solid var(--line-strong); border-radius: 10px; }
+.so-step .so-qty:focus { outline: none; border-color: var(--brand); }
 .so-empty { padding: 22px 16px; text-align: center; color: var(--muted); list-style: none; }
 
 /* The bar at the bottom */

@@ -41,6 +41,8 @@ const PRECACHE = [
   "/js/sign-thanks.js",
   "/js/ink-script.js",
   "/js/thankyou-strokes.js",
+  "/js/shoporders.js",
+  "/js/shop-common.js",
   "/js/vendor/qrcode.js",
   "/icons/icon.svg",
   "/icons/icon-192.png",

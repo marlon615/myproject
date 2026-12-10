@@ -20,6 +20,7 @@ import { bestParse, bestParseSegments } from "./voice-parse.js";
 import { reviewSpokenInvoice } from "./voice-review.js";
 import { buzz, showThanks } from "./thanks.js";
 import { paymentPage } from "./payment.js";
+import { claimOwner, productsChanged, setupShopOrders, shopOrdersOn } from "./shoporders.js";
 
 const $ = (id) => document.getElementById(id);
 const el = {
@@ -81,6 +82,19 @@ async function start() {
   refreshStores();
 
   wireEvents();
+  // Shop orders: shops order on their own link; the order lands here with the invoice worked out (this phone only).
+  setupShopOrders({ bar: $("orders-bar"), products: () => state.products.map((p) => ({ ...p, unit: defaultUnitFor(p) })), openInvoice: (id) => hooks.openInvoice(id),
+    makeInvoice: async ({ store, address, items, shopOrder }) => {
+      await flushSave();
+      await newDraft({ store, address, items });
+      state.inv.shopOrder = shopOrder;
+      await flushSave();
+      await saveNow(); // saved at once, so it has its number
+      go("#/");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return { id: state.inv.id, number: state.inv.number };
+    } });
+  setUpOrdersFromLink();
   initDashboard(el.dash, hooks);
   window.addEventListener("hashchange", route);
   route();
@@ -88,6 +102,17 @@ async function start() {
   registerServiceWorker();
   watchTotalRow();
   signalReady();
+}
+
+/** The one-time setup link (/?orders=<code>) turns shop orders on for this phone. */
+async function setUpOrdersFromLink() {
+  const code = new URLSearchParams(location.search).get("orders");
+  if (!code) return;
+  history.replaceState(null, "", location.pathname + location.hash); // the code never stays in the address bar
+  if (!/^[0-9a-f]{32,128}$/.test(code)) { toast("That setup link isn't complete."); return; }
+  const r = await claimOwner(code);
+  if (r.ok) { shopOrdersOn(); toast("Shop orders is set up on this phone. Tap Shop orders to make your shops' links."); }
+  else toast(r.error);
 }
 
 function signalReady() {
@@ -117,7 +142,8 @@ async function newDraft(from = null) {
 }
 
 async function loadInvoice(inv) {
-  state.inv = { id: inv.id, number: inv.number, createdAt: inv.createdAt, signature: inv.signature || null, signedAt: inv.signedAt || null };
+  state.inv = { id: inv.id, number: inv.number, createdAt: inv.createdAt, signature: inv.signature || null, signedAt: inv.signedAt || null,
+    ...(inv.shopOrder ? { shopOrder: inv.shopOrder } : {}) }; // (a shop's order this invoice was made from)
   state.paymentSet = Boolean(inv.payment);
   state.lines = new Map();
   state.extra = [];
@@ -774,6 +800,7 @@ const hooks = {
     renderList();
     renderTotals();
     scheduleQr();
+    productsChanged(); // shop order links show the new list
   },
   close() { go("#/"); },
 };
@@ -850,6 +877,7 @@ function setupInstall() {
 
 // ── Offline + updates ────────────────────────────────────────────────────
 
+let updateWaiting = false; // a new version took over while the owner was working (the banner offers it)
 function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
   const hadController = Boolean(navigator.serviceWorker.controller); // false on the very first visit
@@ -864,12 +892,24 @@ function registerServiceWorker() {
       return;
     }
     // Mid-work: offer it. The next launch uses the new version anyway.
+    updateWaiting = true;
     el.update.hidden = false;
     el.updateBtn.onclick = () => {
       reloading = true;
       el.updateBtn.disabled = true;
       flushSave().finally(() => location.reload());
     };
+  });
+  // A phone app is often resumed, not relaunched (iPhone home screen): an update waiting from before is put in when
+  // the owner comes back after a while away (their work is saved first), so new features arrive without a tap.
+  let hiddenAt = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") { hiddenAt = Date.now(); if (updateWaiting) flushSave().catch(() => {}); return; }
+    if (updateWaiting && !reloading && hiddenAt && Date.now() - hiddenAt > 20000) {
+      reloading = true;
+      try { sessionStorage.setItem("skipSplashOnce", "1"); } catch { /* private mode */ }
+      flushSave().finally(() => location.reload());
+    }
   });
   navigator.serviceWorker.register("/sw.js").then((reg) => {
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reg.update().catch(() => {}); });
