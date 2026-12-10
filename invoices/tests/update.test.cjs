@@ -55,6 +55,22 @@ const check = (ok, name, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  
     await page.waitForFunction(() => window.__marker === undefined && window.__appReady === true, null, { timeout: 10000 });
     const st = await page.inputValue("#store"), ks = await page.evaluate(() => caches.keys());
     check(st === "Halfway Tree Market" && ks.includes("mw-invoices-v3"), "'Refresh' loads the new version and keeps the invoice", `store="${st}" caches=${ks.join(",")}`);
+    // An installed app full of saved invoices (No. 0001 to 0027) takes an update and keeps every one of them.
+    const saved = await page.evaluate(async () => {
+      const { invoices } = await import("/js/db.js");
+      for (let i = 1; i <= 27; i++) await invoices.put({ store: `Shop ${i}`, address: "", date: "2026-12-01", items: [{ productId: "p", name: "Juice", qty: 1, unit: "each", price: 100 }],
+        signature: null, signedAt: null, payment: { status: i % 3 ? "paid" : "unpaid", method: "cash", termsDays: 0, dueDate: null, recordedAt: new Date().toISOString(), paidAt: null } });
+      return (await invoices.all()).map((v) => `${v.number}:${v.store}:${v.payment?.status}`).sort().join("|");
+    });
+    deploy("v4");
+    await page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r.update()));
+    await page.waitForFunction(async () => (await caches.keys()).includes("mw-invoices-v4"), null, { timeout: 10000, polling: 250 }).catch(() => {});
+    await page.goto(`${srv.url}/`); // the owner closes the app and opens it again
+    await page.waitForFunction(() => window.__appReady === true, null, { timeout: 10000 });
+    const kept = await page.evaluate(async () => ({ list: (await (await import("/js/db.js")).invoices.all()).map((v) => `${v.number}:${v.store}:${v.payment?.status}`).sort().join("|"),
+      max: Math.max(...(await (await import("/js/db.js")).invoices.all()).map((v) => v.number)), keys: await caches.keys(), orders: Boolean(document.getElementById("orders-setup-open") || document.getElementById("orders-open")) }));
+    check(kept.keys.includes("mw-invoices-v4") && kept.list === saved && kept.list.split("|").length === kept.max && kept.max >= 27 && kept.orders,
+      "reopened after an update: new version with the Shop orders button, and every saved invoice kept (27 added, none lost)", `max=${kept.max} caches=${kept.keys.join(",")} orders=${kept.orders}`);
     check(errors.length === 0, "no page errors", errors.join(" | "));
     await ctx.close();
   } finally {

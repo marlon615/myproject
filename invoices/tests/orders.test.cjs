@@ -71,19 +71,36 @@ async function drawSignature(page) {
     }, { due: day(-9), old: day(-20) });
     const before = await A.evaluate(async () => (await (await import("/js/db.js")).invoices.all()).map((v) => `${v.number}:${v.store}:${v.total}:${v.payment?.status}`).sort().join("|"));
     await A.reload(); await A.waitForFunction(() => window.__appReady === true);
-    check(await A.locator("#orders-bar:not([hidden])").count() === 0, "before setup: no Shop orders button (the app is just as it was)");
+    check(await A.locator("#orders-open").count() === 0 && await A.locator("#orders-setup-open").count() === 1, "before setup: the Shop orders button only asks for the setup link (no orders on this phone yet)");
     check((await post("/api/own", {})).status === 401 && (await post("/api/own", {}, "a".repeat(64))).status === 401, "the order API refuses anyone without this phone's key");
     check((await post("/api/own/claim", { setup: "b".repeat(48), device: "c".repeat(32) })).status === 403, "a wrong setup code is refused");
 
-    // ── The one-time setup link ────────────────────────────────────────────────────────────────────────────────────
-    await A.goto(`${BASE}/?orders=${SETUP}`);
-    await A.waitForFunction(() => window.__appReady === true);
+    // ── Turning it on inside the app (an iPhone home-screen app has no address bar): paste the setup link ───────────
+    await A.click("#orders-setup-open");
+    await A.waitForSelector("#orders-setup-input");
+    await A.fill("#orders-setup-input", "hello");
+    await A.click("#orders-setup-go");
+    check(/isn't the setup link/.test(await A.textContent(".orders-setup .orders-msg")), "pasting something else is refused with a clear message");
+    await A.fill("#orders-setup-input", `Here it is: ${BASE}/?orders=${SETUP}`);
+    await A.click("#orders-setup-go");
     await A.locator("#orders-open").waitFor({ timeout: 15000 });
-    check(!new URL(A.url()).search.includes("orders"), "the setup link turns on Shop orders, and the code leaves the address bar", A.url());
+    check(await A.locator(".orders-setup").count() === 0 && await A.locator(".orders-sheet").count() === 1, "pasting the setup link inside the app turns Shop orders on and opens it");
+    await A.screenshot({ path: path.join(OUT, "orders-0-setup-done.png") });
+    await A.click(".orders-sheet .pro-x");
     const after = await A.evaluate(async () => (await (await import("/js/db.js")).invoices.all()).map((v) => `${v.number}:${v.store}:${v.total}:${v.payment?.status}`).sort().join("|"));
     check(after === before && after.includes("Hill Top Grocery") && after.includes("unpaid") && after.includes("paid"), "every customer, invoice, unpaid and paid record is still there", after);
+
+    // ── The same link on another phone (or Safari instead of the home-screen app) is refused ──────────────────────
+    const ctxB = await browser.newContext({ viewport: { width: 360, height: 760 } });
+    const B = await ctxB.newPage(); watch(B, "other phone");
+    await B.goto(`${BASE}/?orders=${SETUP}`);
+    await B.waitForFunction(() => window.__appReady === true);
+    await B.waitForFunction(() => /already used/.test(document.body.innerText), null, { timeout: 15000 });
+    check(!new URL(B.url()).search.includes("orders") && await B.locator("#orders-open").count() === 0 && await B.locator("#orders-setup-open").count() === 1,
+      "on another phone the same link is refused, and the code leaves the address bar", B.url());
+    await ctxB.close();
     const second = await post("/api/own/claim", { setup: SETUP, device: "d".repeat(32) });
-    check(second.status === 409, "the same setup link on another phone is refused (only your phone gets orders)", `HTTP ${second.status}`);
+    check(second.status === 409, "the API refuses the used setup link too (only your phone gets orders)", `HTTP ${second.status}`);
     const token = await A.evaluate(async () => (await (await import("/js/db.js")).settings.get("ordersOwner")).token);
 
     // ── A shop's link ──────────────────────────────────────────────────────────────────────────────────────────────

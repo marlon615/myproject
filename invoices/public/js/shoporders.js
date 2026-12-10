@@ -99,9 +99,60 @@ export function productsChanged() { if (on) sendProducts().catch(() => {}); }
 
 function setOn(next) {
   on = next;
-  if (!on) { opts.bar.hidden = true; opts.bar.replaceChildren(); sheetApi?.close(); return; }
+  if (!on) { sheetApi?.close(); renderSetupBar(); return; }
   renderBar();
   refresh().catch(() => {});
+}
+
+/** Not set up on this phone yet: the button asks for the setup link (an iPhone home-screen app has no address bar). */
+function renderSetupBar() {
+  const btn = h("button", { type: "button", class: "btn pro-btn orders-btn", id: "orders-setup-open", onclick: () => openSetup() }, icon(ICON.inbox), "Shop orders");
+  opts.bar.replaceChildren(h("span", { class: "pro-tag orders-tag" }, "Orders"), btn);
+  opts.bar.hidden = false;
+}
+
+/** The setup code from a pasted setup link (or the bare code). */
+export function setupCodeFrom(text) {
+  const t = String(text || "").trim();
+  const m = /[?&]orders=([0-9a-f]{32,128})\b/i.exec(t) || /^([0-9a-f]{32,128})$/i.exec(t);
+  return m ? m[1].toLowerCase() : null;
+}
+
+function openSetup() {
+  const titleId = uid("t_");
+  const dlg = h("dialog", { class: "pro-sheet orders-sheet orders-setup", "aria-labelledby": titleId });
+  const close = () => { dlg.close(); dlg.remove(); };
+  const input = h("input", { type: "text", id: "orders-setup-input", class: "input", autocomplete: "off", autocapitalize: "off", spellcheck: "false",
+    placeholder: "Paste the setup link here", "aria-label": "Your setup link" });
+  const msg = h("p", { class: "orders-msg", role: "status", hidden: true });
+  const say = (t, bad = false) => { msg.textContent = t; msg.hidden = !t; msg.classList.toggle("is-bad", bad); };
+  const go = h("button", { type: "submit", class: "btn btn-primary btn-block btn-tall", id: "orders-setup-go" }, "Turn on shop orders");
+  const paste = h("button", { type: "button", class: "btn btn-block", id: "orders-setup-paste", onclick: async () => {
+    try { input.value = (await navigator.clipboard.readText()) || ""; say(""); } catch { input.focus(); say("Press and hold in the box, then tap Paste."); }
+  } }, "Paste");
+  const form = h("form", { class: "orders-card orders-setup-form", onsubmit: async (e) => {
+    e.preventDefault();
+    const code = setupCodeFrom(input.value);
+    if (!code) { say("That isn't the setup link. Copy the whole link and paste it again.", true); return; }
+    go.disabled = true; say("Turning it on…");
+    const r = await claimOwner(code);
+    go.disabled = false;
+    if (!r.ok) { say(r.error, true); return; }
+    close();
+    shopOrdersOn();
+    toast("Shop orders is on for this phone. Tap Shop orders to make your shops' links.");
+    openSheet();
+  } },
+    h("p", { class: "orders-note" }, "Turn on shop orders for this phone once with your private setup link. Your invoices, customers and who owes you stay just as they are."),
+    input, paste, go, msg);
+  dlg.append(h("header", { class: "pro-head" },
+    h("div", {}, h("p", { class: "pro-kicker" }, "Marlon Williams"), h("h2", { id: titleId, tabindex: "-1" }, "Shop orders")),
+    h("button", { type: "button", class: "btn btn-icon btn-ghost pro-x", "aria-label": "Close", onclick: () => close() }, icon(ICON.close))),
+    h("div", { class: "pro-body orders-body" }, form));
+  dlg.addEventListener("cancel", (e) => { e.preventDefault(); close(); });
+  document.body.append(dlg);
+  dlg.showModal();
+  dlg.querySelector("h2").focus();
 }
 
 function renderBar() {
