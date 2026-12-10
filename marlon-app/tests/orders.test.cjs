@@ -408,6 +408,59 @@ const NO_MONEY = /\$|\bprice|\btotal|\bbalance|\bowe|overdue|\bpaid\b|\bpay\b/i;
     await post("/api/console/orders", { id: team.buyer.id, on: true }, token);
     check((await J(await post("/api/shop/info", { s: hillKey }))).state === "ok", "switched back on: everything is back (nothing was deleted)");
 
+    // ── A solo business: the owner is the rep (same Shop orders button, links, orders, out of stock, packing) ─────
+    const soloCtx = await browser.newContext({ ...PHONE });
+    const O = await soloCtx.newPage(); watch(O, "solo owner");
+    await O.goto(solo.link);
+    await setUp(O, { name: "Solo Shop", address: "", phone: "", products: [{ name: "Bun", price: "300", unit: "each" }, { name: "Cheese", price: "450", unit: "each" }] });
+    check(await O.locator("#orders-bar:not([hidden])").count() === 0, "solo, Orders off: no Shop orders button");
+    await post("/api/console/orders", { id: solo.buyer.id, on: true, amount: 100 }, token);
+    await O.reload(); await O.waitForFunction(() => window.__appReady === true, null, { timeout: 15000 });
+    const soloBtn = await O.locator("#orders-open").waitFor({ timeout: 15000 }).then(() => true, () => false);
+    check(soloBtn, "solo, Orders switched on: the owner's phone shows the Shop orders button by itself");
+    if (soloBtn) {
+      // An earlier invoice to Corner Shop, unpaid and 5 days overdue (a solo phone keeps its own invoices).
+      await O.evaluate(async ({ due }) => {
+        const { invoices } = await import("/js/db.js");
+        await invoices.put({ store: "Corner Shop", address: "", date: due, items: [{ productId: null, name: "Bun", qty: 1, unit: "each", price: 280 }],
+          signature: null, signedAt: null, payment: { status: "unpaid", method: "terms", termsDays: 7, dueDate: due, recordedAt: new Date().toISOString(), paidAt: null } });
+      }, { due: day(-5) });
+      await O.click("#orders-open");
+      await O.click("#orders-tab-shops");
+      await O.fill("#orders-shop-name", "Corner Shop");
+      await O.click("#orders-make-link");
+      await O.waitForSelector(".orders-link.is-fresh", { timeout: 8000 });
+      const cornerLink = (/(https?:\/\/[^\s]+\/o\?s=[0-9a-f]{32})/.exec(decodeURIComponent(await O.getAttribute(".orders-link.is-fresh .orders-wa", "href"))) || [])[1];
+      check(Boolean(cornerLink), "solo: the owner makes a shop's order link", cornerLink);
+      await O.click(".orders-sheet .pro-x");
+      const ck = cornerLink.split("s=")[1];
+      const cinfo = await J(await post("/api/shop/info", { s: ck }));
+      check(cinfo.state === "ok" && cinfo.company === "Solo Shop" && cinfo.products.map((x) => x.name).join() === "Bun,Cheese" && !NO_MONEY.test(JSON.stringify(cinfo)),
+        "solo: the shop sees the owner's products (Bun, Cheese), no prices", JSON.stringify(cinfo.products?.map((x) => x.name)));
+      await post("/api/shop/password", { s: ck, pass: "3691" });
+      const bun = cinfo.products.find((x) => x.name === "Bun");
+      const sent = await J(await post("/api/shop/order", { s: ck, pass: "3691", lines: [{ id: bun.id, qty: 4 }], delivery: day(1) }));
+      check(sent.ok && sent.order.number === 1, "solo: the shop sends an order (No. 0001)");
+      await O.evaluate(() => window.__shopOrders());
+      await O.waitForFunction(() => document.getElementById("orders-count")?.textContent === "1", null, { timeout: 15000 });
+      await O.click("#orders-open");
+      const scard = O.locator(".orders-card", { hasText: "Corner Shop" });
+      await scard.waitFor();
+      check(/Owes \$280\.00 overdue · 5 days late/.test(await scard.innerText()), "solo: the order shows the shop's overdue balance (from the owner's own invoices)", (await scard.innerText()).replace(/\s+/g, " "));
+      await scard.click();
+      await O.waitForSelector("#orders-total");
+      check(await O.textContent("#orders-total") === "$1,120.00" && await O.locator("#orders-packing").count() === 1, "solo: the invoice at the shop's own price ($280 × 4 = $1,120.00), and the owner marks packing (no warehouse)", await O.textContent("#orders-total"));
+      await O.screenshot({ path: path.join(OUT, "orders-11-solo-owner.png") });
+      await O.click("#orders-packing");
+      await until(async () => (await J(await post("/api/shop/orders", { s: ck, pass: "3691" }))).orders?.[0]?.status === "packing");
+      const so = (await J(await post("/api/shop/orders", { s: ck, pass: "3691" }))).orders[0];
+      check(so.status === "packing" && so.locked, "solo: Start packing locks the order for the shop");
+      await O.click("#orders-tab-stock");
+      await O.locator(`.orders-stock-item[data-id="${bun.id}"] .ed-switch-track`).click();
+      check(Boolean(await until(async () => !(await J(await post("/api/shop/info", { s: ck }))).products.some((x) => x.id === bun.id))), "solo: the owner marks Bun out of stock and it leaves the shop's link");
+      await O.click(".orders-sheet .pro-x");
+    }
+
     // ── Deleting the company removes its Orders data too ───────────────────────────────────────────────────────────
     const del = await J(await post("/api/console/delete-buyer", { id: other.buyer.id }, token));
     check(del.ok && Object.values(del.left).every((n) => n === 0), "deleting a company leaves nothing behind (its shop links and orders included)");

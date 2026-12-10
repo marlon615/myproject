@@ -1250,6 +1250,7 @@ function setupInstall() {
 
 // ── Offline + updates ────────────────────────────────────────────────────
 
+let updateWaiting = false; // a new version took over while the owner was working (the banner offers it)
 function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
   const hadController = Boolean(navigator.serviceWorker.controller); // false on the very first visit
@@ -1264,12 +1265,24 @@ function registerServiceWorker() {
       return;
     }
     // Mid-work: offer it. The next launch uses the new version anyway.
+    updateWaiting = true;
     el.update.hidden = false;
     el.updateBtn.onclick = () => {
       reloading = true;
       el.updateBtn.disabled = true;
       flushSave().finally(() => location.reload());
     };
+  });
+  // A phone app is often resumed, not relaunched (iPhone home screen): an update waiting from before is put in
+  // when the owner comes back after a while away (their work is saved first), so new features reach them without a tap.
+  let hiddenAt = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") { hiddenAt = Date.now(); if (updateWaiting) flushSave().catch(() => {}); return; }
+    if (updateWaiting && !reloading && hiddenAt && Date.now() - hiddenAt > 20000) {
+      reloading = true;
+      try { sessionStorage.setItem("skipSplashOnce", "1"); } catch { /* private mode */ }
+      flushSave().finally(() => location.reload());
+    }
   });
   navigator.serviceWorker.register("/sw.js").then((reg) => {
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reg.update().catch(() => {}); });

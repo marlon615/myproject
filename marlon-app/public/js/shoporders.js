@@ -99,6 +99,7 @@ export function refresh() {
     if (!r.ok) return data;
     if (!r.data.on) { data = null; await settings.set(CACHE, null); sheetApi?.render(); return null; }
     data = { ...r.data, at: new Date().toISOString() };
+    if (!data.team) await addOwnOwed(data.orders); // a solo business: the owner's own invoices say who owes
     await settings.set(CACHE, data);
     await announce(data.orders);
     await keepInStep(data.orders);
@@ -107,6 +108,23 @@ export function refresh() {
     return data;
   })().finally(() => { running = null; });
   return running;
+}
+
+/** A solo business has no boss dashboard: unpaid invoices with a due date on this phone give each shop's balance. */
+async function addOwnOwed(orders) {
+  if (!orders?.length) return;
+  const byShop = new Map();
+  for (const inv of await invoices.all().catch(() => [])) {
+    const pay = inv.payment;
+    if (!pay || pay.status !== "unpaid" || !/^\d{4}-\d{2}-\d{2}$/.test(pay.dueDate || "")) continue;
+    const total = Number.isFinite(Number(inv.total)) && inv.total !== null && inv.total !== undefined ? Number(inv.total)
+      : (inv.items || []).reduce((t, it) => t + Math.round((Number(it.qty) || 0) * (Number(it.price) || 0) * 100), 0) / 100 - (Number(inv.credit?.amount) || 0);
+    if (!(total > 0)) continue;
+    const k = storeKey(inv.store);
+    if (!byShop.has(k)) byShop.set(k, []);
+    byShop.get(k).push({ due: pay.dueDate, amount: total, number: inv.number });
+  }
+  for (const o of orders) if (!o.owed?.length) o.owed = byShop.get(storeKey(o.shop)) || null;
 }
 
 /** A toast for each new order, change, cancel and packed order since this phone last looked. */

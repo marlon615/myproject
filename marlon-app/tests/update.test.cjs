@@ -58,6 +58,27 @@ const check = (ok, name, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  
     await page.waitForFunction(() => window.__marker === undefined && window.__appReady === true, null, { timeout: 10000 });
     const st = await page.inputValue("#store"), ks = await page.evaluate(() => caches.keys());
     check(st === "Bay Market" && ks.includes("marlon-app-v3"), "'Refresh' loads the new version and keeps the invoice", `store="${st}" caches=${ks.join(",")}`);
+
+    // A phone app that's resumed, not relaunched: an update that came in mid-work is put in when the owner
+    // comes back after a while away (work saved first), so new features reach them without tapping Refresh.
+    await page.waitForSelector("#splash", { state: "detached", timeout: 15000 });
+    await page.evaluate(() => { window.__marker = 4; });
+    await page.fill("#store", "Hill Top");
+    deploy("v4");
+    await page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r.update()));
+    await page.waitForSelector("#update-banner:not([hidden])", { timeout: 10000 });
+    const flip = (state, ahead = 0) => page.evaluate(({ state, ahead }) => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+      if (ahead) { const real = Date.now.bind(Date); Date.now = () => real() + ahead; }
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, { state, ahead });
+    await flip("hidden"); await flip("visible");
+    await page.waitForTimeout(800);
+    check(await page.evaluate(() => window.__marker === 4), "back within a few seconds: no reload (the banner still offers it)");
+    await flip("hidden"); await flip("visible", 60000);
+    await page.waitForFunction(() => window.__marker === undefined && window.__appReady === true, null, { timeout: 10000 });
+    const st4 = await page.inputValue("#store"), ks4 = await page.evaluate(() => caches.keys());
+    check(st4 === "Hill Top" && ks4.includes("marlon-app-v4") && !(await page.locator("#splash").count()), "back after a while away: the new version is put in by itself, invoice kept, no second splash", `store="${st4}" caches=${ks4.join(",")}`);
     check(errors.length === 0, "no page errors", errors.join(" | "));
     await ctx.close();
   } finally {

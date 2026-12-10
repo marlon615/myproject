@@ -912,7 +912,7 @@ export class Stats extends DurableObject {
     if (this.#products(r.b.id).length) return { ok: true, seeded: 0 };
     const now = new Date().toISOString(), seen = new Set();
     let pos = 0;
-    for (const p of list.slice(0, SHELF_MAX_PRODUCTS)) {
+    for (const p of list.slice(0, r.b.ordersOn ? ORDERS_MAX_PRODUCTS : SHELF_MAX_PRODUCTS)) {
       const k = p.name.toLowerCase();
       if (seen.has(k)) continue;
       seen.add(k);
