@@ -4,7 +4,7 @@
  * newest version; the open app reloads itself if it's still on the splash, or offers "Refresh" otherwise.
  * VERSION is stamped by scripts/stamp-sw.cjs.
  */
-const VERSION = "9ce426717d85";
+const VERSION = "fbfb0094216c";
 const CACHE = `marlon-app-${VERSION}`;
 
 // On Cloudflare "/index.html" redirects to "/" and "/v.html" to "/v", so the pages are cached by those URLs.
@@ -51,6 +51,8 @@ const PRECACHE = [
   "/js/remote.js",
   "/js/pro.js",
   "/js/orders.js",
+  "/js/shoporders.js",
+  "/js/shop-common.js",
   "/js/catalog.js",
   "/js/myproducts.js",
   "/js/pro-report.js",
@@ -106,6 +108,8 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith("/api/") || url.pathname === "/console" || url.pathname === "/js/console.js") return;
   // A rental company's public booking page is always live (it needs the internet to check what's free anyway).
   if (url.pathname === "/book" || url.pathname === "/js/book.js" || url.pathname === "/css/book.css") return;
+  // Marlon Orders: the shop's order page and the warehouse page are always live too (they're used without the app).
+  if (["/o", "/w", "/js/shop.js", "/js/warehouse.js", "/css/shop.css"].includes(url.pathname)) return;
   // A personal link's manifest (it starts the iPhone home-screen app at that link): from the server, not the cache.
   if (url.pathname === "/manifest.webmanifest" && url.searchParams.has("k")) {
     event.respondWith(fetch(req).catch(() => caches.match("/manifest.webmanifest")));
@@ -144,6 +148,16 @@ const signedText = (iso) => { const d = new Date(iso); return Number.isNaN(d.get
 self.addEventListener("push", (event) => {
   let d = {};
   try { d = event.data ? event.data.json() : {}; } catch { d = {}; }
+  if (d.type === "shoporder") { // Marlon Orders: a shop's order for this rep (new, changed, cancelled) or packed by the warehouse
+    const no = `No. ${String(d.number || 0).padStart(4, "0")}`;
+    const title = d.kind === "packed" ? `Order ${no} packed` : d.kind === "cancelled" ? `Order ${no} cancelled` : d.kind === "edited" ? `Order ${no} changed` : `New order from ${d.shop || "a shop"}`;
+    const body = d.kind === "packed" ? `${d.shop || "The order"} is packed and ready to deliver.` : d.kind === "cancelled" ? `${d.shop || "The shop"} cancelled it.` : `${d.shop || "A shop"} · delivery ${d.delivery || ""}`;
+    event.waitUntil((async () => {
+      for (const c of await self.clients.matchAll({ type: "window" })) c.postMessage({ type: "shoporders-check" });
+      await self.registration.showNotification(title, { body, tag: `order-${d.id || ""}`, icon: "/icons/icon-192.png", badge: "/icons/icon-192.png", data: { url: "/" } });
+    })());
+    return;
+  }
   const signed = d.type === "signed";
   const no = d.number ? String(d.number).padStart(4, "0") : "";
   const title = signed ? `Invoice ${no} signed`.replace("Invoice  ", "Invoice ") : "Marlon";
@@ -161,7 +175,7 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil((async () => {
     const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     const app = wins.find((w) => new URL(w.url).pathname === "/");
-    if (app) { app.postMessage({ type: "remote-check" }); return app.focus(); }
+    if (app) { app.postMessage({ type: "remote-check" }); app.postMessage({ type: "shoporders-check" }); return app.focus(); }
     return self.clients.openWindow("/");
   })());
 });

@@ -117,7 +117,7 @@ async function activate(key) {
     return show("offline", "", () => location.reload());
   }
   if (r.ok) {
-    await settings.set("license", { key, device, state: "on", team: Boolean(r.team), company: r.company || "", repName: r.repName || "", pro: Boolean(r.pro),
+    await settings.set("license", { key, device, state: "on", team: Boolean(r.team), company: r.company || "", repName: r.repName || "", pro: Boolean(r.pro), orders: Boolean(r.orders),
       termsAt: r.termsAt || null, proTermsAt: r.proTermsAt || null, businessType: r.businessType || null, bothTypes: Boolean(r.bothTypes), ...linkOf(r), at: new Date().toISOString() });
     cleanUrl();
     return { ok: true, activated: true, team: Boolean(r.team), company: r.company || "", repName: r.repName || "", pro: Boolean(r.pro),
@@ -132,7 +132,7 @@ async function recheckOff(saved) {
   try {
     const r = await call("/api/check", { key: saved.key, device: saved.device });
     if (r.ok) {
-      await settings.set("license", { ...saved, state: "on", team: Boolean(r.team), pro: Boolean(r.pro), ...linkOf(r), termsAt: r.termsAt || saved.termsAt || null, proTermsAt: r.proTermsAt || saved.proTermsAt || null });
+      await settings.set("license", { ...saved, state: "on", team: Boolean(r.team), pro: Boolean(r.pro), orders: Boolean(r.orders), ...linkOf(r), termsAt: r.termsAt || saved.termsAt || null, proTermsAt: r.proTermsAt || saved.proTermsAt || null });
       cleanUrl();
       return { ok: true, team: Boolean(r.team), pro: Boolean(r.pro) };
     }
@@ -148,6 +148,8 @@ function checkLater(saved) {
       const r = await call("/api/check", { key: saved.key, device: saved.device });
       if (r.ok) {
         const pro = Boolean(r.pro), proChanged = pro !== Boolean(saved.pro), link = linkOf(r);
+        const orders = Boolean(r.orders), ordersChanged = orders !== Boolean(saved.orders); // Marlon Orders (shoporders.js)
+        if (ordersChanged) { saved = { ...saved, orders }; await settings.set("license", saved); document.dispatchEvent(new CustomEvent("license:orders", { detail: { orders } })); }
         const linkChanged = link.linked !== Boolean(saved.linked) || link.linkedAt !== (saved.linkedAt || null) || link.linkedStore !== (saved.linkedStore || "");
         if (Boolean(r.team) !== Boolean(saved.team) || proChanged || linkChanged) { saved = { ...saved, team: Boolean(r.team), pro, ...link }; await settings.set("license", saved); }
         if (proChanged || linkChanged) document.dispatchEvent(new CustomEvent("license:pro", { detail: { pro, linked: link.linked } }));

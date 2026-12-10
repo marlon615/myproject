@@ -175,6 +175,36 @@ async function main() {
     await P.evaluate(async () => (await import("/js/inventory-link.js")).sendSales());
     check((await byName("Phone case black")).stock === base, `the invoice deleted (voided): its stock goes back (${base - 1} → ${base})`, `stock ${(await byName("Phone case black")).stock}`);
 
+    // ── Marlon Orders: a shop's order, made into an invoice, takes stock off at the store like any invoice ───────────
+    check((await jsonOf(await mPost("/api/console/orders", { id: company.buyer.id, on: true, amount: 250 }))).buyer?.ordersOn === true, "Marlon Orders switched on for the linked company (Maker's Console)");
+    const plic = await P.evaluate(async () => (await import("/js/db.js")).settings.get("license"));
+    const sl = await jsonOf(await req("marlon", "/api/orders/rep/link", { key: plic.key, device: plic.device, shop: "Corner Shop" }));
+    const sKey = (/\/o\?s=([0-9a-f]{32})$/.exec(sl.link?.link || "") || [])[1];
+    const sInfo = await jsonOf(await req("marlon", "/api/shop/info", { s: sKey }));
+    const caseP = sInfo.products?.find((x) => x.name === "Phone case black");
+    check(Boolean(caseP) && !JSON.stringify(sInfo).match(/price|stock|\$/i), "the shop's order link lists the store's products from Marlon Inventory (names only: no prices, no stock)", `${sInfo.products?.length} products`);
+    await req("marlon", "/api/shop/password", { s: sKey, pass: "2580" });
+    const sOrder = await jsonOf(await req("marlon", "/api/shop/order", { s: sKey, pass: "2580", lines: [{ id: caseP.id, qty: 3 }], delivery: new Date(Date.now() + 86400000).toISOString().slice(0, 10) }));
+    check(sOrder.ok && sOrder.order.number === 1, "the shop sends an order: 3 × Phone case black");
+    await P.reload(); await P.waitForFunction(() => window.__appReady === true, null, { timeout: 15000 });
+    await P.locator("#orders-open").waitFor({ timeout: 20000 });
+    await P.evaluate(() => window.__shopOrders());
+    await P.click("#orders-open");
+    await P.locator(`.orders-card[data-id="${sOrder.order.id}"]`).click();
+    await P.locator("#orders-make-invoice").click();
+    await P.waitForFunction(() => document.getElementById("store")?.value === "Corner Shop", null, { timeout: 10000 });
+    check(await P.inputValue("#store") === "Corner Shop", "the rep makes the invoice from the order on the phone");
+    await P.click("#new-btn"); await wait(300);
+    if (await P.locator("dialog.pay .pay-skip").count()) await P.click("dialog.pay .pay-skip");
+    await P.evaluate(async () => (await import("/js/inventory-link.js")).sendSales());
+    const afterOrder = await until(async () => (await byName("Phone case black")).stock === base - 3 ? base - 3 : null, 25000);
+    check(afterOrder === base - 3, `the invoice made from the shop's order takes its items off stock at the store, as normal (${base} → ${base - 3})`, `stock ${(await byName("Phone case black")).stock}`);
+    const ordInv = await P.evaluate(async () => (await (await import("/js/db.js")).invoices.all()).find((v) => v.shopOrder));
+    if (ordInv) await P.evaluate(async (id) => (await import("/js/db.js")).invoices.remove(id), ordInv.id);
+    await P.evaluate(async () => (await import("/js/inventory-link.js")).sendSales());
+    check((await byName("Phone case black")).stock === base, "…and deleting that invoice puts the stock back", `stock ${(await byName("Phone case black")).stock}`);
+    await mPost("/api/console/orders", { id: company.buyer.id, on: false });
+
     // ── A Pro company's saved products merge in at link time, without duplicates ─────────────────────────────────
     await mPost("/api/console/pro", { id: proCo.buyer.id, pro: true, reps: 1, discountPct: 0 });
     const dev2 = "f".repeat(32);

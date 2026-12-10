@@ -21,6 +21,7 @@ import { dueBackText, rentalBoard, rentalMoney, typesFrom } from "./rental-calc.
 import { STATUS_TEXT, bookingMessage, bookingWhenText, linesText, phoneDigits, smsNumber, waNumber } from "./booking.js";
 import { shrinkPhoto } from "./myproducts.js";
 import { openRentalFile, rentalFileOpen } from "./boss-rental.js";
+import { orderNo, owedSummary, owedText } from "./shop-common.js";
 const root = document.getElementById("boss");
 const KEY = /^[0-9a-f]{32}$/;
 const STORE = "marlon.boss";        // { boss, device } on this phone
@@ -275,7 +276,7 @@ let productsBox = null;
 function productsSection() {
   if (!productsBox) {
     productsBox = myProductsSection({
-      load: async () => { const r = await call("/api/pro/products", { method: "POST", auth: true, body: {} }).catch(() => null); return r?.ok && (r.data.pro || r.data.linked) ? r.data : null; },
+      load: async () => { const r = await call("/api/pro/products", { method: "POST", auth: true, body: {} }).catch(() => null); return r?.ok && (r.data.pro || r.data.linked || r.data.orders) ? r.data : null; },
       api: (sub, body) => call(`/api/pro/products${sub}`, { method: "POST", auth: true, body }),
     });
     productsBox.classList.add("card", "boss-card", "boss-pro-card");
@@ -466,6 +467,87 @@ function ordersSection(data, repName, offline) {
     })) : all.length ? el("p", { class: "boss-note" }, "No orders here.") : null);
 }
 
+// ── Marlon Orders: every order from every shop and rep (view only), with daily and weekly totals ────────────────
+// Made once and kept across the 30-second refreshes (like Bookings), with its own check every 12 seconds, so a new
+// order shows within seconds and a filter the boss picked isn't reset.
+let shopBox = null;
+const shopView = { status: "open", rep: "all", shop: "all", day: "" };
+const SO_STATUS = { new: "New", packing: "Packing", packed: "Packed", delivered: "Delivered", cancelled: "Cancelled" };
+function shopOrdersSection() {
+  if (shopBox) return shopBox;
+  const box = el("section", { class: "card boss-card boss-so", id: "boss-shop-orders", "aria-labelledby": "boss-h-so" }, el("p", { class: "boss-note" }, "Loading orders…"));
+  let data = null, timer = 0;
+  const load = async () => {
+    clearTimeout(timer);
+    let r; try { r = await call("/api/boss/shop-orders", { method: "POST", auth: true, body: {} }); } catch { r = null; }
+    if (r?.ok) { data = r.data; draw(); }
+    else if (!data) box.replaceChildren(el("h2", { id: "boss-h-so" }, "Orders from shops"), el("p", { class: "boss-error" }, r ? r.data.error || "The orders couldn't be loaded." : "No connection. The orders load when you're online."));
+    if (document.body.contains(box)) timer = setTimeout(load, 12000); else { shopBox = null; }
+  };
+  const draw = () => {
+    if (box.contains(document.activeElement) && document.activeElement.matches("select, input")) return; // the boss is choosing a filter
+    if (!data.on) { box.replaceChildren(); box.hidden = true; return; }
+    box.hidden = false;
+    const p = periods();
+    const repName = new Map((data.reps || []).map((x) => [x.device, x.name]));
+    const dayOf = (o) => iso(new Date(o.created));
+    const all = data.orders || [];
+    const live = all.filter((o) => o.status !== "cancelled");
+    const items = (list) => list.reduce((n, o) => n + o.lines.length, 0);
+    const invoiced = (list) => list.reduce((n, o) => n + Math.round((o.invoiceTotal || 0) * 100), 0) / 100;
+    const todayList = live.filter((o) => dayOf(o) === p.today), weekList = live.filter((o) => dayOf(o) >= p.week && dayOf(o) <= p.today);
+    const shops = [...new Set(all.map((o) => o.shop))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true }));
+    const shown = all.filter((o) => (shopView.status === "all" || (shopView.status === "open" ? ["new", "packing", "packed"].includes(o.status) : o.status === shopView.status))
+      && (shopView.rep === "all" || o.rep === shopView.rep) && (shopView.shop === "all" || o.shop === shopView.shop) && (!shopView.day || dayOf(o) === shopView.day || o.delivery === shopView.day));
+    const count = (st) => all.filter((o) => (st === "open" ? ["new", "packing", "packed"].includes(o.status) : st === "all" || o.status === st)).length;
+    const statusSel = el("select", { id: "boss-so-status", "aria-label": "Status", onchange: (e) => { shopView.status = e.target.value; draw(); } },
+      [["open", "Open (new, packing, packed)"], ["new", "New"], ["packing", "Packing"], ["packed", "Packed"], ["delivered", "Delivered"], ["cancelled", "Cancelled"], ["all", "All"]].map(([v, t]) => el("option", { value: v }, `${t} (${count(v)})`)));
+    statusSel.value = shopView.status;
+    const repSel = el("select", { id: "boss-so-rep", "aria-label": "Rep", onchange: (e) => { shopView.rep = e.target.value; draw(); } },
+      el("option", { value: "all" }, "All reps"), (data.reps || []).map((x) => el("option", { value: x.device }, x.name)));
+    repSel.value = shopView.rep;
+    const shopSel = el("select", { id: "boss-so-shop", "aria-label": "Shop", onchange: (e) => { shopView.shop = e.target.value; draw(); } },
+      el("option", { value: "all" }, "All shops"), shops.map((s) => el("option", { value: s }, s)));
+    shopSel.value = shops.includes(shopView.shop) ? shopView.shop : "all";
+    const dayIn = el("input", { type: "date", id: "boss-so-day", "aria-label": "Date (ordered or delivery)", value: shopView.day, onchange: (e) => { shopView.day = e.target.value; e.target.blur(); draw(); } });
+    const days = Array.from({ length: 7 }, (_, k) => { const d = new Date(); d.setDate(d.getDate() - k); return iso(d); });
+    const today = p.today;
+    const wh = data.warehouse ? el("div", { class: "boss-so-wh" }, el("strong", {}, "Warehouse link"),
+      el("span", { class: "boss-note" }, "For the warehouse: only orders to pack (no prices, no sales). Start packing locks an order; Packed tells you and the rep."),
+      el("div", { class: "boss-rep-actions" }, el("button", { type: "button", class: "btn btn-ghost", id: "boss-so-wh-copy", onclick: (e) => copyText(data.warehouse.link, e.currentTarget) }, "Copy link"),
+        el("a", { class: "btn btn-ghost", href: `https://wa.me/?text=${encodeURIComponent(`Warehouse link for ${lastRender?.data?.company || "our orders"}: ${data.warehouse.link}`)}`, target: "_blank", rel: "noopener" }, "WhatsApp"))) : null;
+    box.replaceChildren(
+      el("div", { class: "boss-rep-head" }, el("h2", { id: "boss-h-so" }, "Orders from shops"), count("new") ? el("span", { class: "so-chip so-chip-new", id: "boss-so-new" }, `${count("new")} new`) : null),
+      el("p", { class: "boss-note" }, `Shops order on their own link; each order lands on its rep's phone and here. ${data.shops.length} shop link${data.shops.length === 1 ? "" : "s"}.`),
+      el("div", { class: "boss-tiles" },
+        el("div", { class: "card boss-tile" }, el("p", { class: "boss-tile-label" }, "Today"), el("p", { class: "boss-tile-value num", id: "boss-so-today" }, `${todayList.length} order${todayList.length === 1 ? "" : "s"}`), el("p", { class: "boss-tile-sub" }, `${items(todayList)} item lines`)),
+        el("div", { class: "card boss-tile" }, el("p", { class: "boss-tile-label" }, "This week"), el("p", { class: "boss-tile-value num", id: "boss-so-week" }, `${weekList.length} order${weekList.length === 1 ? "" : "s"}`), el("p", { class: "boss-tile-sub" }, `${items(weekList)} item lines`)),
+        el("div", { class: "card boss-tile" }, el("p", { class: "boss-tile-label" }, "Invoiced this week"), el("p", { class: "boss-tile-value num", id: "boss-so-inv" }, money(invoiced(weekList))), el("p", { class: "boss-tile-sub" }, "from orders"))),
+      el("details", { class: "boss-so-days" }, el("summary", {}, "Day by day (last 7 days)"),
+        el("table", { class: "boss-table", id: "boss-so-daily" }, el("thead", {}, el("tr", {}, el("th", {}, "Day"), el("th", {}, "Orders"), el("th", {}, "Item lines"), el("th", {}, "Invoiced"))),
+          el("tbody", {}, days.map((d) => { const l = live.filter((o) => dayOf(o) === d); return el("tr", {}, el("td", {}, d === today ? "Today" : dateText(d)), el("td", { class: "num" }, String(l.length)), el("td", { class: "num" }, String(items(l))), el("td", { class: "num" }, money(invoiced(l)))); })),
+          el("tfoot", {}, el("tr", {}, el("td", {}, "This week (Mon–Sun)"), el("td", { class: "num" }, String(weekList.length)), el("td", { class: "num" }, String(items(weekList))), el("td", { class: "num" }, money(invoiced(weekList))))))),
+      wh,
+      el("div", { class: "boss-filters boss-so-filters" }, statusSel, repSel, shopSel, dayIn, shopView.day ? el("button", { type: "button", class: "btn btn-ghost", onclick: () => { shopView.day = ""; draw(); } }, "Any date") : null),
+      shown.length ? el("ul", { class: "boss-list", id: "boss-so-list" }, shown.map((o) => {
+        const owed = owedSummary(o.owed, today);
+        return el("li", { class: "boss-inv boss-so-order card", "data-id": o.id, "data-status": o.status },
+          el("div", { class: "boss-inv-head" }, el("strong", {}, `${orderNo(o.number)} · ${o.shop}`), el("span", { class: `so-chip so-chip-${o.status}` }, SO_STATUS[o.status] || o.status)),
+          el("p", { class: "boss-inv-meta" }, `Deliver ${o.delivery === today ? "today" : dateText(o.delivery)} · ${repName.get(o.rep) || "a rep"} · ordered ${whenText(o.created)}`),
+          owed ? el("p", { class: "boss-so-owed", role: "note" }, owedText(owed, money)) : null,
+          el("ul", { class: "boss-items" }, o.lines.map((l) => el("li", {}, el("span", {}, l.size ? `${l.name} ${l.size}` : l.name), el("strong", { class: "num" }, qtyText(l.qty, l.unit))))),
+          o.note ? el("p", { class: "boss-note" }, `Note from the shop: ${o.note}`) : null,
+          el("p", { class: "boss-note" }, [o.invoiceNumber ? `Invoice No. ${String(o.invoiceNumber).padStart(4, "0")}${o.invoiceTotal !== undefined ? ` · ${money(o.invoiceTotal)}` : ""}` : null,
+            o.packedAt ? `packed ${whenText(o.packedAt)}` : o.packingAt ? `packing since ${whenText(o.packingAt)}` : null,
+            o.deliveredAt ? `delivered ${whenText(o.deliveredAt)}` : null, o.cancelledAt ? `cancelled by the ${o.cancelledBy === "shop" ? "shop" : "rep"} ${whenText(o.cancelledAt)}` : null].filter(Boolean).join(" · ")));
+      })) : el("p", { class: "boss-note", id: "boss-so-none" }, all.length ? "No orders match these filters." : "No orders yet. Your reps make an order link for each shop from their phones."));
+  };
+  box.refresh = () => load();
+  shopBox = box;
+  load();
+  return box;
+}
+
 const slug = (s) => String(s || "marlon").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "marlon";
 async function downloadText(text, name, type) {
   const file = new File([text], name, { type });
@@ -587,10 +669,11 @@ function render(data, offline) {
     typesFrom(data).rentals || data.invoices.some((inv) => inv.rental) ? rentalSection(data, repName) : null,
     repsSection(data),
     data.pro && !proOk && !offline ? bossTerms("pro") : null,
-    (data.pro && proOk) || data.linked ? productsSection() : null, // Pro, or linked to Marlon Inventory (the shared list)
+    (data.pro && proOk) || data.linked || data.shopOrdersOn ? productsSection() : null, // Pro, or linked to Marlon Inventory (the shared list)
     data.pro && proOk ? accountantSection(data, repName, offline) : null,
     data.pro && proOk ? returnsSection(data, repName) : null,
     data.pro && proOk ? ordersSection(data, repName, offline) : null,
+    data.shopOrdersOn && !offline ? shopOrdersSection() : null, // Marlon Orders (the add-on)
     el("section", { class: "card boss-card" }, el("h2", {}, "By rep"),
       el("table", { class: "boss-table", id: "boss-reps" },
         el("thead", {}, el("tr", {}, el("th", {}, "Rep"), el("th", {}, "Today"), el("th", {}, "This week"), el("th", {}, "This month"))),

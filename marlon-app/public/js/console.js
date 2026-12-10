@@ -842,7 +842,7 @@ function row({ name, sub, badges = [], off = false, href, id, kind }) {
 }
 const buyerRow = (b) => row({ name: b.name, id: b.id, kind: "buyer", href: `#buyer/${b.id}`, off: b.off,
   sub: [b.kind === "team" ? `Team · ${b.devices} rep${b.devices === 1 ? "" : "s"}` : `Solo · ${b.devices} device${b.devices === 1 ? "" : "s"}`, b.phone || b.email].filter(Boolean).join(" · "),
-  badges: [b.pro ? ["Pro", "con-badge-pro"] : null, isRentalCo(b) ? ["Rentals", "con-badge-rentals"] : null, b.bookingsNew ? [`${b.bookingsNew} new booking${b.bookingsNew === 1 ? "" : "s"}`, "con-badge-new"] : null, b.off ? ["Off", ""] : null] });
+  badges: [b.pro ? ["Pro", "con-badge-pro"] : null, b.ordersOn ? ["Orders", "con-badge-orders"] : null, isRentalCo(b) ? ["Rentals", "con-badge-rentals"] : null, b.bookingsNew ? [`${b.bookingsNew} new booking${b.bookingsNew === 1 ? "" : "s"}`, "con-badge-new"] : null, b.off ? ["Off", ""] : null] });
 const payRow = (st) => row({ name: st.name, id: st.id, kind: "pay", href: `#pay/${st.id}`, off: st.off, sub: `${st.devices} device${st.devices === 1 ? "" : "s"} · ${st.payouts} payment${st.payouts === 1 ? "" : "s"} signed`,
   badges: [[st.paid ? "Paid" : "Unpaid", st.paid ? "con-badge-pro" : "con-badge-off"], st.problems30 ? [`${st.problems30} problem${st.problems30 === 1 ? "" : "s"}`, "con-badge-new"] : null, st.off ? ["Off", ""] : null] });
 const invRow = (st) => row({ name: st.name, id: st.id, kind: "inv", href: `#inv/${st.id}`, off: st.ownerOff, sub: `${st.products.toLocaleString()} products · ${Number(st.units).toLocaleString()} units`,
@@ -884,6 +884,7 @@ function panel(tab, buyers) {
     tab.id === "inventory" ? el("a", { class: "btn btn-block con-new-btn con-new-power", id: "con-new-power", href: "#new/power", onclick: () => { returnTo = "#tab/inventory"; } }, "+ New Power Dashboard") : null,
     tab.id === "inventory" ? powerList : null,
     tab.id === "pro" ? tiersCard(buyers.teamTiers) : null,
+    tab.id === "invoicing" ? ordersOverview(buyers) : null,
     el("div", { class: "con-search-row" }, search), count, list);
   box.set = set;
   box.setChains = (chains) => {
@@ -1003,13 +1004,66 @@ function customerFile(b, back) {
     el("dl", { class: "con-pay-counts" },
       el("dt", {}, "Paid for Marlon"), el("dd", { class: "num" }, `${money(b.amountCents)} on ${dateText(b.created)}`),
       el("dt", {}, "Marlon Pro"), el("dd", { class: "num" }, b.pro ? `${money(b.proMonthlyCents)} a month · since ${dateText(b.proSince)}` : "off"),
-      el("dt", {}, "Add-on"), el("dd", { class: "num" }, b.bothTypes ? `${money(b.addonCents)} a month (both Deliveries and Rentals)` : "none")),
+      el("dt", {}, "Add-on"), el("dd", { class: "num" }, b.bothTypes ? `${money(b.addonCents)} a month (both Deliveries and Rentals)` : "none"),
+      el("dt", {}, "Marlon Orders"), el("dd", { class: "num" }, b.ordersOn || b.ordersCents ? `${b.ordersCents !== null && b.ordersCents !== undefined ? `${money(b.ordersCents)} one-time` : "amount not entered"}${b.ordersOn ? "" : " · switched off"}` : "off")),
     el("p", { class: "con-note" }, b.pro ? "Payment notices are under Marlon Pro above." : "Switch Marlon Pro on above to bill monthly."));
-  page.querySelector(".ed-form").before(sw, ...(rental ? [rental] : []),
+  page.querySelector(".ed-form").before(sw, ...(rental ? [rental] : []), ordersBox(b, refresh),
     el("section", { class: "card con-card con-file-links", "aria-labelledby": "file-h-links" }, el("h2", { id: "file-h-links" }, team ? "Links, phones and reps" : "Link and phones"), card));
   page.append(pay, el("div", { class: "con-actions con-file-danger" }, del));
   if (b.businessType === "rentals") staffWords(page); // a rental company has staff, not reps
   return page;
+}
+
+/** Marlon Orders (a one-time paid add-on): on/off, what they paid, their shops and orders, and the warehouse link. */
+function ordersBox(b, refresh) {
+  const team = b.kind === "team";
+  const amount = el("input", { type: "text", inputmode: "decimal", id: "file-orders-amount", class: "con-orders-amount", autocomplete: "off", placeholder: "e.g. 250",
+    value: b.ordersCents === null || b.ordersCents === undefined ? "" : String(b.ordersCents / 100), "aria-label": "Paid for Marlon Orders (one-time, US$)" });
+  const saveAmount = el("button", { type: "button", class: "btn", id: "file-orders-amount-save", onclick: async () => { const r = await post("/api/console/orders", { id: b.id, on: b.ordersOn, amount: amount.value }); if (r) refresh(); } }, "Save");
+  const box = el("section", { class: "card con-card con-orders-box", id: "file-orders", "aria-labelledby": "file-h-orders" },
+    el("h2", { id: "file-h-orders" }, "Marlon Orders"),
+    el("p", { class: "con-note" }, "One-time paid add-on. Each shop gets a private order link from its rep (4-number ordering password, no prices shown). Orders land on the rep's phone, the boss dashboard and, if switched on, the warehouse link. Switch it on once they've paid; while it's off they see nothing of it."),
+    onOff("Marlon Orders on", b.ordersOn, async (on) => {
+      if (!on && !confirm(`Switch off Marlon Orders for ${b.name}? Their shops' order links stop working and the Orders screens disappear. Nothing is deleted: switching it back on brings everything back.`)) return false;
+      const r = await post("/api/console/orders", { id: b.id, on, amount: amount.value });
+      if (r) refresh();
+      return Boolean(r);
+    }, { id: "file-orders-on", cls: "con-orders-switch" }),
+    el("label", { class: "con-orders-paid" }, el("span", {}, "Paid for Orders (one-time, US$)"), el("span", { class: "con-orders-paid-row" }, amount, saveAmount)),
+    el("dl", { class: "con-pay-counts con-orders-counts" },
+      el("dt", {}, "Since"), el("dd", {}, b.ordersSince ? dateText(b.ordersSince) : "—"),
+      el("dt", {}, "Shop links"), el("dd", { class: "num", id: "file-orders-shops" }, fmt(b.shopLinks || 0)),
+      el("dt", {}, "Orders"), el("dd", { class: "num", id: "file-orders-count" }, fmt(b.shopOrders || 0))));
+  if (!team) { box.append(el("p", { class: "con-note" }, "The warehouse link is for team companies (with reps).")); return box; }
+  box.append(el("h3", {}, "Warehouse link"),
+    el("p", { class: "con-note" }, `For bigger companies (about 5 or more reps; this one has ${b.devices}). The warehouse sees only orders to pack: items, quantities, shop and delivery date. No prices, no sales.`),
+    onOff("Warehouse link on", b.warehouseOn, async (on) => {
+      if (on && !b.ordersOn) { alert("Switch Marlon Orders on first."); return false; }
+      const r = await post("/api/console/warehouse", { id: b.id, on });
+      if (r) refresh();
+      return Boolean(r);
+    }, { id: "file-wh-on", cls: "con-wh-switch" }));
+  if (b.warehouseOn && b.whKey) {
+    box.append(el("div", { class: "con-wh-link" }, linkBox(`${location.origin}/w?k=${b.whKey}`)),
+      el("button", { type: "button", class: "btn btn-ghost", id: "file-wh-renew", onclick: async () => {
+        if (!confirm("Make a new warehouse link? The old one stops working at once.")) return;
+        if (await post("/api/console/warehouse", { id: b.id, renew: true })) refresh();
+      } }, "New warehouse link (the old one stops)"));
+  }
+  return box;
+}
+
+/** The owner's view (Invoicing tab): which companies have Marlon Orders on, with their shops and orders. */
+function ordersOverview(buyers) {
+  const list = buyers.buyers.filter((b) => b.ordersOn || b.shopLinks).sort(byName);
+  if (!list.length) return null;
+  const paid = list.reduce((t, b) => t + (b.ordersCents || 0), 0);
+  return el("section", { class: "con-orders-overview", id: "con-orders-overview" },
+    el("h3", { class: "con-sub-h" }, `Marlon Orders (${list.filter((b) => b.ordersOn).length} on · ${money(paid)} paid, one-time)`),
+    el("ul", { class: "con-list", "data-list": "orders" }, list.map((b) => row({ name: b.name, id: b.id, kind: "buyer", href: `#buyer/${b.id}`, off: !b.ordersOn || b.off,
+      sub: `${fmt(b.shopLinks || 0)} shop${b.shopLinks === 1 ? "" : "s"} · ${fmt(b.shopOrders || 0)} order${b.shopOrders === 1 ? "" : "s"}${b.kind === "team" ? ` · warehouse ${b.warehouseOn ? "on" : "off"}` : ""}`,
+      badges: [[b.ordersOn ? "Orders on" : "Orders off", b.ordersOn ? "con-badge-orders" : ""], b.warehouseOn ? ["Warehouse", "con-badge-team"] : null] }))),
+    el("h3", { class: "con-sub-h" }, "Customers"));
 }
 
 /** "rep" → "staff" in every word of a rental company's file (and its buttons' labels). */

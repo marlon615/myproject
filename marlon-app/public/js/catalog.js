@@ -47,7 +47,7 @@ export function syncCatalog() {
     const cached = await cachedCatalog();
     if (!lic || lic.state === "off" || navigator.onLine === false) return cached;
     const rent = Boolean(lic.team && lic.businessType === "rentals"); // a rental company: the owner's Booking items are the list
-    if (!(lic.pro || lic.linked || rent)) {
+    if (!(lic.pro || lic.linked || rent || lic.orders)) { // (Marlon Orders: the shop links show the company's saved products)
       if (!cached?.linked) return cached;
       await settings.set(CACHE, null); // unlinked from Marlon Inventory (and no Pro): the phone's own list comes back
       if (await products.applyCompany([])) onChanged(null);
@@ -107,5 +107,6 @@ export function startCatalogSync(o = {}) {
   window.addEventListener("online", kick);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") kick(); });
   document.addEventListener("license:pro", kick);
+  document.addEventListener("license:orders", kick);
   window.__catalogSync = () => syncCatalog(); // (used by the tests)
 }

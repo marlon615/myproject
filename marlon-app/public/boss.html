@@ -124,6 +124,28 @@
     .boss-ord-sig { margin: 4px 0 0; padding: 8px; border-radius: 10px; background: #fff; border: 1px solid var(--line, #e2ddd1); }
     .boss-ord-sig img { display: block; width: 100%; max-width: 320px; height: auto; margin: 0 auto; }
     .boss-ord-sig figcaption { text-align: center; font-size: 13px; color: #555; }
+    /* Marlon Orders: orders from shops */
+    .boss-so { display: grid; gap: 12px; }
+    .boss-so .so-chip { flex: none; display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 800; letter-spacing: .02em; background: var(--paper-2); color: var(--ink-2); border: 1px solid var(--line); }
+    .boss-so .so-chip-new { background: #e3f3e9; color: #17633f; border-color: transparent; }
+    .boss-so .so-chip-packing { background: #fbeedd; color: #a65a17; border-color: transparent; }
+    .boss-so .so-chip-packed { background: #e6eefc; color: #2556a8; border-color: transparent; }
+    .boss-so .so-chip-delivered { background: #17633f; color: #fff; border-color: transparent; }
+    .boss-so .so-chip-cancelled { color: var(--muted); }
+    .boss-so-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: center; }
+    .boss-so-filters #boss-so-status { grid-column: 1 / -1; }
+    .boss-so-filters select, .boss-so-filters input[type="date"] { width: 100%; min-width: 0; min-height: 44px; font: inherit; font-size: 16px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 10px; background-color: var(--paper); color: var(--ink); }
+    .boss-so-filters select { -webkit-appearance: none; appearance: none; padding-right: 34px; text-overflow: ellipsis;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23666' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E");
+      background-repeat: no-repeat; background-position: right 12px center; }
+    .boss-so-filters .btn { min-height: 44px; }
+    .boss-so-order[data-status="cancelled"] { opacity: .7; }
+    .boss-so-order[data-status="new"] { border-left: 4px solid #17633f; }
+    .boss-so-owed { margin: 0; padding: 8px 11px; border-radius: 10px; background: var(--danger-soft, #fbe9e7); color: var(--danger); font-weight: 750; font-size: .9rem; }
+    .boss-so-wh { display: grid; gap: 6px; padding: 12px; border-radius: var(--radius-sm); background: var(--paper-2); border: 1px solid var(--line); }
+    .boss-so-days summary { cursor: pointer; font-weight: 700; font-size: .92rem; padding: 4px 0; }
+    .boss-so-days table { margin-top: 6px; }
+    @media (prefers-color-scheme: dark) { .boss-so .so-chip-new { background: #1c3426; color: #8fd8ae; } .boss-so .so-chip-packing { background: #3a2a19; color: #e3994f; } .boss-so .so-chip-packed { background: #1c2a44; color: #9ab9f2; } }
   </style>
   <script type="module" src="/js/boss.js"></script>
 </head>

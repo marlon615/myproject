@@ -4,6 +4,7 @@
  */
 import { init as initDb, credits, invoices, products, profile, settings } from "./db.js";
 import { setupPro } from "./pro.js";
+import { setupShopOrders } from "./shoporders.js";
 import { cachedCatalog, catalogApi, startCatalogSync, syncCatalog } from "./catalog.js";
 import { runSetup } from "./setup.js";
 import { track } from "./usage.js";
@@ -176,6 +177,18 @@ async function start() {
       window.scrollTo({ top: 0, behavior: "smooth" });
       return { id: state.inv.id, number: state.inv.number };
     } });
+  // Marlon Orders: shops order through their own link; the order lands here with the invoice worked out.
+  setupShopOrders({ bar: document.getElementById("orders-bar"), products: () => state.products, openInvoice: (id) => hooks.openInvoice(id),
+    makeInvoice: async ({ store, address, items, shopOrder }) => {
+      await flushSave();
+      await newDraft({ store, address, items });
+      state.inv.shopOrder = shopOrder;
+      await flushSave();
+      await saveNow(); // saved at once, so it has its number
+      go("#/");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return { id: state.inv.id, number: state.inv.number };
+    } });
   // Marlon Pro · My Products: the company's saved products become this phone's list (kept for offline).
   startCatalogSync({ onChanged: () => { hooks.onProductsChanged(); document.dispatchEvent(new Event("catalog:changed")); } });
   startRemoteWatch(); // invoices sent for signature: news comes in by itself (it stops when nothing is waiting)
@@ -242,6 +255,7 @@ async function loadInvoice(inv) {
   state.inv = { id: inv.id, number: inv.number, createdAt: inv.createdAt, signature: inv.signature || null, signedAt: inv.signedAt || null,
     seller: inv.seller, sellerAddress: inv.sellerAddress, sellerPhone: inv.sellerPhone, // the business as it was then
     remote: inv.remote || null, signerName: inv.signerName || null, // sent for signature: its link and status
+    ...(inv.shopOrder ? { shopOrder: inv.shopOrder } : {}), // Marlon Orders: the shop's order this invoice was made from
     credit: inv.credit || null, // Marlon Pro: credit from credit notes taken off this invoice
     ...(inv.rental ? { rental: { ...inv.rental } } : {}) }; // Rentals: out, due back, deposit, pickup
   state.paymentSet = Boolean(inv.payment);

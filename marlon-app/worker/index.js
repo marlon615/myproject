@@ -104,6 +104,7 @@ import { KEY as BOOK_KEY, DAY as BOOK_DAY, bookingMessage, cleanBookItem, cleanB
 // Marlon Pro: the free-tier guard for shelf photos (the price lives in public/js/pricing.js).
 const SHELF_REP_DAILY = 20; // shelf photos per rep per day (a solo business counts as one rep), by the phone's own date
 const SHELF_MAX_PRODUCTS = 200;   // My Products per company
+const ORDERS_MAX_PRODUCTS = 2000; // …and per company with Marlon Orders (a distributor's whole range, for its shops' order links)
 const PRODUCT_PHOTOS = 3;          // photos per product
 const SHELF_REFS = 40;
 const BOOK_DAILY_LIMIT = 60;       // bookings one rental company's booking link takes per day (stops a flood)
@@ -268,6 +269,7 @@ const sameText = (a, b) => { if (a.length !== b.length) return false; let x = 0;
 
 /** The maker's anonymous counts and the console's passcode, in one place. */
 /** A rental company (a team with a booking link): its booking items are the one item list for the booking page and staff. */
+const shopKey = (s) => String(s ?? "").replace(/\s+/g, " ").trim().toLowerCase(); // (the same as storeKey on the phones)
 const isRentalList = (b) => Boolean(b && b.kind === "team" && b.businessType === "rentals" && b.bookKey);
 /** What a phone is told about a linked Marlon Inventory store. */
 const linkInfo = (b) => ({ linked: Boolean(b.invStore), linkedAt: b.invAt || null, linkedStore: b.invStore ? b.invName : "" });
@@ -377,6 +379,25 @@ export class Stats extends DurableObject {
       updated TEXT NOT NULL, PRIMARY KEY (buyer, id, part))`);
     // A return the owner did on the owner dashboard, waiting for the staff phone to take it (encrypted: it has the signature).
     this.sql.exec(`CREATE TABLE IF NOT EXISTS boss_returns (buyer TEXT NOT NULL, id TEXT NOT NULL, sealed TEXT NOT NULL, created TEXT NOT NULL, PRIMARY KEY (buyer, id))`);
+    // Marlon Orders (a one-time paid add-on): on/off, since when, what was paid, the warehouse link (big companies), the
+    // shops' order links (one per shop, made by its rep), their orders, and products a rep marked out of stock.
+    addColumn("buyers", "orders_on", "INTEGER NOT NULL DEFAULT 0");
+    addColumn("buyers", "orders_since", "TEXT");
+    addColumn("buyers", "orders_cents", "INTEGER");
+    addColumn("buyers", "wh_on", "INTEGER NOT NULL DEFAULT 0");
+    addColumn("buyers", "wh_key", "TEXT");
+    addColumn("buyers", "oos_ver", "INTEGER NOT NULL DEFAULT 0");
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS shop_links (key TEXT PRIMARY KEY, buyer TEXT NOT NULL, slot TEXT, device TEXT NOT NULL, shop TEXT NOT NULL,
+      address TEXT NOT NULL DEFAULT '', created TEXT NOT NULL, pass_salt TEXT, pass_hash TEXT, fails TEXT NOT NULL DEFAULT '[]', off INTEGER NOT NULL DEFAULT 0, opened_at TEXT)`);
+    this.sql.exec("CREATE INDEX IF NOT EXISTS shop_links_buyer ON shop_links (buyer)");
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS shop_orders (id TEXT PRIMARY KEY, buyer TEXT NOT NULL, link TEXT NOT NULL, number INTEGER NOT NULL, shop TEXT NOT NULL,
+      address TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, lines TEXT NOT NULL, delivery TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created TEXT NOT NULL,
+      updated TEXT NOT NULL, rev INTEGER NOT NULL DEFAULT 1, packing_at TEXT, packed_at TEXT, delivered_at TEXT, cancelled_at TEXT, cancelled_by TEXT,
+      invoice_id TEXT, invoice_number INTEGER, invoiced_at TEXT)`);
+    this.sql.exec("CREATE INDEX IF NOT EXISTS shop_orders_buyer ON shop_orders (buyer, created)");
+    this.sql.exec("CREATE INDEX IF NOT EXISTS shop_orders_link ON shop_orders (link, created)");
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS shop_oos (buyer TEXT NOT NULL, product TEXT NOT NULL, name TEXT NOT NULL, since TEXT NOT NULL, by TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY (buyer, product))`);
     // Every company that existed before business types is Deliveries, automatically (once, when the column is added).
     if (!hadTypes) this.sql.exec("UPDATE buyers SET business_type = 'deliveries' WHERE business_type IS NULL");
   }
@@ -640,7 +661,12 @@ export class Stats extends DurableObject {
     const addonCents = Number.isInteger(b.addon_cents) && b.addon_cents >= 0 ? b.addon_cents : TYPE_ADDON_CENTS;
     return { id: b.id, name: b.name, kind: b.kind || "solo", devices: b.devices, bookKey: b.book_key || null, bookOff: Boolean(b.book_off),
       bookingsNew: b.book_key ? this.sql.exec("SELECT COUNT(*) AS n FROM bookings WHERE buyer = ? AND status = 'new'", id).toArray()[0].n : 0, invStore: b.inv_store || null, invName: b.inv_name || "", invAt: b.inv_at || null, businessType, bothTypes: Boolean(b.both_types), addonCents,
-      addonMonthlyCents: b.both_types ? addonCents : 0, termsAt: b.terms_at || null, proTermsAt: b.pro_terms_at || null, amountCents: b.amount_cents, created: b.created, off: Boolean(b.off), phone: b.phone || "", email: b.email || "",
+      addonMonthlyCents: b.both_types ? addonCents : 0,
+      ordersOn: Boolean(b.orders_on), ordersSince: b.orders_since || null, ordersCents: Number.isInteger(b.orders_cents) ? b.orders_cents : null,
+      warehouseOn: Boolean(b.wh_on), whKey: b.wh_key || null,
+      shopLinks: this.sql.exec("SELECT COUNT(*) AS n FROM shop_links WHERE buyer = ?", id).toArray()[0].n,
+      shopOrders: this.sql.exec("SELECT COUNT(*) AS n FROM shop_orders WHERE buyer = ?", id).toArray()[0].n,
+      termsAt: b.terms_at || null, proTermsAt: b.pro_terms_at || null, amountCents: b.amount_cents, created: b.created, off: Boolean(b.off), phone: b.phone || "", email: b.email || "",
       phones: devices, active: devices.filter((d) => !d.off).length, bossKey: b.boss_key || null, bossPhones: bosses, bossPlaces: BOSS_PLACES, slots,
       invoices: b.kind === "team" ? this.sql.exec("SELECT COUNT(*) AS n FROM team_invoices WHERE buyer = ?", id).toArray()[0].n : 0,
       productCount: this.sql.exec("SELECT COUNT(*) AS n FROM company_products WHERE buyer = ?", id).toArray()[0].n,
@@ -768,7 +794,7 @@ export class Stats extends DurableObject {
     // A rental company's item list is its booking items (edited only in the owner dashboard's Booking items).
     if (isRentalList(b)) { if (edit) return { error: "readonly" }; return { b, canEdit: false, rental: true }; }
     const linked = Boolean(b.invStore);
-    if (!b.pro && !linked) return { error: "notpro", b };
+    if (!b.pro && !linked && !b.ordersOn) return { error: "notpro", b }; // (Marlon Orders: the shop links show My Products)
     const canEdit = Boolean(who?.boss) || b.kind !== "team";
     if (edit && !canEdit) return { error: "readonly" };
     return { b, canEdit, linked };
@@ -828,7 +854,8 @@ export class Stats extends DurableObject {
       this.sql.exec("UPDATE company_products SET name = ?, size = ?, price_cents = ?, unit = ?, updated = ? WHERE buyer = ? AND id = ?", p.name, p.size, p.priceCents, p.unit, now, id, p.id);
     } else {
       const n = this.sql.exec("SELECT COUNT(*) AS n, COALESCE(MAX(position), 0) AS m FROM company_products WHERE buyer = ?", id).toArray()[0];
-      if (n.n >= SHELF_MAX_PRODUCTS) return { error: "limit" };
+      const max = r.b.ordersOn ? ORDERS_MAX_PRODUCTS : SHELF_MAX_PRODUCTS;
+      if (n.n >= max) return { error: "limit", max };
       p.id = `cp_${randomHex(8)}`;
       this.sql.exec("INSERT INTO company_products (buyer, id, name, size, price_cents, unit, position, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", id, p.id, p.name, p.size, p.priceCents, p.unit, n.m + 1, now, now);
     }
@@ -902,7 +929,7 @@ export class Stats extends DurableObject {
     const b = this.#activePhone(key, device);
     if (!b) return { error: "off" };
     if (!b.invStore) return { error: "notlinked" };
-    const d = b.phones.find((x) => x.device === device), by = String((b.kind === "team" ? d?.boss_name || d?.rep_name : b.name) || d?.label || "").slice(0, 60); // who made the invoice (Power Dashboard activity)
+    const d = b.phones.find((x) => x.device === device), by = String((b.kind === "team" ? d?.repName : b.name) || d?.label || "").slice(0, 60); // who made the invoice (Power Dashboard activity)
     return this.#inv("sale", b, (Array.isArray(invoices) ? invoices : []).map((i) => (i && typeof i === "object" ? { ...i, by } : i)));
   }
   /** For the Inventory console's company picker. */
@@ -932,7 +959,7 @@ export class Stats extends DurableObject {
   /** Deletes a buyer or team completely: its phones, rep links, boss phones, passcode, sessions and team invoices. */
   deleteBuyer(id) {
     if (!this.#buyer(id)) return false;
-    for (const t of ["buyer_devices", "team_slots", "team_invoices", "boss_paid", "boss_sessions", "team_credits", "shelf_daily", "shelf_rep_daily", "pro_notices", "team_orders", "company_products", "product_photos", "book_items", "bookings", "rental_records", "boss_returns"]) this.sql.exec(`DELETE FROM ${t} WHERE buyer = ?`, id);
+    for (const t of ["buyer_devices", "team_slots", "team_invoices", "boss_paid", "boss_sessions", "team_credits", "shelf_daily", "shelf_rep_daily", "pro_notices", "team_orders", "company_products", "product_photos", "book_items", "bookings", "rental_records", "boss_returns", "shop_links", "shop_orders", "shop_oos"]) this.sql.exec(`DELETE FROM ${t} WHERE buyer = ?`, id);
     this.sql.exec("DELETE FROM buyers WHERE id = ?", id);
     return true;
   }
@@ -942,7 +969,7 @@ export class Stats extends DurableObject {
     const n = (t, col = "buyer") => this.sql.exec(`SELECT COUNT(*) AS n FROM ${t} WHERE ${col} = ?`, id).toArray()[0].n;
     return { buyers: n("buyers", "id"), devices: n("buyer_devices"), slots: n("team_slots"), invoices: n("team_invoices"), paid: n("boss_paid"), sessions: n("boss_sessions"),
       credits: n("team_credits"), shelf: n("shelf_daily") + n("shelf_rep_daily"), notices: n("pro_notices"), orders: n("team_orders"), products: n("company_products"), photos: n("product_photos"), bookItems: n("book_items"), bookings: n("bookings"),
-      rentalRecords: n("rental_records"), bossReturns: n("boss_returns") };
+      rentalRecords: n("rental_records"), bossReturns: n("boss_returns"), shopLinks: n("shop_links"), shopOrders: n("shop_orders"), shopOos: n("shop_oos") };
   }
 
   setBuyerOff(id, off) {
@@ -991,7 +1018,7 @@ export class Stats extends DurableObject {
     if (d) {
       if (d.off) return { ok: false, reason: "off" };
       this.sql.exec("UPDATE buyer_devices SET last_at = ? WHERE buyer = ? AND device = ?", now, id, device);
-      return { ok: true, team: b.kind === "team", company: b.kind === "team" ? b.name : "", pro: b.pro, ...linkInfo(b), termsAt: b.termsAt, proTermsAt: b.proTermsAt, businessType: b.businessType, bothTypes: b.bothTypes };
+      return { ok: true, team: b.kind === "team", company: b.kind === "team" ? b.name : "", pro: b.pro, orders: b.ordersOn, ...linkInfo(b), termsAt: b.termsAt, proTermsAt: b.proTermsAt, businessType: b.businessType, bothTypes: b.bothTypes };
     }
     if (onlyKnown) return { ok: false, reason: "off" };
     // A rep's personal link belongs to the first phone that opened it: any other phone is turned away.
@@ -1000,7 +1027,7 @@ export class Stats extends DurableObject {
     if (b.active >= b.devices) return { ok: false, reason: "full" };
     const slotName = slot ? b.slots.find((x) => x.key === slot)?.name || "" : "";
     this.sql.exec("INSERT INTO buyer_devices (buyer, device, label, first_at, last_at, slot_key, boss_name) VALUES (?, ?, ?, ?, ?, ?, ?)", id, device, label, now, now, slot, slotName);
-    return { ok: true, team: b.kind === "team", company: b.kind === "team" ? b.name : "", repName: slotName, pro: b.pro, ...linkInfo(b), termsAt: b.termsAt, proTermsAt: b.proTermsAt, businessType: b.businessType, bothTypes: b.bothTypes };
+    return { ok: true, team: b.kind === "team", company: b.kind === "team" ? b.name : "", repName: slotName, pro: b.pro, orders: b.ordersOn, ...linkInfo(b), termsAt: b.termsAt, proTermsAt: b.proTermsAt, businessType: b.businessType, bothTypes: b.bothTypes };
   }
 
   /** A company's first phone says what kind of business it is. Kept only while none is chosen (the first answer wins). */
@@ -1241,7 +1268,7 @@ export class Stats extends DurableObject {
       .map((r) => ({ ...JSON.parse(r.data), rep: r.device, receivedAt: r.updated }));
     const credits = b.pro ? this.sql.exec("SELECT device, data, updated FROM team_credits WHERE buyer = ?", b.id).toArray()
       .map((r) => ({ ...JSON.parse(r.data), rep: r.device, receivedAt: r.updated })) : [];
-    return { company: b.name, places: b.devices, slots: this.#bossSlots(b), pro: b.pro, booking: b.bookKey ? { key: b.bookKey, off: b.bookOff || b.off, newCount: b.bookingsNew } : null, ...linkInfo(b), businessType: b.businessType, bothTypes: b.bothTypes, termsAt: b.termsAt, proTermsAt: b.proTermsAt, credits, orders,
+    return { company: b.name, places: b.devices, slots: this.#bossSlots(b), pro: b.pro, shopOrdersOn: b.ordersOn, booking: b.bookKey ? { key: b.bookKey, off: b.bookOff || b.off, newCount: b.bookingsNew } : null, ...linkInfo(b), businessType: b.businessType, bothTypes: b.bothTypes, termsAt: b.termsAt, proTermsAt: b.proTermsAt, credits, orders,
       reps: b.phones.map((d, i) => ({ device: d.device, name: d.repName || `Rep ${i + 1}`, label: d.label, off: d.off, lastSeen: d.lastAt })), invoices };
   }
 
@@ -1298,6 +1325,358 @@ export class Stats extends DurableObject {
     this.sql.exec("UPDATE buyer_devices SET off = 1, released = 1 WHERE buyer = ? AND slot_key = ? AND released = 0", b.id, slot.key);
     this.sql.exec("UPDATE team_slots SET name = '' WHERE key = ?", slot.key);
     return { ok: true, slots: this.#bossSlots(this.#buyer(b.id)) };
+  }
+
+  // ── Marlon Orders: shops order from their distributor through a private link ─────────────────────────────────
+  // A one-time paid add-on the maker switches on in the console (orders_on). A rep makes one link per shop (/o?s=<key>);
+  // the shop's manager picks a 4-digit ordering password the first time (only a salted hash is kept; 5 wrong tries =
+  // a 15-minute wait) and every order, edit or cancel needs it. The shop sees ONLY product names, sizes and units, and
+  // its own orders' items, quantities, dates and status: never prices, totals, balances or reminders. Orders land on the
+  // rep the shop belongs to, on the boss dashboard and (switched on by the maker for big companies) the warehouse link.
+  // New → Packing (locked: the shop can't change it any more) → Packed → Delivered, or Cancelled.
+  // Every query here is scoped to one company (the link's, the phone's, the boss session's or the warehouse key's).
+
+  #ordersOk(b) { return Boolean(b && !b.off && b.ordersOn); }
+  /** The company's products for the shop links (names, sizes and units only), alphabetical, without out-of-stock ones. */
+  async #orderProducts(b) {
+    const oosVer = this.sql.exec("SELECT oos_ver FROM buyers WHERE id = ?", b.id).toArray()[0]?.oos_ver || 0;
+    let src, list;
+    if (b.invStore) {
+      const inv = await this.#inv("products", b, null);
+      if (inv.error) return { error: "inv" };
+      src = `i${inv.version}`;
+      list = (inv.products || []).map((p) => ({ id: String(p.id), name: String(p.name || ""), size: "", unit: normalizeUnit(p.unit) }));
+    } else if (isRentalList(b)) { src = "r"; list = []; }
+    else {
+      src = `c${this.sql.exec("SELECT catalog_ver FROM buyers WHERE id = ?", b.id).toArray()[0]?.catalog_ver || 0}`;
+      list = this.#products(b.id).map((p) => ({ id: p.id, name: p.name, size: p.size || "", unit: normalizeUnit(p.unit) }));
+    }
+    const out = new Set(this.sql.exec("SELECT product FROM shop_oos WHERE buyer = ?", b.id).toArray().map((r) => r.product));
+    const all = list.filter((p) => p.name).sort((x, y) => `${x.name} ${x.size}`.localeCompare(`${y.name} ${y.size}`, "en", { sensitivity: "base", numeric: true }));
+    return { ver: `${src}.${oosVer}`, all, list: all.filter((p) => !out.has(p.id)), out };
+  }
+  /** The phone a shop link belongs to now: the rep on its place (a new rep on the same place takes over the shop), else the phone that made it. */
+  #linkRep(b, link) {
+    if (link.slot) { const d = b.phones.find((x) => x.slotKey === link.slot && !x.released); if (d) return d.device; }
+    return link.device;
+  }
+  /** Shops with an overdue balance: shop name (lower case) → [{ due, amount }] of unpaid invoices that have a due date (teams). */
+  #owedByShop(b) {
+    const map = new Map();
+    if (b.kind !== "team") return map;
+    for (const r of this.sql.exec("SELECT data FROM team_invoices WHERE buyer = ?", b.id).toArray()) {
+      let inv; try { inv = JSON.parse(r.data); } catch { continue; }
+      const p = inv.payment; // (the phones and dashboards keep only those whose due date has passed, by their own calendar)
+      if (!p || p.status !== "unpaid" || !/^\d{4}-\d{2}-\d{2}$/.test(p.dueDate || "") || p.dueDate > todayUTC()) continue;
+      const k = shopKey(inv.store);
+      if (!k) continue;
+      if (!map.has(k)) map.set(k, []);
+      map.get(k).push({ due: p.dueDate, amount: Math.round((Number(inv.total) || 0) * 100) / 100, number: inv.number || null });
+    }
+    return map;
+  }
+  #orderRow(id, buyer) { return this.sql.exec("SELECT * FROM shop_orders WHERE id = ? AND buyer = ?", id, buyer).toArray()[0] || null; }
+  /** One order, for whoever is looking: "shop" (no prices, no balances, no rep), "rep", "boss" or "warehouse". */
+  #orderOut(r, who, ctx = {}) {
+    const lines = JSON.parse(r.lines || "[]").map((l) => ({ id: l.id, name: l.name, size: l.size || "", unit: l.unit || "each", qty: l.qty }));
+    const base = { id: r.id, number: r.number, status: r.status, locked: r.status !== "new" || Boolean(r.invoice_id), delivery: r.delivery, note: r.note || "",
+      lines, created: r.created, updated: r.updated, rev: r.rev };
+    if (who === "shop") return base;
+    const out = { ...base, shop: r.shop, address: r.address || "", link: r.link, packingAt: r.packing_at || null, packedAt: r.packed_at || null,
+      deliveredAt: r.delivered_at || null, cancelledAt: r.cancelled_at || null, cancelledBy: r.cancelled_by || null };
+    if (ctx.owed) { const o = ctx.owed.get(shopKey(r.shop)); if (o?.length) out.owed = o; }
+    if (ctx.rep) out.rep = ctx.rep;
+    if (who === "warehouse") return out;
+    return { ...out, invoiceId: r.invoice_id || null, invoiceNumber: r.invoice_number ?? null, invoicedAt: r.invoiced_at || null, ...(ctx.invTotal !== undefined ? { invoiceTotal: ctx.invTotal } : {}) };
+  }
+  #shopLink(key) {
+    const link = this.sql.exec("SELECT * FROM shop_links WHERE key = ?", key).toArray()[0];
+    if (!link) return { state: "unknown" };
+    const b = this.#buyer(link.buyer);
+    if (!b) return { state: "unknown" };
+    if (!this.#ordersOk(b) || link.off) return { state: "off", company: b.name };
+    return { link, b };
+  }
+  /** Checks a shop's ordering password (5 wrong tries per 15 minutes per link). */
+  async #shopPass(link, pass) {
+    if (!link.pass_hash) return { error: "nopass" };
+    const now = Date.now();
+    const fails = JSON.parse(link.fails || "[]").filter((t) => now - t < 15 * 60 * 1000);
+    if (fails.length >= 5) return { error: "wait", retryAfter: Math.ceil((15 * 60 * 1000 - (now - fails[0])) / 1000) };
+    if (!sameText(await hashPasscode(pass, link.pass_salt), link.pass_hash)) {
+      fails.push(now);
+      this.sql.exec("UPDATE shop_links SET fails = ? WHERE key = ?", JSON.stringify(fails), link.key);
+      return { error: "wrong", left: Math.max(0, 5 - fails.length) };
+    }
+    if (fails.length) this.sql.exec("UPDATE shop_links SET fails = '[]' WHERE key = ?", link.key);
+    return { ok: true };
+  }
+  /** The shop page opens: the company, the shop's name, whether a password is set, and the products (unless unchanged). */
+  async shopInfo(key, since = null) {
+    const s = this.#shopLink(key);
+    if (!s.link) return s;
+    const p = await this.#orderProducts(s.b);
+    if (p.error) return { state: "busy", company: s.b.name };
+    this.sql.exec("UPDATE shop_links SET opened_at = ? WHERE key = ?", new Date().toISOString(), key);
+    const base = { state: "ok", company: s.b.name, shop: s.link.shop, passSet: Boolean(s.link.pass_hash), ver: p.ver };
+    return since === p.ver ? { ...base, unchanged: true } : { ...base, products: p.list.map((x) => ({ id: x.id, name: x.name, size: x.size, unit: x.unit })) };
+  }
+  shopSetPass(key, pass) {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const s = this.#shopLink(key);
+      if (!s.link) return s;
+      if (s.link.pass_hash) return { error: "taken" };
+      const salt = randomHex(16);
+      this.sql.exec("UPDATE shop_links SET pass_salt = ?, pass_hash = ?, fails = '[]' WHERE key = ?", salt, await hashPasscode(pass, salt), key);
+      return { ok: true };
+    });
+  }
+  /** The shop's own orders (newest first, the last 60 days and anything still open). Needs the password. */
+  async shopOrders(key, pass) {
+    const s = this.#shopLink(key);
+    if (!s.link) return s;
+    const ok = await this.#shopPass(s.link, pass);
+    if (ok.error) return ok;
+    const from = new Date(Date.now() - 60 * 86_400_000).toISOString();
+    return { ok: true, orders: this.sql.exec("SELECT * FROM shop_orders WHERE buyer = ? AND link = ? AND (created >= ? OR status IN ('new', 'packing', 'packed')) ORDER BY created DESC LIMIT 100",
+      s.b.id, key, from).toArray().map((r) => this.#orderOut(r, "shop")) };
+  }
+  /** A new order, or an edit of one that's still New (not packing, not invoiced). Lines: [{ id, qty }]. */
+  async shopOrder(key, pass, { id = null, lines, delivery, note }, origin = "") {
+    const s = this.#shopLink(key);
+    if (!s.link) return s;
+    const ok = await this.#shopPass(s.link, pass);
+    if (ok.error) return ok;
+    const { b, link } = s;
+    const p = await this.#orderProducts(b);
+    if (p.error) return { error: "busy" };
+    const byId = new Map(p.all.map((x) => [x.id, x]));
+    const out = [], seen = new Set();
+    for (const l of lines) {
+      if (seen.has(l.id)) continue;
+      seen.add(l.id);
+      const prod = byId.get(l.id);
+      if (!prod) return { error: "gone" };
+      if (p.out.has(l.id)) return { error: "oos", name: prod.size ? `${prod.name} ${prod.size}` : prod.name };
+      out.push({ id: prod.id, name: prod.name, size: prod.size, unit: prod.unit, qty: l.qty });
+    }
+    if (!out.length) return { error: "empty" };
+    const now = new Date().toISOString();
+    if (id) {
+      const r = this.#orderRow(id, b.id);
+      if (!r || r.link !== key) return { error: "unknown" };
+      if (r.status !== "new" || r.invoice_id) return { error: "locked", order: this.#orderOut(r, "shop") };
+      this.sql.exec("UPDATE shop_orders SET lines = ?, delivery = ?, note = ?, updated = ?, rev = rev + 1 WHERE id = ?", JSON.stringify(out), delivery, note, now, id);
+      const after = this.#orderRow(id, b.id);
+      this.#orderPush(b, link, after, "edited", origin);
+      return { ok: true, order: this.#orderOut(after, "shop") };
+    }
+    const today = this.sql.exec("SELECT COUNT(*) AS n FROM shop_orders WHERE link = ? AND created >= ?", key, `${todayUTC()}T00:00:00`).toArray()[0].n;
+    if (today >= 30) return { error: "busy-day" };
+    const number = (this.sql.exec("SELECT COALESCE(MAX(number), 0) AS n FROM shop_orders WHERE buyer = ?", b.id).toArray()[0].n || 0) + 1;
+    const oid = `so_${randomHex(8)}`;
+    this.sql.exec(`INSERT INTO shop_orders (id, buyer, link, number, shop, address, status, lines, delivery, note, created, updated, rev)
+      VALUES (?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, 1)`, oid, b.id, key, number, link.shop, link.address || "", JSON.stringify(out), delivery, note, now, now);
+    const r = this.#orderRow(oid, b.id);
+    this.#orderPush(b, link, r, "new", origin);
+    return { ok: true, order: this.#orderOut(r, "shop") };
+  }
+  async shopCancel(key, pass, id, origin = "") {
+    const s = this.#shopLink(key);
+    if (!s.link) return s;
+    const ok = await this.#shopPass(s.link, pass);
+    if (ok.error) return ok;
+    const r = this.#orderRow(id, s.b.id);
+    if (!r || r.link !== key) return { error: "unknown" };
+    if (r.status === "cancelled") return { ok: true, order: this.#orderOut(r, "shop") };
+    if (r.status !== "new" || r.invoice_id) return { error: "locked", order: this.#orderOut(r, "shop") };
+    const now = new Date().toISOString();
+    this.sql.exec("UPDATE shop_orders SET status = 'cancelled', cancelled_at = ?, cancelled_by = 'shop', updated = ?, rev = rev + 1 WHERE id = ?", now, now, id);
+    const after = this.#orderRow(id, s.b.id);
+    this.#orderPush(s.b, s.link, after, "cancelled", origin);
+    return { ok: true, order: this.#orderOut(after, "shop") };
+  }
+  /** A push alert to the rep's phone (even with Marlon closed), in the background. */
+  #orderPush(b, link, r, kind, origin) {
+    if (!SIGN_KEY_OK(this.env)) return;
+    const device = this.#linkRep(b, link);
+    this.ctx.waitUntil(this.#pushSigned(b.id, device, { type: "shoporder", kind, id: r.id, number: r.number, shop: r.shop, delivery: r.delivery }, origin || "mailto:noreply@invalid")
+      .catch((e) => console.error("order push failed", e?.message)));
+  }
+
+  // The rep's phone.
+  #repOrders(key, device) {
+    const b = this.#activePhone(key, device);
+    if (!b) return { error: "off" };
+    if (!this.#ordersOk(b)) return { error: "notorders", b };
+    return { b };
+  }
+  /** Links (and their orders) that belong to this phone: a team rep's own shops; a solo business's phones share all. */
+  #myLinks(b, device) {
+    const all = this.sql.exec("SELECT * FROM shop_links WHERE buyer = ? ORDER BY created", b.id).toArray();
+    return b.kind === "team" ? all.filter((l) => this.#linkRep(b, l) === device) : all;
+  }
+  #linkOut(l, origin) {
+    return { key: l.key, link: `${origin}/o?s=${l.key}`, shop: l.shop, address: l.address || "", created: l.created, passSet: Boolean(l.pass_hash), off: Boolean(l.off), openedAt: l.opened_at || null };
+  }
+  repOrders(key, device, origin) {
+    const r = this.#repOrders(key, device);
+    if (r.error === "notorders") return { ok: true, on: false };
+    if (r.error) return r;
+    const { b } = r;
+    const links = this.#myLinks(b, device);
+    const keys = new Set(links.map((l) => l.key));
+    const owed = this.#owedByShop(b);
+    const from = new Date(Date.now() - 60 * 86_400_000).toISOString();
+    const orders = this.sql.exec("SELECT * FROM shop_orders WHERE buyer = ? AND (created >= ? OR status IN ('new', 'packing', 'packed')) ORDER BY created DESC LIMIT 500", b.id, from).toArray()
+      .filter((o) => keys.has(o.link)).map((o) => this.#orderOut(o, "rep", { owed }));
+    const oos = this.sql.exec("SELECT product, name, since FROM shop_oos WHERE buyer = ? ORDER BY name COLLATE NOCASE", b.id).toArray().map((x) => ({ id: x.product, name: x.name, since: x.since }));
+    return { ok: true, on: true, company: b.name, warehouse: Boolean(b.kind === "team" && b.warehouseOn), team: b.kind === "team", links: links.map((l) => this.#linkOut(l, origin)), orders, oos };
+  }
+  repLinkCreate(key, device, shop, address, origin) {
+    const r = this.#repOrders(key, device);
+    if (r.error) return { error: r.error };
+    const { b } = r;
+    if (this.sql.exec("SELECT COUNT(*) AS n FROM shop_links WHERE buyer = ?", b.id).toArray()[0].n >= 5000) return { error: "limit" };
+    const mine = this.#myLinks(b, device).find((l) => shopKey(l.shop) === shopKey(shop));
+    if (mine) return { ok: true, existed: true, link: this.#linkOut(mine, origin) };
+    const d = b.phones.find((x) => x.device === device);
+    const k = randomHex(16);
+    this.sql.exec("INSERT INTO shop_links (key, buyer, slot, device, shop, address, created) VALUES (?, ?, ?, ?, ?, ?, ?)", k, b.id, d?.slotKey || null, device, shop, address, new Date().toISOString());
+    return { ok: true, link: this.#linkOut(this.sql.exec("SELECT * FROM shop_links WHERE key = ?", k).one(), origin) };
+  }
+  /** The rep switches a shop's link off or on, resets its ordering password, or gives it a new link (the old one stops). */
+  repLinkSet(key, device, linkKey, { off = null, resetPass = false, renew = false }, origin) {
+    const r = this.#repOrders(key, device);
+    if (r.error) return { error: r.error };
+    const l = this.#myLinks(r.b, device).find((x) => x.key === linkKey);
+    if (!l) return { error: "unknown" };
+    if (off !== null) this.sql.exec("UPDATE shop_links SET off = ? WHERE key = ?", off ? 1 : 0, l.key);
+    if (resetPass) this.sql.exec("UPDATE shop_links SET pass_salt = NULL, pass_hash = NULL, fails = '[]' WHERE key = ?", l.key);
+    let k = l.key;
+    if (renew) {
+      k = randomHex(16);
+      this.sql.exec("UPDATE shop_links SET key = ?, pass_salt = NULL, pass_hash = NULL, fails = '[]', opened_at = NULL WHERE key = ?", k, l.key);
+      this.sql.exec("UPDATE shop_orders SET link = ? WHERE buyer = ? AND link = ?", k, r.b.id, l.key);
+    }
+    return { ok: true, link: this.#linkOut(this.sql.exec("SELECT * FROM shop_links WHERE key = ?", k).one(), origin) };
+  }
+  /** The products the rep can mark out of stock (the company's list, the same the shop links show). */
+  async repProducts(key, device) {
+    const r = this.#repOrders(key, device);
+    if (r.error) return { error: r.error };
+    const p = await this.#orderProducts(r.b);
+    if (p.error) return { error: "inv" };
+    return { ok: true, products: p.all.map((x) => ({ id: x.id, name: x.name, size: x.size, out: p.out.has(x.id) })) };
+  }
+  async repOos(key, device, productId, out) {
+    const r = this.#repOrders(key, device);
+    if (r.error) return { error: r.error };
+    const p = await this.#orderProducts(r.b);
+    if (p.error) return { error: "inv" };
+    const prod = p.all.find((x) => x.id === productId);
+    if (out && !prod) return { error: "unknown" };
+    const d = r.b.phones.find((x) => x.device === device);
+    if (out) this.sql.exec("INSERT INTO shop_oos (buyer, product, name, since, by) VALUES (?, ?, ?, ?, ?) ON CONFLICT(buyer, product) DO NOTHING",
+      r.b.id, prod.id, prod.size ? `${prod.name} ${prod.size}` : prod.name, new Date().toISOString(), String(d?.repName || d?.label || "").slice(0, 60));
+    else this.sql.exec("DELETE FROM shop_oos WHERE buyer = ? AND product = ?", r.b.id, productId);
+    this.sql.exec("UPDATE buyers SET oos_ver = oos_ver + 1 WHERE id = ?", r.b.id);
+    return { ok: true };
+  }
+  /** The rep's phone moves an order on: packing / packed (companies without a warehouse link), delivered, cancelled, or
+   *  "invoiced" (the invoice was made from it: the order locks, so the invoice and the order always match). */
+  repOrderSet(key, device, id, action, { invoiceId = null, invoiceNumber = null } = {}, origin = "") {
+    const r = this.#repOrders(key, device);
+    if (r.error) return { error: r.error };
+    const { b } = r;
+    const o = this.#orderRow(id, b.id);
+    if (!o || !this.#myLinks(b, device).some((l) => l.key === o.link)) return { error: "unknown" };
+    const now = new Date().toISOString();
+    const wh = b.kind === "team" && b.warehouseOn;
+    if (action === "invoiced") {
+      if (o.status === "cancelled") return { error: "cancelled", order: this.#orderOut(o, "rep") };
+      this.sql.exec("UPDATE shop_orders SET invoice_id = ?, invoice_number = ?, invoiced_at = COALESCE(invoiced_at, ?), updated = ? WHERE id = ?", invoiceId, invoiceNumber, now, now, id);
+    } else if (action === "packing" || action === "packed") {
+      if (wh) return { error: "warehouse" };
+      if (!["new", "packing"].includes(o.status) || (action === "packing" && o.status !== "new")) return { error: "status", order: this.#orderOut(o, "rep") };
+      if (action === "packing") this.sql.exec("UPDATE shop_orders SET status = 'packing', packing_at = ?, updated = ?, rev = rev + 1 WHERE id = ?", now, now, id);
+      else this.sql.exec("UPDATE shop_orders SET status = 'packed', packing_at = COALESCE(packing_at, ?), packed_at = ?, updated = ?, rev = rev + 1 WHERE id = ?", now, now, now, id);
+    } else if (action === "delivered") {
+      if (o.status === "cancelled") return { error: "cancelled", order: this.#orderOut(o, "rep") };
+      if (o.status !== "delivered") this.sql.exec("UPDATE shop_orders SET status = 'delivered', delivered_at = ?, updated = ?, rev = rev + 1 WHERE id = ?", now, now, id);
+    } else if (action === "cancel") {
+      if (o.status === "delivered") return { error: "status", order: this.#orderOut(o, "rep") };
+      if (o.status !== "cancelled") this.sql.exec("UPDATE shop_orders SET status = 'cancelled', cancelled_at = ?, cancelled_by = 'rep', updated = ?, rev = rev + 1 WHERE id = ?", now, now, id);
+    } else return { error: "bad" };
+    return { ok: true, order: this.#orderOut(this.#orderRow(id, b.id), "rep", { owed: this.#owedByShop(b) }) };
+  }
+
+  // The boss dashboard: every order from every shop and rep (view only), the shops, and the warehouse link.
+  bossShopOrders(token, origin) {
+    const { b, error } = this.#bossSession(token);
+    if (error) return { error };
+    if (!this.#ordersOk(b)) return { ok: true, on: false };
+    const links = this.sql.exec("SELECT * FROM shop_links WHERE buyer = ? ORDER BY shop COLLATE NOCASE", b.id).toArray();
+    const repOf = new Map(links.map((l) => [l.key, this.#linkRep(b, l)]));
+    const owed = this.#owedByShop(b);
+    const totals = new Map(this.sql.exec("SELECT id, data FROM team_invoices WHERE buyer = ?", b.id).toArray().map((x) => { try { return [x.id, Number(JSON.parse(x.data).total) || 0]; } catch { return [x.id, 0]; } }));
+    const from = new Date(Date.now() - 120 * 86_400_000).toISOString();
+    const orders = this.sql.exec("SELECT * FROM shop_orders WHERE buyer = ? AND (created >= ? OR status IN ('new', 'packing', 'packed')) ORDER BY created DESC LIMIT 3000", b.id, from).toArray()
+      .map((o) => this.#orderOut(o, "boss", { owed, rep: repOf.get(o.link) || "", invTotal: o.invoice_id && totals.has(o.invoice_id) ? totals.get(o.invoice_id) : undefined }));
+    return { ok: true, on: true, orders, shops: links.map((l) => ({ key: l.key, shop: l.shop, rep: repOf.get(l.key) || "", off: Boolean(l.off), passSet: Boolean(l.pass_hash), created: l.created })),
+      warehouse: b.warehouseOn && b.whKey ? { link: `${origin}/w?k=${b.whKey}` } : null,
+      reps: b.phones.map((d, i) => ({ device: d.device, name: d.repName || `Rep ${i + 1}` })) };
+  }
+
+  // The warehouse link: only orders to pack (items, quantities, shop, delivery date). No prices, no sales, no dashboard.
+  #warehouse(whKey) {
+    const row = this.sql.exec("SELECT id FROM buyers WHERE wh_key = ?", whKey).toArray()[0];
+    const b = row ? this.#buyer(row.id) : null;
+    if (!b) return { state: "unknown" };
+    if (!this.#ordersOk(b) || !b.warehouseOn || b.kind !== "team") return { state: "off", company: b.name };
+    return { b };
+  }
+  warehouseOrders(whKey) {
+    const w = this.#warehouse(whKey);
+    if (!w.b) return w;
+    const owed = this.#owedByShop(w.b);
+    const since = new Date(Date.now() - 36 * 3_600_000).toISOString();
+    const rows = this.sql.exec("SELECT * FROM shop_orders WHERE buyer = ? AND (status IN ('new', 'packing') OR (status = 'packed' AND packed_at >= ?)) ORDER BY delivery, created LIMIT 1000", w.b.id, since).toArray();
+    return { state: "ok", company: w.b.name, orders: rows.map((o) => this.#orderOut(o, "warehouse", { owed })) };
+  }
+  warehouseSet(whKey, id, action, origin = "") {
+    const w = this.#warehouse(whKey);
+    if (!w.b) return w;
+    const o = this.#orderRow(id, w.b.id);
+    if (!o) return { error: "unknown" };
+    const now = new Date().toISOString();
+    if (action === "packing") {
+      if (o.status !== "new") return { error: "status", order: this.#orderOut(o, "warehouse") };
+      this.sql.exec("UPDATE shop_orders SET status = 'packing', packing_at = ?, updated = ?, rev = rev + 1 WHERE id = ?", now, now, id);
+    } else if (action === "packed") {
+      if (o.status !== "packing") return { error: "status", order: this.#orderOut(o, "warehouse") };
+      this.sql.exec("UPDATE shop_orders SET status = 'packed', packed_at = ?, updated = ?, rev = rev + 1 WHERE id = ?", now, now, id);
+    } else return { error: "bad" };
+    const after = this.#orderRow(id, w.b.id);
+    const link = this.sql.exec("SELECT * FROM shop_links WHERE key = ?", after.link).toArray()[0];
+    if (link && action === "packed") this.#orderPush(w.b, link, after, "packed", origin);
+    return { ok: true, order: this.#orderOut(after, "warehouse", { owed: this.#owedByShop(w.b) }) };
+  }
+
+  // The console: Marlon Orders on/off (a one-time paid add-on) and the warehouse link.
+  setOrders(id, on, cents = null) {
+    const b = this.#buyer(id);
+    if (!b) return null;
+    this.sql.exec("UPDATE buyers SET orders_on = ?, orders_since = ?, orders_cents = COALESCE(?, orders_cents) WHERE id = ?", on ? 1 : 0, on ? (b.ordersSince || new Date().toISOString()) : b.ordersSince, cents, id);
+    return { buyer: this.#buyer(id) };
+  }
+  setWarehouse(id, { on = null, renew = false }) {
+    const b = this.#buyer(id);
+    if (!b) return { error: "unknown" };
+    if (b.kind !== "team") return { error: "solo" };
+    if (on !== null) this.sql.exec("UPDATE buyers SET wh_on = ? WHERE id = ?", on ? 1 : 0, id);
+    if ((on && !b.whKey) || renew) this.sql.exec("UPDATE buyers SET wh_key = ? WHERE id = ?", randomHex(16), id);
+    return { buyer: this.#buyer(id) };
   }
 
   // ── Marlon Rentals booking link ────────────────────────────────────────────────────────────────────────────
@@ -1565,7 +1944,7 @@ async function api(request, env, path) {
     const device = typeof body.device === "string" && /^[0-9a-f]{32}$/.test(body.device) ? body.device : null;
     if (!key || !device) return json({ ok: false, reason: "unknown", contact: await stub.contact() }, 403);
     const r = await stub.activate(key, device, deviceLabel(request.headers.get("User-Agent") || ""), { onlyKnown: path === "/api/check" });
-    return r.ok ? json({ ok: true, team: Boolean(r.team), company: r.company || "", repName: r.repName || "", pro: Boolean(r.pro), termsAt: r.termsAt || null, proTermsAt: r.proTermsAt || null,
+    return r.ok ? json({ ok: true, team: Boolean(r.team), company: r.company || "", repName: r.repName || "", pro: Boolean(r.pro), orders: Boolean(r.orders), termsAt: r.termsAt || null, proTermsAt: r.proTermsAt || null,
       businessType: r.businessType || null, bothTypes: Boolean(r.bothTypes), linked: Boolean(r.linked), linkedAt: r.linkedAt || null, linkedStore: r.linkedStore || "" })
       : json({ ok: false, reason: r.reason, contact: await stub.contact() }, 403);
   }
@@ -1852,7 +2231,7 @@ async function api(request, env, path) {
     if (r.error === "inv") return json({ error: "Marlon Inventory couldn't be reached. Try again in a minute." }, 503);
     if (r.error === "notlinked") return json({ error: "This company's Marlon Inventory link was switched off. Pull down to refresh." }, 409);
     if (r.error === "duplicate") return json({ error: "You already have a product with that name and size." }, 409);
-    if (r.error === "limit") return json({ error: `A company can save up to ${SHELF_MAX_PRODUCTS} products.` }, 409);
+    if (r.error === "limit") return json({ error: `A company can save up to ${(r.max || SHELF_MAX_PRODUCTS).toLocaleString("en-US")} products.` }, 409);
     if (r.error === "photos") return json({ error: `Each product can have up to ${PRODUCT_PHOTOS} photos. Delete one first.` }, 409);
     if (r.error === "unknown") return json({ error: "That product or photo isn't in your company's list." }, 404);
     return json(r);
@@ -1931,6 +2310,124 @@ async function api(request, env, path) {
     if (r.error === "unknown") return json({ error: "That rep place isn't here." }, 404);
     const origin = new URL(request.url).origin;
     return json({ ok: true, link: r.key ? `${origin}/?k=${r.key}` : null, n: r.n ?? n, slots: r.slots.map((x) => ({ ...x, link: `${origin}/?k=${x.key}`, key: undefined })) });
+  }
+  // ── Marlon Orders: the shop's order link (/o?s=…), the rep's phone, the boss dashboard and the warehouse link ─────
+  if ((path.startsWith("/api/shop/") || path.startsWith("/api/orders/rep") || path === "/api/boss/shop-orders" || path.startsWith("/api/wh/")) && request.method === "POST") {
+    let body;
+    try { body = await readJson(request, 60000); } catch { return json({ error: "That request was too big or not readable." }, 400); }
+    const origin = new URL(request.url).origin;
+    const txt = (v, n) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+    const oid = (v) => (typeof v === "string" && /^so_[0-9a-f]{16}$/.test(v) ? v : null);
+    const contact = async () => ({ contact: await stub.contact() });
+    if (path.startsWith("/api/shop/")) {
+      const key = hex32(body.s);
+      if (!key) return json({ state: "unknown", error: "This order link isn't valid." }, 404);
+      const pass = typeof body.pass === "string" && /^\d{4}$/.test(body.pass) ? body.pass : null;
+      const shopError = async (r) => {
+        if (r.state === "unknown") return json({ state: "unknown", error: "This order link isn't valid. Ask your sales rep for a new one." }, 404);
+        if (r.state === "off") return json({ state: "off", company: r.company, error: "This order link is switched off. Ask your sales rep." }, 403);
+        if (r.error === "nopass") return json({ error: "Choose your ordering password first.", reason: "nopass" }, 409);
+        if (r.error === "taken") return json({ error: "An ordering password is already set for this shop. Enter it when you send an order.", reason: "taken" }, 409);
+        if (r.error === "wait") return json({ error: "Too many wrong passwords. Wait 15 minutes, then try again.", reason: "wait" }, 429, { "Retry-After": String(r.retryAfter) });
+        if (r.error === "wrong") return json({ error: `That password isn't right.${r.left ? ` ${r.left} more tr${r.left === 1 ? "y" : "ies"} before a 15-minute wait.` : ""}`, reason: "wrong" }, 401);
+        if (r.error === "gone") return json({ error: "An item on your order isn't offered any more. The list has been refreshed: check your order and send it again.", reason: "refresh" }, 409);
+        if (r.error === "oos") return json({ error: `${r.name} just went out of stock. Take it off your order and send it again.`, reason: "refresh" }, 409);
+        if (r.error === "empty") return json({ error: "Add at least one item and how many." }, 400);
+        if (r.error === "locked") return json({ error: r.order?.status === "cancelled" ? "This order was cancelled." : "This order is already being packed, so it can't be changed or cancelled now. Contact your sales rep.", reason: "locked", order: r.order }, 409);
+        if (r.error === "busy-day") return json({ error: "This shop has sent a lot of orders today. Please contact your sales rep." }, 429);
+        if (r.error === "unknown") return json({ error: "That order isn't here any more." }, 404);
+        if (r.error === "busy" || r.state === "busy") return json({ state: "busy", error: "The product list couldn't be loaded just now. Try again in a minute." }, 503);
+        return null;
+      };
+      let r;
+      if (path === "/api/shop/info") r = await stub.shopInfo(key, typeof body.since === "string" ? body.since.slice(0, 60) : null);
+      else if (path === "/api/shop/password") {
+        if (!pass) return json({ error: "The password is 4 numbers." }, 400);
+        if (/^(\d)\1{3}$/.test(pass) || ["1234", "4321", "0123", "9876"].includes(pass)) return json({ error: "That password is too easy to guess. Choose 4 other numbers." }, 400);
+        r = await stub.shopSetPass(key, pass);
+      } else {
+        if (!pass) return json({ error: "Type your 4-number ordering password.", reason: "pass" }, 400);
+        if (path === "/api/shop/orders") r = await stub.shopOrders(key, pass);
+        else if (path === "/api/shop/cancel") { const id = oid(body.id); if (!id) return json({ error: "bad request" }, 400); r = await stub.shopCancel(key, pass, id, origin); }
+        else if (path === "/api/shop/order") {
+          const id = body.id === undefined || body.id === null ? null : oid(body.id);
+          if (body.id && !id) return json({ error: "bad request" }, 400);
+          const raw = Array.isArray(body.lines) ? body.lines.slice(0, 400) : [];
+          const lines = [];
+          for (const l of raw) {
+            const pid = typeof l?.id === "string" && /^[A-Za-z0-9_:.-]{1,80}$/.test(l.id) ? l.id : null;
+            const qty = typeof l?.qty === "number" ? l.qty : Number(l?.qty);
+            if (!pid || !Number.isFinite(qty) || qty <= 0) continue;
+            if (qty > 99999) return json({ error: "One of the amounts is too big. Check it and try again." }, 400);
+            lines.push({ id: pid, qty: Math.round(qty * 100) / 100 });
+          }
+          if (!lines.length) return json({ error: "Add at least one item and how many." }, 400);
+          const delivery = typeof body.delivery === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.delivery) ? body.delivery : null;
+          if (!delivery) return json({ error: "Choose the delivery date.", field: "delivery" }, 400);
+          if (delivery < addDays(todayUTC(), -1) || delivery > addDays(todayUTC(), 90)) return json({ error: "Choose a delivery date from today, up to 90 days ahead.", field: "delivery" }, 400);
+          r = await stub.shopOrder(key, pass, { id, lines, delivery, note: txt(body.note, 200) }, origin);
+        } else return json({ error: "not found" }, 404);
+      }
+      return (await shopError(r)) || json(r);
+    }
+    if (path.startsWith("/api/orders/rep")) {
+      const key = hex32(body.key), device = hex32(body.device);
+      if (!key || !device) return json({ error: "This phone isn't set up." }, 400);
+      let r;
+      if (path === "/api/orders/rep") r = await stub.repOrders(key, device, origin);
+      else if (path === "/api/orders/rep/link") {
+        const shop = txt(body.shop, 60), address = txt(body.address, 120);
+        if (!shop) return json({ error: "Type the shop's name." }, 400);
+        r = await stub.repLinkCreate(key, device, shop, address, origin);
+      } else if (path === "/api/orders/rep/link-set") {
+        const lk = hex32(body.link);
+        if (!lk) return json({ error: "bad request" }, 400);
+        r = await stub.repLinkSet(key, device, lk, { off: typeof body.off === "boolean" ? body.off : null, resetPass: body.resetPass === true, renew: body.renew === true }, origin);
+      } else if (path === "/api/orders/rep/products") r = await stub.repProducts(key, device);
+      else if (path === "/api/orders/rep/oos") {
+        const pid = typeof body.id === "string" && /^[A-Za-z0-9_:.-]{1,80}$/.test(body.id) ? body.id : null;
+        if (!pid) return json({ error: "bad request" }, 400);
+        r = await stub.repOos(key, device, pid, Boolean(body.out));
+      } else if (path === "/api/orders/rep/set") {
+        const id = oid(body.id), action = ["invoiced", "packing", "packed", "delivered", "cancel"].includes(body.action) ? body.action : null;
+        if (!id || !action) return json({ error: "bad request" }, 400);
+        const invoiceId = typeof body.invoiceId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(body.invoiceId) ? body.invoiceId : null;
+        const invoiceNumber = Number.isInteger(body.invoiceNumber) && body.invoiceNumber > 0 ? body.invoiceNumber : null;
+        if (action === "invoiced" && !invoiceId) return json({ error: "bad request" }, 400);
+        r = await stub.repOrderSet(key, device, id, action, { invoiceId, invoiceNumber }, origin);
+      } else return json({ error: "not found" }, 404);
+      if (r.error === "off") return json({ error: "This phone is switched off.", reason: "off", ...(await contact()) }, 403);
+      if (r.error === "notorders") return json({ error: "Marlon Orders isn't switched on for your company.", reason: "notorders" }, 403);
+      if (r.error === "unknown") return json({ error: "That isn't here any more." }, 404);
+      if (r.error === "inv") return json({ error: "Marlon Inventory couldn't be reached. Try again in a minute." }, 503);
+      if (r.error === "limit") return json({ error: "Your company has reached 5,000 shop links." }, 409);
+      if (r.error === "warehouse") return json({ error: "Your warehouse packs the orders: it marks them packing and packed." }, 409);
+      if (r.error === "cancelled") return json({ error: "This order was cancelled.", order: r.order }, 409);
+      if (r.error === "status") return json({ error: "That order has already moved on. It's been refreshed.", order: r.order }, 409);
+      if (r.error) return json({ error: "bad request" }, 400);
+      return json(r);
+    }
+    if (path === "/api/boss/shop-orders") {
+      const r = await stub.bossShopOrders((request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, ""), origin);
+      if (r.error === "signin") return json({ error: "Please enter your passcode again." }, 401);
+      if (r.error === "off") return json({ error: "This phone's access has been switched off.", reason: "off", ...(await contact()) }, 403);
+      return json(r);
+    }
+    // The warehouse link.
+    const wk = hex32(body.k);
+    if (!wk) return json({ state: "unknown", error: "This warehouse link isn't valid." }, 404);
+    let r;
+    if (path === "/api/wh/orders") r = await stub.warehouseOrders(wk);
+    else if (path === "/api/wh/set") {
+      const id = oid(body.id), action = body.action === "packing" || body.action === "packed" ? body.action : null;
+      if (!id || !action) return json({ error: "bad request" }, 400);
+      r = await stub.warehouseSet(wk, id, action, origin);
+    } else return json({ error: "not found" }, 404);
+    if (r.state === "unknown") return json({ state: "unknown", error: "This warehouse link isn't valid. Ask for the new one." }, 404);
+    if (r.state === "off") return json({ state: "off", company: r.company, error: "This warehouse link is switched off." }, 403);
+    if (r.error === "status") return json({ error: "Someone already moved this order on. The list has been refreshed.", order: r.order }, 409);
+    if (r.error) return json({ error: "That order isn't here any more." }, 404);
+    return json(r);
   }
   // ── Marlon Rentals booking link: the public booking page and the owner dashboard's Bookings ──────────────────
   // A booking item's photo on the public booking page (cached: the address changes when the photo changes).
@@ -2094,6 +2591,27 @@ async function api(request, env, path) {
     if (body.pro && reps === null && !cur.pro && !cur.proRepsSaved) return json({ error: "Say how many reps they have before switching Pro on." }, 400);
     const r = await stub.setPro(id, Boolean(body.pro), Math.round(pct * 100) / 100, reps, typeof body.startDate === "string" ? body.startDate : null);
     return r ? json(r) : json({ error: "not found" }, 404);
+  }
+  // Marlon Orders (a one-time paid add-on) and its warehouse link.
+  if ((path === "/api/console/orders" || path === "/api/console/warehouse") && request.method === "POST") {
+    let body;
+    try { body = await readJson(request, 500); } catch { return json({ error: "bad request" }, 400); }
+    const id = hex32(body.id);
+    if (!id) return json({ error: "bad request" }, 400);
+    if (path === "/api/console/orders") {
+      let cents = null;
+      if (body.amount !== undefined && body.amount !== null && String(body.amount).trim() !== "") {
+        const amount = typeof body.amount === "number" ? body.amount : Number(String(body.amount).replace(/[$,\s]/g, ""));
+        if (!Number.isFinite(amount) || amount < 0 || amount > 1e7) return json({ error: "Type what they paid for Marlon Orders (0 or more)." }, 400);
+        cents = Math.round(amount * 100);
+      }
+      const r = await stub.setOrders(id, Boolean(body.on), cents);
+      return r ? json(r) : json({ error: "not found" }, 404);
+    }
+    const r = await stub.setWarehouse(id, { on: typeof body.on === "boolean" ? body.on : null, renew: body.renew === true });
+    if (r.error === "solo") return json({ error: "A warehouse link is for team companies (with reps)." }, 409);
+    if (r.error) return json({ error: "not found" }, 404);
+    return json(r);
   }
   if (path === "/api/console/business-type" && request.method === "POST") {
     let body;
