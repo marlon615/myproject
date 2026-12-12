@@ -1,0 +1,25 @@
+{
+  "name": "fullchair",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Booking app for barbers, hairdressers and hair and makeup artists. M. D. Williams Enterprise.",
+  "type": "module",
+  "scripts": {
+    "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=spec test/*.test.js",
+    "dev": "wrangler dev",
+    "db:migrate:local": "wrangler d1 migrations apply fullchair_db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply fullchair_db --remote",
+    "deploy": "wrangler deploy",
+    "check": "wrangler deploy --dry-run --outdir dist"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0"
+  },
+  "devDependencies": {
+    "jsqr": "^1.4.0",
+    "wrangler": "^4.0.0"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

@@ -1,0 +1,237 @@
+// FullChair private owner dashboard. Only the owner key opens it.
+import {
+  h, mount, api, money, fmtDate, ago, initials, phonePretty, toast, sheet, confirmSheet, busy, field, input, select, copyText, toCents, centsToInput, registerSW,
+} from '/common.js';
+
+const $top = document.getElementById('top');
+const $view = document.getElementById('view');
+const S = { data: null, q: '', filter: 'all' };
+
+const ACCESS = {
+  active: ['Paid', 'good'], trial: ['Trial', 'gold'], grace: ['Due', 'warn'], unpaid: ['Unpaid · off', 'bad'], off: ['Switched off', 'bad'],
+};
+const TRADE = { barber: 'Barber', hair: 'Hair', makeup: 'Makeup', hair_makeup: 'Hair and makeup', nails: 'Nails', lashes: 'Lashes and brows', other: 'Other' };
+
+function topbar(sub) {
+  mount($top, h('div.row.between',
+    h('div.grow', h('div.title', 'FullChair Owner'), sub ? h('div.sub', sub) : null),
+    S.data ? h('button.btn.xs.ghost', { onclick: logout }, 'Log out') : null));
+}
+
+function loginView(msg) {
+  S.data = null;
+  topbar('Private');
+  const key = input({ type: 'password', autocomplete: 'current-password', placeholder: 'Owner key' });
+  const err = h('div.err' + (msg ? '' : '.hidden'), msg || '');
+  const go = (btn) => busy(btn, async () => {
+    try {
+      await api('POST', '/api/owner/login', { key: key.value });
+      load();
+    } catch (e) { err.textContent = e.message; err.classList.remove('hidden'); }
+  });
+  const btn = h('button.btn.primary.block', { onclick: (e) => go(e.currentTarget) }, 'Open dashboard');
+  key.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(btn); });
+  mount($view, h('div.authbox.stack', { style: { marginTop: '40px' } }, h('h2', 'Owner login'), h('p.muted.small', 'For the FullChair owner only.'), key, err, btn));
+  setTimeout(() => key.focus(), 50);
+}
+
+async function logout() {
+  await api('POST', '/api/owner/logout').catch(() => {});
+  loginView();
+}
+
+async function load() {
+  try {
+    S.data = await api('GET', '/api/owner/overview');
+  } catch (e) {
+    if (e.status === 401) return loginView();
+    mount($view, h('div.empty', h('p', e.message), h('button.btn', { onclick: load }, 'Try again')));
+    return;
+  }
+  draw();
+}
+
+function cur(c) { return c || S.data.summary.currency || 'USD'; }
+
+function draw() {
+  const d = S.data;
+  const s = d.summary;
+  topbar(`${s.workers} worker${s.workers === 1 ? '' : 's'} signed up`);
+  const q = input({ type: 'search', placeholder: 'Search name, email, phone or link', value: S.q });
+  const listBox = h('div');
+  const drawList = () => {
+    const term = S.q.trim().toLowerCase();
+    const rows = d.workers.filter((w) => {
+      if (S.filter === 'due' && !['grace', 'unpaid'].includes(w.access.state)) return false;
+      if (S.filter === 'unpaid' && w.paid_this_month) return false;
+      if (S.filter === 'trial' && w.access.state !== 'trial') return false;
+      if (S.filter === 'off' && w.access.usable) return false;
+      if (!term) return true;
+      return [w.business_name, w.email, w.phone, w.slug].some((x) => String(x || '').toLowerCase().includes(term));
+    });
+    mount(listBox, rows.length ? h('div.list', rows.map(workerRow)) : h('div.empty', h('p', 'No workers match.')));
+  };
+  q.addEventListener('input', () => { S.q = q.value; drawList(); });
+  const filters = [['all', 'All'], ['unpaid', 'Not paid this month'], ['due', 'Due or unpaid'], ['trial', 'Trial'], ['off', 'Off']];
+  const chips = h('div.row', { style: { flexWrap: 'wrap', gap: '6px' } }, filters.map(([v, l]) => h('button.chip', {
+    class: S.filter === v ? 'gold' : '', style: { cursor: 'pointer', border: 0 },
+    onclick: () => { S.filter = v; draw(); },
+  }, l)));
+  mount($view, h('div.stack',
+    h('div.stats.three',
+      stat(s.workers, 'Signed up'), stat(s.paying, 'Paying', 'good'), stat(s.trial, 'On trial'),
+      stat(s.due, 'Due or unpaid', s.due ? 'warn' : ''), stat(s.off, 'Switched off', s.off ? 'bad' : ''),
+      stat(money(s.collected_this_month_cents, cur()), 'Collected this month', 'good')),
+    h('p.small.muted', `Monthly value of paying workers: ${money(s.monthly_value_cents, cur())}`),
+    q, chips, listBox,
+    h('div.section-label', 'Plans'),
+    h('div.list', d.plans.map((p) => h('button.item', { onclick: () => planSheet(p) },
+      h('div.grow', h('div', p.name), h('div.small.muted', p.description || p.id)),
+      h('div.num', `${money(p.price_cents, p.currency)}/mo`), h('span.chev', '›')))),
+    h('p.tiny.faint.center', 'FullChair · M. D. Williams Enterprise')));
+  drawList();
+}
+
+function stat(v, l, cls = '') { return h('div.stat', h('div.v' + (cls ? '.' + cls : ''), v), h('div.l', l)); }
+
+function workerRow(w) {
+  const [label, tone] = ACCESS[w.access.state] || [w.access.state, ''];
+  return h('button.item', { onclick: () => workerSheet(w.id) },
+    h('div.avatar', initials(w.business_name)),
+    h('div.grow',
+      h('div.ellipsis', w.business_name),
+      h('div.small.muted.ellipsis', [TRADE[w.trade] || w.trade, w.plan_name, `joined ${fmtDate(new Date(w.created_at).toISOString().slice(0, 10), { year: true })}`].filter(Boolean).join(' · ')),
+      h('div.tiny.faint', `${w.usage.bookings_30d} bookings · ${w.usage.clients} clients · active ${w.usage.active_days_30d} of 30 days${w.last_active_at ? ` · seen ${ago(w.last_active_at)}` : ''}`)),
+    h('div.stack-sm.right',
+      h('span.chip.' + tone, label),
+      h('span.tiny' + (w.paid_this_month ? '.good' : '.faint'), w.paid_this_month ? 'Paid this month' : 'Not paid this month')));
+}
+
+async function workerSheet(id) {
+  const r = await api('GET', `/api/owner/workers/${id}`);
+  const w = r.worker;
+  const [label, tone] = ACCESS[w.access.state] || [w.access.state, ''];
+  const plan = S.data.plans.find((p) => p.id === w.plan) || S.data.plans[0];
+  sheet((close) => {
+    const st = r.stats;
+    return h('div.stack',
+      h('div.row', h('div.avatar', initials(w.business_name)), h('div.grow', h('h2.ellipsis', w.business_name), h('div.small.muted', TRADE[w.trade] || w.trade)), h('span.chip.' + tone, label)),
+      h('div.list',
+        rowKV('Email', w.email), rowKV('WhatsApp', phonePretty(w.phone) || 'Not given'),
+        rowKV('Booking link', h('a', { href: r.booking_url, target: '_blank', rel: 'noopener' }, r.booking_url.replace(/^https?:\/\//, ''))),
+        rowKV('Joined', fmtDate(new Date(w.created_at).toISOString().slice(0, 10), { year: true })),
+        rowKV('Plan', `${plan?.name || w.plan} · ${money(plan?.price_cents, plan?.currency)}/mo`),
+        rowKV(w.access.state === 'trial' ? 'Trial ends' : 'Paid until', w.access.until ? fmtDate(w.access.until, { year: true }) : 'Not paid yet'),
+        rowKV('Last active', w.last_active_at ? ago(w.last_active_at) : 'Never'),
+        rowKV('AI replies', w.ai_enabled ? 'On' : 'Off'),
+        rowKV('Connected', r.channels.length ? r.channels.map((c) => `${c.kind} (${c.display})`).join(', ') : 'Nothing yet')),
+      h('div.stats',
+        stat(st.bookings, 'Bookings, 30 days'), stat(st.total_clients, 'Clients'),
+        stat(`${st.no_show_rate}%`, 'No-shows'), stat(money(st.revenue_cents, w.currency), 'Their takings', 'good')),
+      h('div.btns',
+        h('button.btn.primary', { onclick: () => paidSheet(w, plan) }, 'Mark paid'),
+        h('button.btn', { onclick: (e) => noticeSend(e.currentTarget, w) }, 'Payment notice')),
+      h('div.btns',
+        w.status === 'off'
+          ? h('button.btn.good', { onclick: (e) => setStatus(e.currentTarget, w, 'active') }, 'Switch on')
+          : h('button.btn.bad', { onclick: (e) => setStatus(e.currentTarget, w, 'off') }, 'Switch off'),
+        h('button.btn.ghost', { onclick: () => planPick(w) }, 'Change plan')),
+      h('div.section-label', 'Fee payments'),
+      r.payments.length ? h('div.list', r.payments.map((p) => h('div.item', { style: { cursor: 'default' } },
+        h('div.grow', h('div', `${money(p.amount_cents, p.currency)} · ${p.method}`), h('div.small.muted', `${fmtDate(p.period_from)} to ${fmtDate(p.period_to, { year: true })}${p.note ? ' · ' + p.note : ''}`)),
+        h('button.btn.xs.ghost', { onclick: (e) => busy(e.currentTarget, async () => { if (!(await confirmSheet('Undo this payment?', 'Their paid-until date moves back.', 'Undo', 'bad'))) return; await api('DELETE', `/api/owner/payments/${p.id}`); toast('Payment undone'); await load(); workerSheet(id); }) }, 'Undo')))) : h('p.small.muted', 'No fee payments yet.'),
+      r.notices.length ? [h('div.section-label', 'Notices sent'), h('div.stack-sm', r.notices.slice(0, 5).map((n) => h('div.small.muted', `${ago(n.created_at)} · ${n.read_at ? 'read' : 'not read yet'}: ${n.message}`)))] : null,
+      h('button.btn.ghost.block', { onclick: (e) => resetPw(e.currentTarget, w) }, 'Reset their password'),
+      h('button.btn.ghost.block', { onclick: close }, 'Close'));
+  });
+}
+
+function rowKV(k, v) { return h('div.item', { style: { cursor: 'default' } }, h('div.small.muted', { style: { width: '110px' } }, k), h('div.grow.right.ellipsis', v)); }
+
+async function setStatus(btn, w, status) {
+  const off = status === 'off';
+  if (!(await confirmSheet(off ? `Switch off ${w.business_name}?` : `Switch on ${w.business_name}?`, off ? 'Their app, booking link and AI replies stop until you switch them back on. Their data is kept.' : 'Their account works again. If their fee is overdue it stays paused until you mark them paid.', off ? 'Switch off' : 'Switch on', off ? 'bad' : 'primary'))) return;
+  await busy(btn, async () => {
+    await api('POST', `/api/owner/workers/${w.id}/status`, { status });
+    toast(off ? 'Switched off' : 'Switched on');
+    await load();
+    workerSheet(w.id);
+  });
+}
+
+function paidSheet(w, plan) {
+  sheet((close) => {
+    const months = select([1, 2, 3, 6, 12].map((n) => [n, `${n} month${n === 1 ? '' : 's'}`]), 1);
+    const amount = input({ inputmode: 'decimal', value: centsToInput(plan?.price_cents) });
+    const method = select([['bank', 'Bank transfer'], ['lynk', 'Lynk'], ['cash', 'Cash'], ['free', 'Free (no charge)']], 'bank');
+    const note = input({ placeholder: 'Reference or note (optional)', maxlength: 200 });
+    months.addEventListener('change', () => { amount.value = centsToInput((plan?.price_cents || 0) * Number(months.value)); });
+    return h('div.stack',
+      h('h2', `Mark ${w.business_name} paid`),
+      h('div.grid2', field('Months', months), field(`Amount (${plan?.currency || 'USD'})`, amount)),
+      field('Paid by', method), field('Note', note),
+      h('button.btn.primary.block', {
+        onclick: (e) => busy(e.currentTarget, async () => {
+          const r = await api('POST', `/api/owner/workers/${w.id}/paid`, { months: Number(months.value), amount_cents: method.value === 'free' ? 0 : toCents(amount.value), method: method.value, note: note.value });
+          toast(`Paid until ${fmtDate(r.payment?.to || r.worker?.paid_until || '', { year: true })}`);
+          close();
+          await load();
+          workerSheet(w.id);
+        }),
+      }, 'Mark paid'));
+  });
+}
+
+async function noticeSend(btn, w) {
+  sheet((close) => {
+    const msg = h('textarea.input', { placeholder: 'Leave empty to send the standard payment reminder', maxlength: 600, style: { minHeight: '100px' } });
+    return h('div.stack',
+      h('h2', 'Payment notice'),
+      h('p.small.muted', 'It shows in their app straight away. Then you can also open your own WhatsApp with the same message to send it yourself.'),
+      msg,
+      h('button.btn.primary.block', {
+        onclick: (e) => busy(e.currentTarget, async () => {
+          const r = await api('POST', `/api/owner/workers/${w.id}/notice`, { message: msg.value });
+          toast('Notice shown in their app');
+          close();
+          sheet(() => h('div.stack',
+            h('h2', 'Notice sent in the app'),
+            h('p.small', r.notice.message),
+            r.whatsapp_link ? h('a.btn.wa.block', { href: r.whatsapp_link, target: '_blank', rel: 'noopener' }, 'Also send on my WhatsApp') : h('p.small.muted', 'They have no WhatsApp number on file.'),
+            h('button.btn.ghost.block', { onclick: () => workerSheet(w.id) }, 'Back')));
+        }),
+      }, 'Send in their app'));
+  });
+}
+
+function planPick(w) {
+  sheet((close) => {
+    const p = select(S.data.plans.map((x) => [x.id, `${x.name} · ${money(x.price_cents, x.currency)}/mo`]), w.plan);
+    return h('div.stack', h('h2', 'Change plan'), field('Plan', p),
+      h('button.btn.primary.block', { onclick: (e) => busy(e.currentTarget, async () => { await api('POST', `/api/owner/workers/${w.id}/plan`, { plan: p.value }); toast('Plan changed'); close(); await load(); workerSheet(w.id); }) }, 'Save'));
+  });
+}
+
+function planSheet(p) {
+  sheet((close) => {
+    const name = input({ value: p.name, maxlength: 40 });
+    const price = input({ inputmode: 'decimal', value: centsToInput(p.price_cents) });
+    return h('div.stack', h('h2', 'Edit plan'), field('Name', name), field(`Monthly price (${p.currency})`, price, 'New prices apply from the next payment you mark.'),
+      h('button.btn.primary.block', { onclick: (e) => busy(e.currentTarget, async () => { await api('PATCH', `/api/owner/plans/${p.id}`, { name: name.value, price_cents: toCents(price.value) }); toast('Plan saved'); close(); load(); }) }, 'Save'));
+  });
+}
+
+async function resetPw(btn, w) {
+  if (!(await confirmSheet(`Reset the password for ${w.business_name}?`, 'They are logged out everywhere and get a temporary password from you.', 'Reset password', 'bad'))) return;
+  await busy(btn, async () => {
+    const r = await api('POST', `/api/owner/workers/${w.id}/reset-password`);
+    sheet(() => h('div.stack',
+      h('h2', 'Temporary password'),
+      h('p.small.muted', 'Give this to them privately. They can change it in Settings after logging in.'),
+      h('div.card.row.between', h('code', { style: { fontSize: '18px' } }, r.temporary_password), h('button.btn.xs', { onclick: () => copyText(r.temporary_password) }, 'Copy')),
+      h('button.btn.ghost.block', { onclick: () => workerSheet(w.id) }, 'Back')));
+  });
+}
+
+load();
+registerSW();
