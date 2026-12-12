@@ -44,7 +44,7 @@
   // ── Contact form ──
   const form = document.getElementById("contact-form");
   if (form) {
-    const topicFor = { buy: "Buy Marlon for my business", pro: "Marlon Pro", help: "Help with Marlon I already have" };
+    const topicFor = { buy: "Buy Marlon for my business", pro: "Marlon Pro", rentals: "Marlon Rentals", inventory: "Marlon Inventory", pay: "Marlon Pay", help: "Help with Marlon I already have" };
     const t = new URLSearchParams(location.search).get("topic");
     if (topicFor[t]) form.elements.topic.value = topicFor[t];
     const msg = document.getElementById("form-msg"), btn = form.querySelector("button[type=submit]");

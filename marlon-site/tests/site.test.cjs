@@ -9,7 +9,7 @@ const { spawn } = require("child_process");
 const path = require("path"), fs = require("fs"), os = require("os");
 const ROOT = path.join(__dirname, ".."), OUT = path.join(__dirname, "output");
 const LIVE = process.env.BASE || null, PORT = 8831, BASE = LIVE || `http://localhost:${PORT}`;
-const PAGES = ["/", "/how-it-works", "/features", "/pro", "/pricing", "/security", "/demo", "/faq", "/about", "/legal", "/privacy", "/contact", "/how-to-pay"];
+const PAGES = ["/", "/products", "/how-it-works", "/features", "/pro", "/pricing", "/security", "/demo", "/faq", "/about", "/legal", "/privacy", "/contact", "/how-to-pay"];
 const EMAIL = "marlonapp.sales@gmail.com";
 let failures = 0;
 const check = (ok, name, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${extra ? "  — " + extra : ""}`); if (!ok) failures++; };
@@ -107,6 +107,12 @@ async function startDev() {
     check(["Works offline", "Rep links locked to one phone", "Boss dashboard", "Voice entry", "Signatures", "WhatsApp, PDF or email"].every((k) => homeText.includes(k)), "the home page names every key benefit");
     const proText = bodyText.find(([p]) => p === "/pro")[1];
     check(/Shelf photo/.test(proText) && /Accountant summary/.test(proText) && /Returns and credit notes/.test(proText), "the Pro page covers shelf photo, accountant summary, returns and credit notes");
+    const prodText = bodyText.find(([p]) => p === "/products")[1];
+    check(["Marlon Rentals", "Marlon Inventory", "Marlon Pay"].every((k) => prodText.includes(k)) && /\$299 paid once/.test(prodText) && /three monthly payments of \$100/.test(prodText)
+      && (prodText.match(/\$149 per store, one-time/g) || []).length === 2, "products page: Rentals $299 (or 3 × $100), Inventory and Marlon Pay $149 per store, one-time");
+    check(!allText.some(([, h]) => /marlon-pay\.marlon615|\/demo\/pay|\/demo\/owner/.test(h)), "no Marlon Pay demo or Marlon Pay app links on the site");
+    const homeProd = bodyText.find(([p]) => p === "/")[1];
+    check(["Marlon Rentals", "Marlon Inventory", "Marlon Pay"].every((k) => homeProd.includes(k)), "the home page shows every Marlon product");
     const priceText = bodyText.find(([p]) => p === "/pricing")[1];
     check(/\$79 one-time, per rep/.test(priceText) && /Covers the first year/.test(priceText) && /Minor updates are always free/.test(priceText) && /\$25 per rep, per month/.test(priceText), "pricing: $79 one-time covering the first year, minor updates free, Pro $25 per rep a month");
 

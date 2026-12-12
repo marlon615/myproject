@@ -16,7 +16,7 @@
 import { FILES, HEADER_RULES } from "./assets.generated.js";
 
 const MAX = { name: 100, company: 120, email: 160, role: 100, reps: 20, topic: 60, message: 4000 };
-const TOPICS = ["Buy Marlon for my business", "Marlon Pro", "A question before buying", "Help with Marlon I already have", "Something else"];
+const TOPICS = ["Buy Marlon for my business", "Marlon Pro", "Marlon Rentals", "Marlon Inventory", "Marlon Pay", "A question before buying", "Help with Marlon I already have", "Something else"];
 const REPS = ["Just me (solo business)", "2–4 reps", "5–9 reps", "10–24 reps", "25–49 reps", "50–99 reps", "100+ reps", "Not sure yet"];
 const PBKDF2_ROUNDS = 5000; // Cloudflare's free plan allows ~10 ms of CPU per request; passcodes must be 10+ characters.
 const SESSION_MS = 12 * 60 * 60 * 1000;
