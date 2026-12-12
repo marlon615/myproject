@@ -1,0 +1,46 @@
+# FullChair (M. D. Williams Enterprise) on Cloudflare Workers + D1.
+name = "fullchair"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+html_handling = "none"
+not_found_handling = "none"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "fullchair_db"
+# Replace with the id that `npx wrangler d1 create fullchair_db` prints.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[triggers]
+# Every 10 minutes: send WhatsApp reminders that are due, tidy old sessions.
+crons = ["*/10 * * * *"]
+
+[observability]
+enabled = true
+
+[vars]
+# Set APP_URL to the live address, for example https://fullchair.YOUR-SUBDOMAIN.workers.dev
+APP_URL = ""
+TRIAL_DAYS = "14"
+GRACE_DAYS = "3"
+OWNER_TIMEZONE = "America/Jamaica"
+META_GRAPH_VERSION = "v23.0"
+WA_REMINDER_TEMPLATE = "appointment_reminder"
+WA_RECEIPT_TEMPLATE = "visit_receipt"
+WA_TEMPLATE_LANG = "en"
+AI_MODEL = "claude-opus-5-5"
+AI_HUMAN_PAUSE_HOURS = "12"
+
+# Secrets: set each with `npx wrangler secret put NAME`. Never put them in this file.
+#   OWNER_KEY             long random key for the owner dashboard (at least 16 characters)
+#   ANTHROPIC_API_KEY     lets the AI read booking messages in any wording (optional: simple rules work without it)
+#   META_APP_ID, META_APP_SECRET, META_CONFIG_ID, META_VERIFY_TOKEN   WhatsApp Business (Embedded Signup)
+#   INSTAGRAM_APP_ID, INSTAGRAM_APP_SECRET                           Instagram messaging
+#   PAY_BANK_DETAILS, PAY_LYNK_HANDLE, OWNER_WHATSAPP                  how workers pay you
