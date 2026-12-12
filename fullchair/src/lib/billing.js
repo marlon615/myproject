@@ -1,12 +1,13 @@
-// The worker's monthly fee to the app owner. No cards: bank transfer, Lynk or cash, marked paid by the owner.
+// The barber's monthly fee for FullChair (US$25 a month after the free trial). Paid online through the payment
+// provider once one is connected (see checkout.js), or marked paid by hand by the owner.
 import { accessState } from './access.js';
 import { addDays, addMonths, fmtDate, localNow, monthStart, zonedToUtc } from './time.js';
-import { bad, nowMs, randomId } from './util.js';
+import { bad, nowMs, planPrice, randomId } from './util.js';
 
-export const SUB_METHODS = ['bank', 'lynk', 'cash', 'free'];
+export const SUB_METHODS = ['online', 'card', 'bank', 'cash', 'free', 'lynk'];
 
 export function ownerToday(env) {
-  return localNow(env.OWNER_TIMEZONE || 'America/Jamaica', nowMs(env)).date;
+  return localNow(env.OWNER_TIMEZONE || 'America/New_York', nowMs(env)).date;
 }
 
 /** Work out the new paid period. Paying early stacks on the end of the current period or trial. */
@@ -18,8 +19,8 @@ export function nextPeriod(worker, today, months) {
   return { from, to };
 }
 
-export async function markSubscriptionPaid(env, worker, { months = 1, amount_cents, method, note = '' }) {
-  if (!SUB_METHODS.includes(method)) throw bad('Method must be bank, lynk, cash or free');
+export async function markSubscriptionPaid(env, worker, { months = 1, amount_cents, method, note = '', provider = null, provider_ref = null }) {
+  if (!SUB_METHODS.includes(method)) throw bad('Method must be online, card, bank, cash or free');
   if (!Number.isInteger(months) || months < 1 || months > 24) throw bad('Months must be 1 to 24');
   const plan = await env.DB.prepare('SELECT * FROM plans WHERE id = ?').bind(worker.plan).first();
   const amount = method === 'free' ? 0 : amount_cents ?? (plan ? plan.price_cents * months : 0);
@@ -28,8 +29,8 @@ export async function markSubscriptionPaid(env, worker, { months = 1, amount_cen
   const period = nextPeriod(worker, today, months);
   const id = randomId();
   await env.DB.batch([
-    env.DB.prepare('INSERT INTO subscription_payments (id, worker_id, amount_cents, currency, method, months, period_from, period_to, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(id, worker.id, amount, plan?.currency || 'USD', method, months, period.from, period.to, note || '', nowMs(env)),
+    env.DB.prepare('INSERT INTO subscription_payments (id, worker_id, amount_cents, currency, method, months, period_from, period_to, note, provider, provider_ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, worker.id, amount, plan?.currency || 'USD', method, months, period.from, period.to, note || '', provider, provider_ref, nowMs(env)),
     // Marking paid also switches the account back on.
     env.DB.prepare(`UPDATE workers SET paid_until = ?, status = 'active' WHERE id = ?`).bind(period.to, worker.id),
   ]);
@@ -43,9 +44,9 @@ export async function ownerOverview(env) {
   const [workers, plans, monthPays, bookings30, clients, active30, channels, lastPays] = await Promise.all([
     env.DB.prepare('SELECT id, slug, business_name, email, phone, trade, plan, status, trial_ends, paid_until, created_at, last_active_at, ai_enabled, currency FROM workers ORDER BY created_at DESC').all(),
     env.DB.prepare('SELECT * FROM plans').all(),
-    env.DB.prepare('SELECT worker_id, SUM(amount_cents) AS total, COUNT(*) AS n FROM subscription_payments WHERE created_at >= ? GROUP BY worker_id').bind(zonedToUtc(env.OWNER_TIMEZONE || 'America/Jamaica', ms, 0)).all(),
+    env.DB.prepare('SELECT worker_id, SUM(amount_cents) AS total, COUNT(*) AS n FROM subscription_payments WHERE created_at >= ? GROUP BY worker_id').bind(zonedToUtc(env.OWNER_TIMEZONE || 'America/New_York', ms, 0)).all(),
     // Bookings made in the last 30 days (whatever day they are for).
-    env.DB.prepare(`SELECT worker_id, COUNT(*) AS n FROM appointments WHERE created_at >= ? GROUP BY worker_id`).bind(zonedToUtc(env.OWNER_TIMEZONE || 'America/Jamaica', from30, 0)).all(),
+    env.DB.prepare(`SELECT worker_id, COUNT(*) AS n FROM appointments WHERE created_at >= ? GROUP BY worker_id`).bind(zonedToUtc(env.OWNER_TIMEZONE || 'America/New_York', from30, 0)).all(),
     env.DB.prepare(`SELECT worker_id, COUNT(*) AS n FROM clients WHERE relation = 'client' GROUP BY worker_id`).all(),
     env.DB.prepare('SELECT worker_id, COUNT(*) AS n FROM activity_days WHERE date >= ? GROUP BY worker_id').bind(from30).all(),
     env.DB.prepare(`SELECT worker_id, kind FROM channels WHERE status = 'connected'`).all(),
@@ -90,11 +91,9 @@ export async function ownerOverview(env) {
 
 export function paymentNoticeText(env, worker, plan, access) {
   const app = 'FullChair';
-  const sym = { USD: 'US$', JMD: 'J$' }[plan?.currency] || `${plan?.currency || ''} `;
-  const price = plan ? `${sym}${(plan.price_cents / 100).toFixed(2).replace(/\.00$/, '')}` : '';
-  const how = [env.PAY_BANK_DETAILS && `Bank transfer: ${env.PAY_BANK_DETAILS}`, env.PAY_LYNK_HANDLE && `Lynk: ${env.PAY_LYNK_HANDLE}`, 'or cash'].filter(Boolean).join('; ');
+  const price = plan ? `${planPrice(plan.price_cents, plan.currency)} a month` : '';
   const when = access.state === 'unpaid' || access.state === 'off'
     ? 'Your account is paused until the payment comes in.'
     : access.until ? `Please pay by ${fmtDate(access.until, true)}.` : '';
-  return `Hi ${worker.business_name}, this is a friendly note from ${app}: your monthly fee${price ? ' of ' + price : ''} is due. ${when} You can pay by ${how}. Thank you! ${app}, M. D. Williams Enterprise`.replace(/\s+/g, ' ').trim();
+  return `Hi ${worker.business_name}, this is a friendly note from ${app}: your plan${price ? ' of ' + price : ''} is due. ${when} You can pay on the My plan page in the app. Thank you! ${app}, M. D. Williams Enterprise`.replace(/\s+/g, ' ').trim();
 }

@@ -3,7 +3,7 @@
 // With the WhatsApp API connected: the cron job sends an approved template message automatically.
 import { accessState } from './access.js';
 import { addDays, fmtDate, fmtTime, localNow } from './time.js';
-import { nowMs, waLink } from './util.js';
+import { nowMs, smsLink, waLink } from './util.js';
 import { firstName } from './rebook.js';
 import { waSendTemplate } from '../messaging/meta.js';
 
@@ -27,6 +27,12 @@ export function reminderText(worker, appt, baseUrl, nowMsValue) {
 export function reminderLink(worker, appt, baseUrl, nowMsValue) {
   if (!appt.client_phone) return null;
   return waLink(appt.client_phone, reminderText(worker, appt, baseUrl, nowMsValue));
+}
+
+/** The same reminder as a text message, for clients who do not use WhatsApp (most US clients). */
+export function reminderSmsLink(worker, appt, baseUrl, nowMsValue) {
+  if (!appt.client_phone) return null;
+  return smsLink(appt.client_phone, reminderText(worker, appt, baseUrl, nowMsValue));
 }
 
 /** Cron: send due reminders through the WhatsApp API for workers who connected it. */

@@ -194,12 +194,22 @@ test('status buttons: arrived, done, no-show, and a cancelled booking cannot com
   const a = (await book(env, slug, { service_ids: [cut.id], date: TUE, start_min: 600 })).data.booking;
   const list = (await call(env, 'GET', `/api/appointments?from=${TUE}&to=${TUE}`, { client })).data.appointments;
   const id = list[0].id;
+  assert.equal(list[0].can_finish, false);
+  // Not before the visit starts: Done and No-show wait for the start time.
+  const early = await call(env, 'POST', `/api/appointments/${id}/status`, { client, body: { status: 'done' } });
+  assert.equal(early.status, 409);
+  assert.equal(early.data.code, 'too_early');
+  assert.equal((await call(env, 'POST', `/api/appointments/${id}/status`, { client, body: { status: 'no_show' } })).status, 409);
+  env.__now += 26 * HOUR; // Tuesday 10:00, the start time
   assert.equal((await call(env, 'POST', `/api/appointments/${id}/status`, { client, body: { status: 'arrived' } })).data.appointment.status, 'arrived');
-  assert.equal((await call(env, 'POST', `/api/appointments/${id}/status`, { client, body: { status: 'done' } })).data.appointment.status, 'done');
+  const done = (await call(env, 'POST', `/api/appointments/${id}/status`, { client, body: { status: 'done' } })).data.appointment;
+  assert.equal(done.status, 'done');
+  assert.equal(done.can_finish, true);
   const badMove = await call(env, 'POST', `/api/appointments/${id}/status`, { client, body: { status: 'no_show' } });
   assert.equal(badMove.status, 400);
   // Cancel a second booking, let another client take its time, then try to put it back.
   const b = await book(env, slug, { service_ids: [cut.id], date: TUE, start_min: 720, phone: '8765550111' });
+  assert.equal(b.status, 201);
   const bid = (await call(env, 'GET', `/api/appointments?from=${TUE}&to=${TUE}`, { client })).data.appointments.find((x) => x.start_min === 720).id;
   await call(env, 'POST', `/api/appointments/${bid}/status`, { client, body: { status: 'cancelled' } });
   assert.equal((await book(env, slug, { service_ids: [cut.id], date: TUE, start_min: 720, phone: '8765550112' })).status, 201);
@@ -212,7 +222,9 @@ test('a no-show frees the time for others', async () => {
   const { env, slug, cut, client } = await scene();
   await book(env, slug, { service_ids: [cut.id], date: TUE, start_min: 600 });
   const id = (await call(env, 'GET', `/api/appointments?from=${TUE}&to=${TUE}`, { client })).data.appointments[0].id;
-  await call(env, 'POST', `/api/appointments/${id}/status`, { client, body: { status: 'no_show' } });
+  env.__now += 26 * HOUR + 15 * 60000; // 15 minutes after the start time
+  assert.equal((await call(env, 'POST', `/api/appointments/${id}/status`, { client, body: { status: 'no_show' } })).status, 200);
+  env.__now -= 26 * HOUR + 15 * 60000; // back to Monday morning to look at Tuesday's free times
   const s = await call(env, 'GET', `/api/public/${slug}/slots?date=${TUE}&services=${cut.id}`);
   assert.ok(s.data.slots.includes(600));
 });

@@ -1,4 +1,5 @@
 // Shared helpers: ids, responses, validation, phone numbers, money.
+import { CURRENCY_SYMBOL, DEFAULT_COUNTRY, country, normalizePhone } from '../../public/countries.js';
 
 export const APP_NAME = 'FullChair';
 export const COMPANY = 'M. D. Williams Enterprise';
@@ -116,21 +117,16 @@ export function emailParam(v) {
 }
 
 // Phone numbers are stored as digits with country code, no plus sign (E.164 without "+").
-// Jamaica: 7-digit local numbers get 1876; 10-digit NANP numbers get a leading 1.
-export function normalizePhone(v, defaultArea = '876') {
-  if (v === undefined || v === null) return null;
-  let d = String(v).replace(/[^\d]/g, '');
-  if (!d) return null;
-  if (d.startsWith('00')) d = d.slice(2);
-  if (d.length === 7) d = '1' + defaultArea + d;
-  else if (d.length === 10) d = '1' + d;
-  if (d.length < 8 || d.length > 15) return null;
-  return d;
-}
+// The rules for each country live in public/countries.js, shared with the pages.
+export { normalizePhone };
 
-export function phoneParam(v, field = 'Phone') {
-  const p = normalizePhone(v);
-  if (!p) throw bad(`Enter a valid ${field.toLowerCase()} number`);
+export function phoneParam(v, field = 'Phone', countryCode = DEFAULT_COUNTRY) {
+  const p = normalizePhone(v, countryCode);
+  if (!p) {
+    const c = country(countryCode);
+    const hint = c.dial === '1' ? 'a 10-digit number' : 'the full number';
+    throw bad(`Enter a valid ${field.toLowerCase()} number: ${hint}, or start with + and the country code`);
+  }
   return p;
 }
 
@@ -154,13 +150,37 @@ export function slugify(s) {
     .slice(0, 40);
 }
 
-const MONEY_SYMBOL = { JMD: 'J$', USD: 'US$', CAD: 'C$', GBP: '£', EUR: '€', TTD: 'TT$', BBD: 'Bds$', XCD: 'EC$' };
-export function formatMoney(cents, currency = 'JMD') {
+export function formatMoney(cents, currency = 'USD') {
   const v = (cents || 0) / 100;
-  const symbol = MONEY_SYMBOL[currency] || currency + ' ';
+  const symbol = CURRENCY_SYMBOL[currency] || currency + ' ';
   return symbol + v.toLocaleString('en-US', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 });
 }
 
 export function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+/** The FullChair plan price, always written with US$ so it is clear in every country. */
+export function planPrice(cents, currency = 'USD') {
+  const v = (cents || 0) / 100;
+  const n = v.toLocaleString('en-US', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 });
+  return currency === 'USD' ? `US$${n}` : formatMoney(cents, currency);
+}
+
+/** A text-message link that opens the phone's own Messages app with the text ready (works on iPhone and Android). */
+export function smsLink(phone, text) {
+  return `sms:+${phone}?&body=${encodeURIComponent(text)}`;
+}
+
+/** The cancel rule in words, the same everywhere the client sees it. */
+export function cancelRuleText(hours) {
+  const h = Number(hours) || 0;
+  if (h <= 0) return 'You can cancel online any time before your appointment.';
+  return `You can cancel online up to ${h} hour${h === 1 ? '' : 's'} before your appointment.`;
+}
+
+/** A map link for the shop address (opens Google Maps, or the phone's maps app). */
+export function mapsLink(address) {
+  const a = String(address || '').trim();
+  return a ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a)}` : null;
 }

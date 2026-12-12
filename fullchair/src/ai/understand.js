@@ -6,6 +6,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { addDays, weekdayOf, DAYS_LONG, isValidTimeZone } from '../lib/time.js';
 import { isDate } from '../lib/util.js';
+import { COUNTRIES } from '../../public/countries.js';
 
 export const INTENTS = ['book', 'availability', 'cancel', 'choice', 'yes', 'no', 'not_booking'];
 export const PARTS = ['morning', 'afternoon', 'evening'];
@@ -96,8 +97,11 @@ export function matchServices(text, services) {
   return result.map((s) => s.id);
 }
 
+/** 12/1 means December 1 in the US and Canada, and 12 January almost everywhere else. */
 function dayMonthOrder(tz) {
-  return tz && tz.startsWith('America/') && tz !== 'America/Jamaica' ? 'md' : 'dm';
+  const c = COUNTRIES.find((x) => x.zones.includes(tz));
+  if (c) return ['US', 'CA'].includes(c.code) ? 'md' : 'dm';
+  return tz && tz.startsWith('America/') ? 'md' : 'dm';
 }
 
 export function parseDate(text, today, tz) {
@@ -248,7 +252,7 @@ Rules:
 - service_ids: only ids from the list above that the client asked for; several if they want a combination (e.g. hair and makeup). Empty if not said.
 - date: YYYY-MM-DD resolved against today, or null. time_min: start time in minutes after midnight (3pm = 900), or null. part_of_day: morning, afternoon or evening if they only gave that.
 - name: only if the client states the name to book under.
-- Clients write in Jamaican Patois, slang and short forms (e.g. "tmrw", "u", "mi wah book", "yuh have time"). Read them the same way.`;
+- Clients write in slang, local dialect and short forms (e.g. "tmrw", "u", "u got time", "can i come thru"). Read them the same way.`;
 }
 
 export function sanitize(result, services, today) {
@@ -286,7 +290,7 @@ async function claudeUnderstand(env, ctx) {
  */
 export async function understand(env, ctx) {
   const today = ctx.today;
-  const timezone = isValidTimeZone(ctx.worker.timezone) ? ctx.worker.timezone : 'America/Jamaica';
+  const timezone = isValidTimeZone(ctx.worker.timezone) ? ctx.worker.timezone : 'America/New_York';
   const rules = () => ruleUnderstand({ text: ctx.text, services: ctx.services, today, timezone, state: ctx.state });
   const reader = env.__ai || (env.ANTHROPIC_API_KEY ? (c) => claudeUnderstand(env, c) : null);
   if (!reader) return rules();

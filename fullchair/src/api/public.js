@@ -3,7 +3,9 @@ import { accessState } from '../lib/access.js';
 import { clientIp, rateLimit } from '../lib/auth.js';
 import { createBooking, findOrCreateClient, removeIfUnused, freeSlots, getAppointment, loadServices, openDays } from '../lib/booking.js';
 import { addDays, fmtDate, fmtTime, localNow } from '../lib/time.js';
-import { HttpError, APP_NAME, bad, notFound, json, readJson, str, int, dateParam, phoneParam, nowMs } from '../lib/util.js';
+import { HttpError, APP_NAME, bad, notFound, json, readJson, str, int, dateParam, phoneParam, nowMs, cancelRuleText, mapsLink } from '../lib/util.js';
+import { country, phoneExample } from '../../public/countries.js';
+import { photoUrl } from './worker.js';
 import { serviceNames } from '../lib/reminders.js';
 
 const MAX_FUTURE_PER_PHONE = 3;
@@ -19,6 +21,12 @@ function isOpen(env, w) {
   return accessState(w, today, env).usable && !!w.accepting_bookings;
 }
 
+/** Services clients can book: only ones with a real price. A link with none is not live yet. */
+async function pricedServices(env, w) {
+  const { results } = await env.DB.prepare('SELECT id, name, duration_min, price_cents, description FROM services WHERE worker_id = ? AND active = 1 AND price_cents > 0 ORDER BY sort, created_at').bind(w.id).all();
+  return results;
+}
+
 function serviceIdsParam(url) {
   return (url.searchParams.get('services') || '').split(',').map((s) => s.trim()).filter(Boolean);
 }
@@ -27,14 +35,19 @@ export async function profile(ctx) {
   const { env, params } = ctx;
   const w = await loadWorker(env, params.slug);
   const open = isOpen(env, w);
+  const c = country(w.country);
   const base = {
     slug: w.slug, business_name: w.business_name, trade: w.trade, bio: w.bio, location: w.location, instagram: w.instagram,
+    map_url: mapsLink(w.location), photo_url: photoUrl(w.slug, w.photo_version),
+    country: c.code, phone_example: phoneExample(c.code),
     currency: w.currency, timezone: w.timezone, open, contact_whatsapp: w.phone ? `https://wa.me/${w.phone}` : null,
-    cancel_notice_hours: w.cancel_notice_hours, booking_window_days: w.booking_window_days,
+    cancel_notice_hours: w.cancel_notice_hours, cancel_rule: cancelRuleText(w.cancel_notice_hours), booking_window_days: w.booking_window_days,
   };
   if (!open) return json({ worker: base, services: [] });
-  const { results } = await env.DB.prepare('SELECT id, name, duration_min, price_cents, description FROM services WHERE worker_id = ? AND active = 1 ORDER BY sort, created_at').bind(w.id).all();
-  return json({ worker: base, services: results });
+  const services = await pricedServices(env, w);
+  // No priced services yet: the link is not live, so the page says booking opens soon.
+  if (!services.length) return json({ worker: { ...base, open: false, not_ready: true }, services: [] });
+  return json({ worker: base, services });
 }
 
 export async function days(ctx) {
@@ -63,10 +76,13 @@ export async function book(ctx) {
   if (b.website) throw bad('Could not book');
   if (!(await rateLimit(env, `book:${clientIp(request)}`, 20, 3600000))) throw new HttpError(429, 'Too many bookings from this device. Please try again later.');
   const name = str(b.name, { field: 'Name', required: true, min: 2, max: 60 });
-  const phone = phoneParam(b.phone, 'WhatsApp');
+  const phone = phoneParam(b.phone, 'Mobile', w.country);
   const date = dateParam(b.date);
   const start_min = int(b.start_min, { field: 'Time', min: 0, max: 1439, required: true });
-  if (!Array.isArray(b.service_ids)) throw bad('Pick at least one service');
+  if (!Array.isArray(b.service_ids) || !b.service_ids.length) throw bad('Pick at least one service');
+  const priced = new Set((await pricedServices(env, w)).map((s) => s.id));
+  if (!priced.size) throw new HttpError(403, 'Online booking opens soon. Please message directly.', 'not_ready');
+  if (b.service_ids.some((id) => !priced.has(String(id)))) throw bad('That service cannot be booked online');
   const note = str(b.note, { field: 'Note', max: 300 }) || '';
 
   const existing = await env.DB.prepare('SELECT * FROM clients WHERE worker_id = ? AND phone = ?').bind(w.id, phone).first();
@@ -92,17 +108,36 @@ function clientView(ctx, w, a) {
   const now = nowMs(ctx.env);
   const cancelBy = a.start_at - w.cancel_notice_hours * 3600000;
   return {
-    token: a.manage_token, business_name: w.business_name, slug: w.slug, location: w.location,
+    token: a.manage_token, business_name: w.business_name, slug: w.slug, location: w.location, map_url: mapsLink(w.location),
     client_name: a.client_name, services: a.services.map((s) => ({ name: s.name, duration_min: s.duration_min, price_cents: s.price_cents })),
     service_text: serviceNames(a.services),
     date: a.date, start_min: a.start_min, end_min: a.end_min, date_text: fmtDate(a.date, true), time_text: fmtTime(a.start_min),
     total_cents: a.total_cents, currency: w.currency, status: a.status,
     can_cancel: a.status === 'booked' && now <= cancelBy,
-    cancel_by: cancelBy, cancel_notice_hours: w.cancel_notice_hours,
+    cancel_by: cancelBy, cancel_notice_hours: w.cancel_notice_hours, cancel_rule: cancelRuleText(w.cancel_notice_hours),
+    cancel_by_text: w.cancel_notice_hours > 0 ? cancelByText(w, a) : null,
     manage_url: `${ctx.baseUrl}/c/${a.manage_token}`,
     ics_url: `${ctx.baseUrl}/api/manage/${a.manage_token}/ics`,
     contact_whatsapp: w.phone ? `https://wa.me/${w.phone}` : null,
   };
+}
+
+/** "Mon, Dec 14 at 11:00 AM": the last moment the client can cancel online, in the shop's time. */
+function cancelByText(w, a) {
+  let m = a.start_min - w.cancel_notice_hours * 60;
+  let d = a.date;
+  while (m < 0) { m += 1440; d = addDays(d, -1); }
+  return `${fmtDate(d, true)} at ${fmtTime(m)}`;
+}
+
+/** GET /api/public/:slug/photo: the barber's photo or logo. */
+export async function photo(ctx) {
+  const { env, params } = ctx;
+  const w = await env.DB.prepare('SELECT id FROM workers WHERE slug = ?').bind(String(params.slug).toLowerCase()).first();
+  const p = w && (await env.DB.prepare('SELECT mime, data, updated_at FROM worker_photos WHERE worker_id = ?').bind(w.id).first());
+  if (!p) throw notFound('No photo');
+  const bin = Uint8Array.from(atob(p.data), (ch) => ch.charCodeAt(0));
+  return new Response(bin, { headers: { 'content-type': p.mime, 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' } });
 }
 
 async function byToken(env, token) {
@@ -126,7 +161,7 @@ export async function cancel(ctx) {
   if (a.status !== 'booked') throw new HttpError(409, 'This booking can no longer be cancelled online.', 'not_cancellable');
   const now = nowMs(env);
   if (now > a.start_at - w.cancel_notice_hours * 3600000) {
-    throw new HttpError(409, `Online cancelling closes ${w.cancel_notice_hours} hours before the appointment. Please message ${w.business_name} directly.`, 'too_late');
+    throw new HttpError(409, `${cancelRuleText(w.cancel_notice_hours)} That time has passed, so please message ${w.business_name} directly.`, 'too_late');
   }
   await env.DB.prepare(`UPDATE appointments SET status = 'cancelled', cancelled_at = ?, updated_at = ?, note = CASE WHEN note = '' THEN 'Cancelled by client' ELSE note || ' (cancelled by client)' END WHERE id = ? AND status = 'booked'`)
     .bind(now, now, a.id).run();

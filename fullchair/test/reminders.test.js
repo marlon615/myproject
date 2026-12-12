@@ -99,6 +99,7 @@ test('rebook nudge: regulars whose usual gap has passed, ready to send from What
   // Haircut rebooks every 3 weeks. Two visits make a regular.
   const v1 = await add('2026-12-14', 540, 'Ray Brown', '8765550310');
   const v2 = await add('2026-12-14', 660, 'One Timer', '8765550311');
+  env.__now += 4 * HOUR; // noon: both visits have started
   await call(env, 'POST', `/api/appointments/${v1.id}/status`, { client, body: { status: 'done' } });
   await call(env, 'POST', `/api/appointments/${v2.id}/status`, { client, body: { status: 'done' } });
   env.__now += 7 * DAY;
@@ -121,10 +122,10 @@ test('rebook nudge: regulars whose usual gap has passed, ready to send from What
 
 test('no rebook nudge for people already booked, or marked friend or family', async () => {
   const { env, client, add } = await scene();
-  for (const start of [540, 660]) {
-    const v = await add('2026-12-14', start, 'Sam', '8765550320');
-    await call(env, 'POST', `/api/appointments/${v.id}/status`, { client, body: { status: 'done' } });
-  }
+  const visits = [];
+  for (const start of [540, 660]) visits.push(await add('2026-12-14', start, 'Sam', '8765550320'));
+  env.__now += 4 * HOUR; // noon: both visits have started
+  for (const v of visits) await call(env, 'POST', `/api/appointments/${v.id}/status`, { client, body: { status: 'done' } });
   env.__now += 22 * DAY;
   assert.equal((await call(env, 'GET', '/api/rebook', { client })).data.nudges.length, 1);
   const future = await add('2027-01-08', 600, 'Sam', '8765550320');

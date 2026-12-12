@@ -7,18 +7,20 @@ FullChair runs on Cloudflare Workers with a D1 database. It installs on the phon
 
 ## What is in it
 
-- **Booking link** for every worker (`/b/their-name`) for the Instagram bio and WhatsApp status, with each service's price shown. Clients see only truly free times: no overlaps, no breaks, nothing outside working hours. A double booking is blocked inside the database itself.
+- **One-screen sign-up**: country, business name, WhatsApp number, shop address and service prices. The country sets the phone code, money and time zone (the US is the default; the time zone is read from the phone). Booking rules start with good defaults under Settings > Advanced.
+- **Booking link** for every worker (`/b/their-name`) for the Instagram bio and WhatsApp status, with each service's price and the shop address shown. A service without a price never shows, and the link opens only once at least one service has a price. The cancel rule is shown before the client confirms. Clients see only truly free times: no overlaps, no breaks, nothing outside working hours. A double booking is blocked inside the database itself.
 - **My QR code**: the booking link as a big QR code for walk-ins to scan, with a download to print for the mirror or counter. Made on the phone itself, no outside service.
 - **Service menu** with set lengths, breathing space between clients that the worker sets, and combined services booked as one longer slot.
 - **Today screen**: today's clients in order, who is next, a countdown, and one-tap Arrived, Done, No-show and Mark paid.
-- **Money**: cash, transfer or card. Card only records the payment; the worker uses their own card machine. Who owes and how much, plus daily and weekly totals split by method.
-- **Receipts**: after Done and Paid, a receipt fills itself from the visit (client, services, price, date, how they paid). One tap opens it in the worker's WhatsApp; once WhatsApp is connected it sends by itself (the worker can switch that off in Settings).
-- **Reminders and rebooking**: a reminder before every visit (sent automatically through the WhatsApp API once connected, or in one tap from the worker's own WhatsApp before that), and rebook nudges for regulars ready to send in one tap.
+- **Money**: cash, card, transfer, Cash App or Zelle. These only record the payment; the money goes to the worker directly. Who owes and how much, plus daily and weekly totals split by method.
+- **Receipts**: after Done and Paid, a receipt fills itself from the visit (client, services, price, date, how they paid). It can be sent as soon as the visit is paid in full. One tap opens it in the worker's WhatsApp or text messages; once WhatsApp is connected it sends by itself (the worker can switch that off in Settings).
+- **Reminders and rebooking**: a reminder before every visit (sent automatically through the WhatsApp API once connected, or in one tap from the worker's own WhatsApp or text messages before that), and rebook nudges for regulars ready to send in one tap.
 - **Clients list**: visits, services, payments, money owed and notes for every client.
-- **AI booking replies** on WhatsApp Business and Instagram DMs. The AI only handles bookings, never replies to anyone marked partner, friend or family, and hands anything else back to the worker. Connection screens included.
+- **AI booking replies** on WhatsApp Business and Instagram DMs, shown as "Coming soon" until the AI and Meta keys are set. The AI only handles bookings, never replies to anyone marked partner, friend or family, and hands anything else back to the worker. Connection screens included.
 - **Worker dashboard**: bookings, money, clients, no-shows and busiest days.
 - **Owner dashboard** at `/owner`: every worker, plan, paid this month, join date and usage. Switch workers on or off, mark them paid, send a payment notice.
-- **App fees** by bank transfer, Lynk or cash. 14-day trial, then a 3-day grace period, then the account locks until paid.
+- **My plan**: US$25 a month after a 14-day free trial, then a 3-day grace period, then the account locks until paid. Online paying is built in and waits for a payment provider (`src/lib/checkout.js`); until then the owner marks payments by hand.
+- **Front page** with the price, a demo video spot (`DEMO_VIDEO_URL`), and Terms and Privacy pages.
 
 ## Put it live
 
@@ -30,13 +32,24 @@ npx wrangler login
 npx wrangler d1 create fullchair_db        # copy the database_id it prints into wrangler.toml
 npm run db:migrate:remote
 npx wrangler secret put OWNER_KEY          # a long random key; it opens /owner
-npx wrangler secret put PAY_BANK_DETAILS
-npx wrangler secret put PAY_LYNK_HANDLE
-npx wrangler secret put OWNER_WHATSAPP     # number for payment questions, digits with country code
+npx wrangler secret put OWNER_WHATSAPP     # number for plan payment questions, digits with country code
 npm run deploy
 ```
 
-Then set `APP_URL` in `wrangler.toml` to the live address (for example `https://fullchair.marlon615.workers.dev`) and run `npm run deploy` again.
+Then set `APP_URL` in `wrangler.toml` to the live address and run `npm run deploy` again.
+
+### Own web address
+
+1. Buy the domain (for example in Cloudflare Registrar, so it is already on the same account).
+2. In `wrangler.toml`, remove the `#` signs from the `routes` block at the bottom and put in the domain.
+3. Set `APP_URL` to `https://` plus the domain.
+4. `npm run deploy`.
+
+Booking links, receipts and messages then use the new address, and anyone opening an old workers.dev link is sent to the same page on the new address.
+
+### Payment provider for the plan
+
+Add a provider object to `src/lib/checkout.js` with `registerProvider(...)` (it creates the checkout page and checks the provider's webhook signature), add its keys as secrets, set `BILLING_PROVIDER` in `wrangler.toml`, and point the provider's webhook at `https://YOUR-APP/webhooks/billing/<provider>`. The My plan page then shows a Pay button.
 
 ### Optional secrets (each switches on one feature)
 
@@ -71,6 +84,8 @@ When a worker connects WhatsApp, FullChair submits two templates (category Utili
 | `/b/:slug` | A worker's booking link |
 | `/c/:token` | A client's own booking page (view, add to calendar, cancel) |
 | `/owner` | Owner dashboard (needs `OWNER_KEY`) |
+| `/terms`, `/privacy` | Terms and Privacy pages |
+| `/webhooks/billing/:provider` | Plan payments from the payment provider |
 | `/webhooks/meta` | WhatsApp and Instagram webhooks |
 | `/health` | Health check |
 

@@ -4,17 +4,17 @@
 // the visit is Done and Paid, with the cron job as a safety net.
 import { accessState } from './access.js';
 import { fmtDate, fmtTime, localNow } from './time.js';
-import { formatMoney, nowMs, waLink } from './util.js';
+import { formatMoney, nowMs, smsLink, waLink } from './util.js';
 import { firstName } from './rebook.js';
 import { serviceNames } from './reminders.js';
 import { waSendTemplate } from '../messaging/meta.js';
 
-const METHOD_WORDS = { cash: 'cash', transfer: 'transfer', card: 'card' };
+const METHOD_WORDS = { cash: 'cash', transfer: 'transfer', card: 'card', cashapp: 'Cash App', zelle: 'Zelle' };
 const PERSONAL = ['partner', 'friend', 'family', 'blocked'];
 
-/** A receipt is ready once the visit is done and paid in full. */
+/** A receipt is ready once the visit is paid in full. Paying before the visit starts is fine. */
 export function receiptReady(a) {
-  return a.status === 'done' && a.paid_cents > 0 && a.paid_cents >= a.total_cents;
+  return ['booked', 'arrived', 'done'].includes(a.status) && a.paid_cents > 0 && a.paid_cents >= a.total_cents;
 }
 
 export function methodWords(payments) {
@@ -33,6 +33,7 @@ export function receiptText(worker, a, payments, baseUrl) {
   const lines = [
     `Receipt from ${worker.business_name}`,
     `No. ${receiptNumber(a)}`,
+    ...(worker.location ? [`Address: ${worker.location}`] : []),
     '',
     `Client: ${a.client_name}`,
     `Date: ${fmtDate(a.date, true)} at ${fmtTime(a.start_min)}`,
@@ -64,6 +65,7 @@ export async function receiptFor(env, worker, a, baseUrl) {
     ready: receiptReady(a),
     text,
     whatsapp_link: a.client_phone ? waLink(a.client_phone, text) : null,
+    sms_link: a.client_phone ? smsLink(a.client_phone, text) : null,
     can_send_from_app: !!(channel && a.client_phone),
     auto: !!(channel && worker.auto_receipts),
     sent_at: a.receipt_sent_at || null,
@@ -107,7 +109,7 @@ export async function sendDueReceipts(env, { appointmentId } = {}) {
   const now = nowMs(env);
   const { results } = await env.DB.prepare(`SELECT a.id, a.worker_id, a.date, a.start_min, a.status, a.total_cents, a.paid_cents,
       c.name AS client_name, c.phone AS client_phone, c.relation AS client_relation,
-      w.business_name, w.slug, w.currency, w.timezone, w.status AS worker_status, w.paid_until, w.trial_ends, ch.external_id, ch.access_token
+      w.business_name, w.slug, w.location, w.currency, w.timezone, w.status AS worker_status, w.paid_until, w.trial_ends, ch.external_id, ch.access_token
     FROM appointments a
     JOIN workers w ON w.id = a.worker_id
     JOIN clients c ON c.id = a.client_id
@@ -122,7 +124,7 @@ export async function sendDueReceipts(env, { appointmentId } = {}) {
     const today = localNow(r.timezone, now).date;
     if (!accessState({ status: r.worker_status, paid_until: r.paid_until, trial_ends: r.trial_ends }, today, env).usable) continue;
     const { results: services } = await env.DB.prepare('SELECT name, price_cents FROM appointment_services WHERE appointment_id = ? ORDER BY position').bind(r.id).all();
-    const worker = { business_name: r.business_name, slug: r.slug, currency: r.currency };
+    const worker = { business_name: r.business_name, slug: r.slug, location: r.location, currency: r.currency };
     try {
       if (await sendReceiptByApi(env, worker, { ...r, services }, { external_id: r.external_id, access_token: r.access_token })) sent++;
     } catch (e) {

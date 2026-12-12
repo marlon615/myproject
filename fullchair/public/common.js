@@ -53,8 +53,8 @@ export async function api(method, path, body) {
 }
 
 // ---------- money ----------
-const SYMBOL = { JMD: 'J$', USD: 'US$', CAD: 'C$', GBP: '£', EUR: '€', TTD: 'TT$', BBD: 'Bds$', XCD: 'EC$' };
-export function money(cents, currency = 'JMD', { exact = false } = {}) {
+import { CURRENCY_SYMBOL as SYMBOL } from './countries.js';
+export function money(cents, currency = 'USD', { exact = false } = {}) {
   const v = (cents || 0) / 100;
   const whole = Number.isInteger(v) && !exact;
   const n = v.toLocaleString('en-US', { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2 });

@@ -141,7 +141,7 @@ export function createReminderTemplate(env, token, waba_id) {
 export function createReceiptTemplate(env, token, waba_id) {
   return submitTemplate(env, token, waba_id, env.WA_RECEIPT_TEMPLATE || 'visit_receipt',
     'Hi {{1}}, thank you for visiting {{2}}. Here is your receipt for {{3}} on {{4}}. Total: {{5}}. Paid: {{6}}.',
-    ['Kim', 'Sharp Cuts', 'Haircut', 'Friday, December 11 at 3:00 PM', 'J$2,000', 'J$2,000 by cash']);
+    ['Kim', 'Sharp Cuts', 'Haircut', 'Friday, December 11 at 3:00 PM', '$35', '$35 by cash']);
 }
 
 async function submitTemplate(env, token, waba_id, name, text, example) {

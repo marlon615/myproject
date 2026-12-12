@@ -93,23 +93,41 @@ test('the QR files are served from our own site as JavaScript', async () => {
   assert.match(pub('vendor/qrcode.js'), /Licensed under the MIT license/);
 });
 
-test('the booking page shows every service price to the client, including a free one', async () => {
+test('no $0 prices: every service needs a real price, and the link waits until one is priced', async () => {
   const env = makeEnv();
   const { client, worker } = await signup(env);
-  const add = await call(env, 'POST', '/api/services', { client, body: { name: 'Free consultation', duration_min: 15, price_cents: 0 } });
-  assert.equal(add.status, 201);
+  const zero = await call(env, 'POST', '/api/services', { client, body: { name: 'Free consultation', duration_min: 15, price_cents: 0 } });
+  assert.equal(zero.status, 400);
+  assert.match(zero.data.error, /price/i);
   const own = await services(env, client);
   const p = await call(env, 'GET', `/api/public/${worker.slug}`);
   assert.equal(p.status, 200);
+  assert.equal(p.data.worker.open, true);
   assert.equal(p.data.services.length, own.filter((s) => s.active !== 0).length);
-  for (const s of p.data.services) assert.equal(typeof s.price_cents, 'number', `${s.name} has a price`);
-  assert.equal(p.data.services.find((s) => s.name === 'Free consultation').price_cents, 0);
-  assert.ok(p.data.services.some((s) => s.price_cents > 0));
+  for (const s of p.data.services) assert.ok(s.price_cents > 0, `${s.name} has a real price`);
 
-  // Every service row on the page prints its price, and a free service shows J$0 (not blank).
+  // An old service saved at $0 stays hidden from clients and cannot be booked.
+  env.DB.raw.prepare('UPDATE services SET price_cents = 0 WHERE id = ?').run(own[0].id);
+  const p2 = (await call(env, 'GET', `/api/public/${worker.slug}`)).data;
+  assert.ok(!p2.services.some((s) => s.id === own[0].id));
+  const me = (await call(env, 'GET', '/api/me', { client })).data;
+  assert.equal(me.unpriced_services, 1);
+  assert.equal(me.link_live, true);
+  const tryZero = await call(env, 'POST', `/api/public/${worker.slug}/book`, { client: { ip: '10.9.9.9' }, body: { name: 'Al', phone: '2125550111', service_ids: [own[0].id], date: '2026-12-15', start_min: 600 } });
+  assert.equal(tryZero.status, 400);
+  assert.match(tryZero.data.error, /cannot be booked online/);
+
+  // With no priced service at all, the booking link is not live yet.
+  env.DB.raw.prepare('UPDATE services SET price_cents = 0 WHERE worker_id = ?').run(worker.id);
+  const p3 = (await call(env, 'GET', `/api/public/${worker.slug}`)).data;
+  assert.equal(p3.worker.open, false);
+  assert.equal(p3.worker.not_ready, true);
+  assert.equal(p3.services.length, 0);
+  assert.equal((await call(env, 'GET', '/api/me', { client })).data.link_live, false);
+
+  // Every service row on the page prints its price.
   const book = pub('book.js');
   assert.match(book, /prof\.services\.map\(\(s\) =>[\s\S]{0,900}money\(s\.price_cents, cur\)/);
-  assert.equal(money(0, 'JMD'), 'J$0');
   assert.equal(money(450000, 'JMD'), 'J$4,500');
-  assert.equal(money(2550, 'USD'), 'US$25.50');
+  assert.equal(money(2550, 'USD'), '$25.50');
 });

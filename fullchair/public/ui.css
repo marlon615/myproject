@@ -272,3 +272,43 @@ footer.foot { color: var(--faint); font-size: 13px; text-align: center; padding:
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* ---------- December fixes ---------- */
+/* The toast sits at the top, so it never covers a button in a sheet. */
+.toast { top: calc(16px + var(--safe-t)); bottom: auto; transform: translate(-50%, -20px); }
+.toast.show { transform: translate(-50%, 0); }
+/* The barber's photo or initials at the top right. */
+.me-btn { width: 42px; height: 42px; padding: 0; border: 0; background: none; cursor: pointer; position: relative; flex: 0 0 auto; }
+.me-btn .dot { position: absolute; top: 0; right: 0; width: 10px; height: 10px; border-radius: 50%; background: var(--gold); border: 2px solid var(--bg, #0b0b0c); }
+.me-avatar { width: 42px; height: 42px; border-radius: 50%; overflow: hidden; display: flex; align-items: center; justify-content: center; background: linear-gradient(145deg, #2a2212, #141416); border: 1px solid #4a3d22; color: var(--gold); font-weight: 800; font-size: 15px; flex: 0 0 auto; }
+.me-avatar img, .biz-head .mark.photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.me-avatar.big { width: 72px; height: 72px; font-size: 26px; }
+.biz-head .mark.photo { overflow: hidden; padding: 0; }
+.paid-note { background: rgba(91, 212, 154, 0.15); color: var(--good); border-radius: var(--radius-sm); padding: 10px 14px; font-weight: 700; text-align: center; }
+.banner.good { background: rgba(91, 212, 154, 0.12); border: 1px solid rgba(91, 212, 154, 0.35); color: var(--good); }
+.seg.grid { display: grid; grid-template-columns: repeat(3, 1fr); }
+.soon { display: inline-block; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: rgba(231, 192, 122, 0.16); color: var(--gold); white-space: nowrap; vertical-align: middle; }
+details.advanced summary { cursor: pointer; font-weight: 700; }
+.cancel-rule { border-color: var(--line); }
+.cancel-rule.warn { border-color: rgba(242, 184, 75, 0.5); background: rgba(242, 184, 75, 0.08); }
+/* Sign-up: services with prices */
+.svc-list { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+.svc-row { display: grid; grid-template-columns: 1fr 120px auto; gap: 8px; align-items: center; }
+.price-in { position: relative; }
+.price-in .price-sym { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; font-size: 15px; }
+.price-in .input { padding-left: 34px; }
+/* Front page */
+.demo { margin: 26px 0; }
+.video-frame { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--radius); overflow: hidden; background: #000; border: 1px solid var(--line); }
+.video-frame iframe, .video-frame video { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.video-soon { aspect-ratio: 16 / 9; border-radius: var(--radius); border: 1px dashed var(--line); background: var(--surface); display: flex; align-items: center; justify-content: center; color: var(--muted); font-weight: 650; }
+.pricing { margin: 30px 0; display: flex; justify-content: center; }
+.price-card { background: var(--surface); border: 1px solid #4a3d22; border-radius: var(--radius); padding: 24px; text-align: center; max-width: 420px; width: 100%; }
+.price-card .price { font-size: 44px; font-weight: 800; color: var(--gold); letter-spacing: -0.02em; }
+.foot-links { display: flex; gap: 18px; justify-content: center; margin-top: 8px; }
+.foot-links a { color: var(--muted); }
+.legal { max-width: 720px; }
+.legal h1 { font-size: 30px; margin: 20px 0 6px; }
+.legal h2 { font-size: 19px; margin: 22px 0 6px; }
+.legal p, .legal li { color: var(--muted); line-height: 1.6; }
+.legal ul { padding-left: 20px; }

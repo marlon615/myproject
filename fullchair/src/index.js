@@ -12,12 +12,15 @@ import * as P from './api/public.js';
 import * as O from './api/owner.js';
 import * as C from './api/connect.js';
 import * as H from './api/webhooks.js';
+import { billingWebhook } from './lib/checkout.js';
+import { aiFeatureHtml, demoVideoHtml, planPriceText } from './lib/landing.js';
 
 const api = new Router();
 /** The route table, exported so tests can check that every call the pages make has a route. */
 export { api as routes };
 // Public
 api.get('/api/public/:slug', P.profile);
+api.get('/api/public/:slug/photo', P.photo);
 api.get('/api/public/:slug/days', P.days);
 api.get('/api/public/:slug/slots', P.slots);
 api.post('/api/public/:slug/book', P.book);
@@ -36,8 +39,11 @@ const wr = (method, path, handler, { allowLocked = false } = {}) => {
 };
 wr('get', '/api/me', W.me, { allowLocked: true });
 wr('patch', '/api/me', W.updateMe);
+wr('put', '/api/me/photo', W.putPhoto);
+wr('delete', '/api/me/photo', W.deletePhoto);
 wr('post', '/api/me/password', W.changePassword, { allowLocked: true });
 wr('get', '/api/billing', W.billing, { allowLocked: true });
+wr('post', '/api/billing/checkout', W.checkout, { allowLocked: true });
 wr('get', '/api/notices', W.notices, { allowLocked: true });
 wr('post', '/api/notices/:id/read', W.readNotice, { allowLocked: true });
 wr('get', '/api/services', W.listServices);
@@ -96,14 +102,17 @@ ow('patch', '/api/owner/plans/:id', O.updatePlan);
 api.get('/webhooks/meta', H.verify);
 api.post('/webhooks/meta', H.receive);
 api.get('/connect/instagram/callback', C.instagramCallback);
+// Plan payments from the payment provider (switched on once a provider is connected).
+api.post('/webhooks/billing/:provider', billingWebhook);
 
 const CSP = [
   "default-src 'self'",
   "script-src 'self' https://connect.facebook.net",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: https:",
+  "media-src 'self' https:",
   "connect-src 'self' https://graph.facebook.com https://www.facebook.com",
-  'frame-src https://www.facebook.com https://web.facebook.com https://business.facebook.com',
+  'frame-src https://www.facebook.com https://web.facebook.com https://business.facebook.com https://www.youtube-nocookie.com https://player.vimeo.com',
   "frame-ancestors 'none'",
   "base-uri 'none'",
   "form-action 'self'",
@@ -153,6 +162,8 @@ const PAGES = [
   [/^\/b\/[a-z0-9-]+\/?$/, '/book.html'],
   [/^\/c\/[a-f0-9]{32}\/?$/, '/book.html'],
   [/^\/owner\/?$/, '/owner.html'],
+  [/^\/terms\/?$/, '/terms.html'],
+  [/^\/privacy\/?$/, '/privacy.html'],
 ];
 
 async function page(request, env, url, file) {
@@ -166,6 +177,9 @@ async function page(request, env, url, file) {
     const w = await env.DB.prepare('SELECT business_name, bio FROM workers WHERE slug = ?').bind(slug).first();
     if (w) { title = `Book with ${w.business_name}`; desc = w.bio || `Pick a time with ${w.business_name}. Only free times are shown.`; }
   }
+  if (html.includes('__PLAN_PRICE__')) html = html.replaceAll('__PLAN_PRICE__', escapeHtml(await planPriceText(env)));
+  if (html.includes('__DEMO_VIDEO__')) html = html.replaceAll('__DEMO_VIDEO__', demoVideoHtml(env.DEMO_VIDEO_URL));
+  if (html.includes('__AI_FEATURE__')) html = html.replaceAll('__AI_FEATURE__', aiFeatureHtml(env));
   html = html.replaceAll('__APP_NAME__', APP_NAME).replaceAll('__COMPANY__', COMPANY)
     .replaceAll('__PAGE_TITLE__', escapeHtml(title)).replaceAll('__PAGE_DESC__', escapeHtml(desc))
     .replaceAll('__YEAR__', String(new Date(nowMs(env)).getUTCFullYear()));
@@ -199,9 +213,25 @@ function manifest(url) {
   }, 200, { 'content-type': 'application/manifest+json', 'cache-control': 'public, max-age=3600' });
 }
 
+/**
+ * Once FullChair has its own web address (APP_URL), pages opened on the old workers.dev address move there,
+ * so clients never see it. API calls and webhooks keep working on both.
+ */
+function ownAddressRedirect(request, env, url) {
+  if (!env.APP_URL || !['GET', 'HEAD'].includes(request.method)) return null;
+  if (!url.hostname.endsWith('.workers.dev')) return null;
+  let target;
+  try { target = new URL(env.APP_URL); } catch { return null; }
+  if (target.hostname === url.hostname || target.hostname.endsWith('.workers.dev')) return null;
+  if (/^\/(api|webhooks|connect)\//.test(url.pathname) || url.pathname === '/health') return null;
+  return Response.redirect(`${target.origin}${url.pathname}${url.search}`, 301);
+}
+
 export async function handleFetch(request, env, exec) {
   const url = new URL(request.url);
   try {
+    const moved = ownAddressRedirect(request, env, url);
+    if (moved) return moved;
     if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/webhooks/') || url.pathname.startsWith('/connect/')) {
       return await handleApi(request, env, exec, url);
     }

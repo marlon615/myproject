@@ -9,8 +9,8 @@ import { routes } from '../src/index.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pub = (f) => readFileSync(join(root, 'public', f), 'utf8');
-const HTML = ['index.html', 'app.html', 'book.html', 'owner.html'];
-const JS = ['common.js', 'home.js', 'app.js', 'book.js', 'owner.js', 'sw.js', 'qr.js'];
+const HTML = ['index.html', 'app.html', 'book.html', 'owner.html', 'terms.html', 'privacy.html'];
+const JS = ['common.js', 'countries.js', 'home.js', 'app.js', 'book.js', 'owner.js', 'sw.js', 'qr.js'];
 
 function walk(dir, out = []) {
   for (const name of readdirSync(dir)) {
@@ -103,7 +103,7 @@ test('every file a page links to exists', () => {
   for (const f of HTML) {
     const html = pub(f);
     const refs = [...html.matchAll(/(?:src|href)="(\/[^"?#]*)/g)].map((m) => m[1]).filter((p) => p !== '/' && !p.startsWith('/b/') && p !== '/manifest.webmanifest');
-    for (const ref of refs) assert.ok(existsSync(join(root, 'public', ref)), `${f} links to ${ref}`);
+    for (const ref of refs) assert.ok(existsSync(join(root, 'public', ref)) || existsSync(join(root, 'public', ref + '.html')), `${f} links to ${ref}`);
   }
   const sw = pub('sw.js');
   for (const ref of [...sw.matchAll(/'(\/[a-z0-9/.-]+\.(?:js|css|png))'/g)].map((m) => m[1])) {

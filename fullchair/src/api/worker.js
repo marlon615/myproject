@@ -5,22 +5,30 @@ import { createBooking, getAppointment, listAppointments, loadDay, loadServices,
 import { computeSlots } from '../lib/availability.js';
 import { recordPayment, undoPayment, moneySummary, owing } from '../lib/money.js';
 import { rebookNudges, markNudged } from '../lib/rebook.js';
-import { reminderLink } from '../lib/reminders.js';
+import { reminderLink, reminderSmsLink } from '../lib/reminders.js';
 import { receiptFor, receiptReady, sendDueReceipts, sendReceiptByApi, whatsappChannel } from '../lib/receipt.js';
 import { workerStats } from '../lib/stats.js';
 import { addDays, localNow, isValidTimeZone, daysBetween } from '../lib/time.js';
 import {
   HttpError, bad, notFound, json, readJson, str, int, bool, dateParam, emailParam, phoneParam, normalizePhone,
-  nowMs, randomId, slugify, waLink, formatMoney,
+  nowMs, randomId, slugify, waLink, formatMoney, planPrice,
 } from '../lib/util.js';
-import { defaultServices } from '../lib/defaults.js';
+import { billingProvider, startCheckout } from '../lib/checkout.js';
+import { rebookWeeksFor } from '../lib/defaults.js';
+import { aiReady, PLACEHOLDER_EMAIL_DOMAIN, isPlaceholderEmail } from '../lib/features.js';
+import { CURRENCY_SYMBOL, DEFAULT_COUNTRY, country, isCountry, zoneFor } from '../../public/countries.js';
 
 const RESERVED = new Set(['app', 'api', 'owner', 'admin', 'b', 'c', 'connect', 'webhooks', 'login', 'signup', 'help', 'fullchair', 'static', 'icons']);
 const TRADES = ['barber', 'hair', 'makeup', 'hair_makeup', 'nails', 'lashes', 'other'];
 
 export function publicWorker(w, env, today) {
   const { password_hash, ...rest } = w;
-  return { ...rest, access: accessState(w, today, env) };
+  return {
+    ...rest,
+    email: isPlaceholderEmail(w.email) ? '' : w.email,
+    photo_url: photoUrl(w.slug, w.photo_version),
+    access: accessState(w, today, env),
+  };
 }
 
 function today(env, w) {
@@ -39,30 +47,65 @@ async function uniqueSlug(env, base, excludeId = null) {
 }
 
 // ---------- sign up / log in ----------
+const MAX_PRICE_CENTS = 100000000;
+
+/** Services typed on the sign-up screen. Rows without a price are skipped; at least one must have a real price. */
+function signupServices(list) {
+  if (!Array.isArray(list)) throw bad('Add at least one service with its price');
+  const out = [];
+  for (const s of list.slice(0, 30)) {
+    if (!s || typeof s !== 'object') continue;
+    const name = typeof s.name === 'string' ? s.name.trim() : '';
+    const price = s.price_cents === '' || s.price_cents === null || s.price_cents === undefined ? null : Number(s.price_cents);
+    if (!name && price === null) continue;
+    if (!name) throw bad('Each service needs a name');
+    if (name.length > 60) throw bad('Service names can be up to 60 letters');
+    if (price === null) continue; // left blank: not offered yet
+    if (!Number.isInteger(price) || price < 1 || price > MAX_PRICE_CENTS) throw bad(`Enter a price for ${name}`);
+    const duration_min = int(s.duration_min ?? 30, { field: `Length of ${name}`, min: 5, max: 720, required: true });
+    out.push({ name, duration_min, price_cents: price, rebook_weeks: rebookWeeksFor(name) });
+  }
+  if (!out.length) throw bad('Add at least one service with its price');
+  return out;
+}
+
+function locationParam(v) {
+  return str(v, { field: 'Shop address', required: true, min: 3, max: 120 });
+}
+
 export async function signup(ctx) {
   const { env, request } = ctx;
   if (!(await rateLimit(env, `signup:${clientIp(request)}`, 10, 3600000))) throw new HttpError(429, 'Too many tries. Please wait a bit.');
   const b = await readJson(request);
   const business_name = str(b.business_name, { field: 'Business name', required: true, min: 2, max: 60 });
-  const email = emailParam(b.email);
-  const phone = phoneParam(b.phone, 'WhatsApp');
+  const countryCode = isCountry(b.country) ? b.country : DEFAULT_COUNTRY;
+  const phone = phoneParam(b.phone, 'WhatsApp', countryCode);
+  const location = locationParam(b.location);
+  const services = signupServices(b.services);
   const password = validatePassword(b.password);
-  const trade = TRADES.includes(b.trade) ? b.trade : 'barber';
-  const timezone = isValidTimeZone(b.timezone) ? b.timezone : 'America/Jamaica';
-  const currency = ['JMD', 'USD', 'GBP', 'CAD', 'TTD', 'BBD', 'XCD', 'EUR'].includes(b.currency) ? b.currency : 'JMD';
-  if (await env.DB.prepare('SELECT 1 FROM workers WHERE email = ?').bind(email).first()) throw new HttpError(409, 'An account with this email already exists. Log in instead.');
+  let email = null;
+  if (b.email !== undefined && b.email !== null && String(b.email).trim() !== '') email = emailParam(b.email);
+  const timezone = zoneFor(countryCode, isValidTimeZone(b.timezone) ? b.timezone : null);
+  const currency = country(countryCode).currency;
+  if (await env.DB.prepare('SELECT 1 FROM workers WHERE phone = ?').bind(phone).first()) {
+    throw new HttpError(409, 'An account with this WhatsApp number already exists. Log in instead.', 'phone_taken');
+  }
+  if (email && await env.DB.prepare('SELECT 1 FROM workers WHERE email = ?').bind(email).first()) {
+    throw new HttpError(409, 'An account with this email already exists. Log in instead.', 'email_taken');
+  }
   const slug = await uniqueSlug(env, b.slug || business_name);
   const id = randomId();
   const now = nowMs(env);
   const t = localNow(timezone, now).date;
   const trialEnd = trialDays(env) > 0 ? addDays(t, trialDays(env) - 1) : null;
   const stmts = [
-    env.DB.prepare(`INSERT INTO workers (id, slug, business_name, email, phone, password_hash, trade, timezone, currency, trial_ends, created_at, last_active_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, slug, business_name, email, phone, await hashPassword(password), trade, timezone, currency, trialEnd, now, now),
+    env.DB.prepare(`INSERT INTO workers (id, slug, business_name, email, phone, password_hash, trade, location, country, timezone, currency, trial_ends, created_at, last_active_at)
+      VALUES (?, ?, ?, ?, ?, ?, 'barber', ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(id, slug, business_name, email || `${id}@${PLACEHOLDER_EMAIL_DOMAIN}`, phone, await hashPassword(password), location, countryCode, timezone, currency, trialEnd, now, now),
   ];
-  // Sensible starting week: Monday to Saturday, 9 AM to 6 PM. The worker changes it in Hours.
+  // Sensible starting week: Monday to Saturday, 9 AM to 6 PM. The barber changes it in Hours.
   for (let wd = 1; wd <= 6; wd++) stmts.push(env.DB.prepare('INSERT INTO work_hours (worker_id, weekday, start_min, end_min) VALUES (?, ?, 540, 1080)').bind(id, wd));
-  defaultServices(trade, currency).forEach((s, i) => stmts.push(env.DB.prepare('INSERT INTO services (id, worker_id, name, duration_min, price_cents, rebook_weeks, sort, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+  services.forEach((s, i) => stmts.push(env.DB.prepare('INSERT INTO services (id, worker_id, name, duration_min, price_cents, rebook_weeks, sort, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(randomId(), id, s.name, s.duration_min, s.price_cents, s.rebook_weeks, i, now)));
   await env.DB.batch(stmts);
   const cookie = await createSession(env, 'worker', id);
@@ -70,13 +113,29 @@ export async function signup(ctx) {
   return json({ worker: publicWorker(w, env, t) }, 201, { 'set-cookie': cookie });
 }
 
+/** Log in with the WhatsApp number (or the email, for accounts that have one) and the password. */
 export async function login(ctx) {
   const { env, request } = ctx;
   const b = await readJson(request);
-  const email = emailParam(b.email);
-  if (!(await rateLimit(env, `login:${clientIp(request)}:${email}`, 8, 15 * 60000))) throw new HttpError(429, 'Too many tries. Please wait 15 minutes.');
-  const w = await env.DB.prepare('SELECT * FROM workers WHERE email = ?').bind(email).first();
-  if (!w || !(await verifyPassword(String(b.password || ''), w.password_hash))) throw new HttpError(401, 'Email or password is wrong');
+  const raw = String(b.login ?? b.phone ?? b.email ?? '').trim();
+  if (!raw) throw bad('Enter your WhatsApp number');
+  let rows;
+  let key;
+  if (raw.includes('@')) {
+    key = emailParam(raw);
+    rows = await env.DB.prepare('SELECT * FROM workers WHERE email = ?').bind(key).all();
+  } else {
+    key = normalizePhone(raw, isCountry(b.country) ? b.country : DEFAULT_COUNTRY);
+    if (!key) throw new HttpError(401, 'WhatsApp number or password is wrong');
+    rows = await env.DB.prepare('SELECT * FROM workers WHERE phone = ? ORDER BY created_at').bind(key).all();
+  }
+  if (!(await rateLimit(env, `login:${clientIp(request)}:${key}`, 8, 15 * 60000))) throw new HttpError(429, 'Too many tries. Please wait 15 minutes.');
+  const password = String(b.password || '');
+  let w = null;
+  for (const row of rows.results || []) {
+    if (await verifyPassword(password, row.password_hash)) { w = row; break; }
+  }
+  if (!w) throw new HttpError(401, raw.includes('@') ? 'Email or password is wrong' : 'WhatsApp number or password is wrong');
   const cookie = await createSession(env, 'worker', w.id);
   return json({ worker: publicWorker(w, env, today(env, w)) }, 200, { 'set-cookie': cookie });
 }
@@ -89,21 +148,51 @@ export async function logout(ctx) {
 export async function me(ctx) {
   const { env, worker } = ctx;
   const unread = await env.DB.prepare('SELECT id, kind, message, created_at FROM notices WHERE worker_id = ? AND read_at IS NULL ORDER BY created_at DESC').bind(worker.id).all();
-  return json({ worker: publicWorker(worker, env, today(env, worker)), notices: unread.results, booking_url: `${ctx.baseUrl}/b/${worker.slug}` });
+  const priced = await env.DB.prepare('SELECT COUNT(*) AS n FROM services WHERE worker_id = ? AND active = 1 AND price_cents > 0').bind(worker.id).first();
+  const unpriced = await env.DB.prepare('SELECT COUNT(*) AS n FROM services WHERE worker_id = ? AND active = 1 AND price_cents <= 0').bind(worker.id).first();
+  return json({
+    worker: publicWorker(worker, env, today(env, worker)),
+    notices: unread.results,
+    booking_url: `${ctx.baseUrl}/b/${worker.slug}`,
+    link_live: priced.n > 0,
+    unpriced_services: unpriced.n,
+    ai_ready: aiReady(env),
+  });
 }
 
 export async function updateMe(ctx) {
   const { env, worker, request } = ctx;
   const b = await readJson(request);
   const sets = {};
+  const countryCode = 'country' in b ? b.country : worker.country;
+  if ('country' in b) {
+    if (!isCountry(b.country)) throw bad('Unknown country');
+    sets.country = b.country;
+    if (!('currency' in b)) sets.currency = country(b.country).currency;
+    if (!('timezone' in b)) sets.timezone = zoneFor(b.country, isValidTimeZone(b.detected_timezone) ? b.detected_timezone : null);
+  }
   if ('business_name' in b) sets.business_name = str(b.business_name, { field: 'Business name', required: true, min: 2, max: 60 });
-  if ('phone' in b) sets.phone = phoneParam(b.phone, 'WhatsApp');
+  if ('phone' in b) {
+    sets.phone = phoneParam(b.phone, 'WhatsApp', countryCode);
+    const taken = await env.DB.prepare('SELECT 1 FROM workers WHERE phone = ? AND id != ?').bind(sets.phone, worker.id).first();
+    if (taken) throw new HttpError(409, 'Another account already uses this WhatsApp number.', 'phone_taken');
+  }
+  if ('email' in b) {
+    const e = String(b.email ?? '').trim();
+    if (e) {
+      sets.email = emailParam(e);
+      const taken = await env.DB.prepare('SELECT 1 FROM workers WHERE email = ? AND id != ?').bind(sets.email, worker.id).first();
+      if (taken) throw new HttpError(409, 'Another account already uses this email.', 'email_taken');
+    } else {
+      sets.email = `${worker.id}@${PLACEHOLDER_EMAIL_DOMAIN}`;
+    }
+  }
   if ('bio' in b) sets.bio = str(b.bio, { field: 'Bio', max: 400 }) || '';
-  if ('location' in b) sets.location = str(b.location, { field: 'Location', max: 120 }) || '';
+  if ('location' in b) sets.location = locationParam(b.location);
   if ('instagram' in b) sets.instagram = (str(b.instagram, { field: 'Instagram', max: 60 }) || '').replace(/^@/, '');
   if ('trade' in b) { if (!TRADES.includes(b.trade)) throw bad('Unknown trade'); sets.trade = b.trade; }
   if ('timezone' in b) { if (!isValidTimeZone(b.timezone)) throw bad('Unknown time zone'); sets.timezone = b.timezone; }
-  if ('currency' in b) { if (!/^[A-Z]{3}$/.test(b.currency)) throw bad('Unknown currency'); sets.currency = b.currency; }
+  if ('currency' in b) { if (!CURRENCY_SYMBOL[b.currency]) throw bad('Unknown currency'); sets.currency = b.currency; }
   if ('buffer_min' in b) sets.buffer_min = int(b.buffer_min, { field: 'Breathing space', min: 0, max: 120, required: true });
   if ('slot_step_min' in b) { const v = int(b.slot_step_min, { field: 'Time steps', required: true }); if (![5, 10, 15, 20, 30, 60].includes(v)) throw bad('Time steps must be 5, 10, 15, 20, 30 or 60 minutes'); sets.slot_step_min = v; }
   if ('min_notice_min' in b) sets.min_notice_min = int(b.min_notice_min, { field: 'Notice', min: 0, max: 7 * 1440, required: true });
@@ -112,7 +201,11 @@ export async function updateMe(ctx) {
   if ('reminder_hours' in b) sets.reminder_hours = int(b.reminder_hours, { field: 'Reminder time', min: 1, max: 72, required: true });
   if ('rebook_min_visits' in b) sets.rebook_min_visits = int(b.rebook_min_visits, { field: 'Regular visits', min: 1, max: 10, required: true });
   if ('accepting_bookings' in b) sets.accepting_bookings = bool(b.accepting_bookings) ? 1 : 0;
-  if ('ai_enabled' in b) sets.ai_enabled = bool(b.ai_enabled) ? 1 : 0;
+  if ('ai_enabled' in b) {
+    const on = bool(b.ai_enabled);
+    if (on && !aiReady(env)) throw new HttpError(409, 'AI booking replies are coming soon.', 'ai_coming_soon');
+    sets.ai_enabled = on ? 1 : 0;
+  }
   if ('auto_reminders' in b) sets.auto_reminders = bool(b.auto_reminders) ? 1 : 0;
   if ('auto_receipts' in b) sets.auto_receipts = bool(b.auto_receipts) ? 1 : 0;
   if ('slug' in b) {
@@ -127,6 +220,38 @@ export async function updateMe(ctx) {
   if (keys.length) await env.DB.prepare(`UPDATE workers SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).bind(...keys.map((k) => sets[k]), worker.id).run();
   const w = await env.DB.prepare('SELECT * FROM workers WHERE id = ?').bind(worker.id).first();
   return json({ worker: publicWorker(w, env, today(env, w)), booking_url: `${ctx.baseUrl}/b/${w.slug}` });
+}
+
+// ---------- photo or logo ----------
+const PHOTO_MAX_BYTES = 300 * 1024;
+
+export async function putPhoto(ctx) {
+  const { env, worker } = ctx;
+  const b = await readJson(ctx.request);
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(b.data_url || ''));
+  if (!m) throw bad('Choose a JPG, PNG or WebP picture');
+  const bytes = Math.floor((m[2].length * 3) / 4);
+  if (bytes > PHOTO_MAX_BYTES) throw bad('That picture is too big. Try a smaller one.');
+  const now = nowMs(env);
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO worker_photos (worker_id, mime, data, updated_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(worker_id) DO UPDATE SET mime = excluded.mime, data = excluded.data, updated_at = excluded.updated_at`).bind(worker.id, m[1], m[2], now),
+    env.DB.prepare('UPDATE workers SET photo_version = ? WHERE id = ?').bind(now, worker.id),
+  ]);
+  return json({ ok: true, photo_url: photoUrl(worker.slug, now) });
+}
+
+export async function deletePhoto(ctx) {
+  const { env, worker } = ctx;
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM worker_photos WHERE worker_id = ?').bind(worker.id),
+    env.DB.prepare('UPDATE workers SET photo_version = NULL WHERE id = ?').bind(worker.id),
+  ]);
+  return json({ ok: true });
+}
+
+export function photoUrl(slug, version) {
+  return version ? `/api/public/${encodeURIComponent(slug)}/photo?v=${version}` : null;
 }
 
 export async function changePassword(ctx) {
@@ -148,7 +273,11 @@ function serviceFields(b, partial) {
   const f = {};
   if (!partial || 'name' in b) f.name = str(b.name, { field: 'Service name', required: true, max: 60 });
   if (!partial || 'duration_min' in b) f.duration_min = int(b.duration_min, { field: 'Length', min: 5, max: 720, required: true });
-  if (!partial || 'price_cents' in b) f.price_cents = int(b.price_cents ?? 0, { field: 'Price', min: 0, max: 100000000 }) ?? 0;
+  if (!partial || 'price_cents' in b) {
+    const price = b.price_cents === '' || b.price_cents === undefined || b.price_cents === null ? null : Number(b.price_cents);
+    if (!Number.isInteger(price) || price < 1 || price > MAX_PRICE_CENTS) throw bad('Enter a price for this service');
+    f.price_cents = price;
+  }
   if (!partial || 'rebook_weeks' in b) f.rebook_weeks = int(b.rebook_weeks, { field: 'Rebook weeks', min: 1, max: 52 });
   if ('description' in b) f.description = str(b.description, { field: 'Description', max: 200 }) || '';
   if ('active' in b) f.active = bool(b.active) ? 1 : 0;
@@ -269,8 +398,11 @@ function decorate(ctx, a) {
     ...a,
     owed_cents: Math.max(0, a.total_cents - a.paid_cents),
     reminder_link: a.status === 'booked' ? reminderLink(ctx.worker, a, ctx.baseUrl, now) : null,
+    reminder_sms_link: a.status === 'booked' ? reminderSmsLink(ctx.worker, a, ctx.baseUrl, now) : null,
     receipt_ready: receiptReady(a),
+    can_finish: now >= a.start_at,
     whatsapp_link: a.client_phone ? `https://wa.me/${a.client_phone}` : null,
+    sms_link: a.client_phone ? `sms:+${a.client_phone}` : null,
   };
 }
 
@@ -349,7 +481,7 @@ export async function createAppt(ctx) {
     if (!c) throw notFound('Client not found');
   } else {
     const name = str(b.client_name, { field: 'Client name', required: true, max: 60 });
-    const phone = b.client_phone ? phoneParam(b.client_phone) : null;
+    const phone = b.client_phone ? phoneParam(b.client_phone, 'Phone', worker.country) : null;
     const before = phone ? await env.DB.prepare('SELECT id FROM clients WHERE worker_id = ? AND phone = ?').bind(worker.id, phone).first() : null;
     clientId = (await findOrCreateClient(env, worker.id, { name, phone })).id;
     newClient = !before;
@@ -385,6 +517,11 @@ export async function setStatus(ctx) {
   if (a.status === status) return json({ appointment: decorate(ctx, await getAppointment(env, worker.id, a.id)) });
   if (!TRANSITIONS[a.status]?.includes(status)) throw bad(`Can't change a ${a.status.replace('_', '-')} booking to ${status.replace('_', '-')}`);
   const now = nowMs(env);
+  if (['done', 'no_show'].includes(status) && now < a.start_at) {
+    throw new HttpError(409, status === 'done'
+      ? 'This visit has not started yet, so it cannot be marked done. You can still mark it paid.'
+      : 'This visit has not started yet, so it cannot be marked a no-show.', 'too_early');
+  }
   const reviving = ['cancelled', 'no_show'].includes(a.status);
   const stamp = status === 'arrived' ? ', arrived_at = ?' : status === 'done' ? ', done_at = ?' : status === 'cancelled' ? ', cancelled_at = ?' : '';
   const sql = reviving
@@ -424,7 +561,7 @@ export async function payAppt(ctx) {
   const amount = b.amount_cents == null ? null : int(b.amount_cents, { field: 'Amount', min: 1, max: 100000000 });
   const payment = await recordPayment(env, worker, a, { amount_cents: amount, method: b.method || 'cash' });
   // Paying usually means the visit is over: move booked/arrived to done.
-  if (bool(b.mark_done) && ['booked', 'arrived'].includes(a.status)) {
+  if (bool(b.mark_done) && ['booked', 'arrived'].includes(a.status) && nowMs(env) >= a.start_at) {
     await env.DB.prepare(`UPDATE appointments SET status = 'done', done_at = ?, updated_at = ? WHERE id = ?`).bind(nowMs(env), nowMs(env), a.id).run();
   }
   await autoReceipt(ctx, a.id);
@@ -500,14 +637,14 @@ export async function listClients(ctx) {
   else if (['partner', 'friend', 'family', 'blocked'].includes(rel)) { where.push('c.relation = ?'); binds.push(rel); }
   else if (rel !== 'all') where.push(`c.relation = 'client'`);
   const { results } = await env.DB.prepare(`SELECT c.id, c.name, c.phone, c.instagram_handle, c.relation, c.notes,
-      COUNT(CASE WHEN a.status = 'done' THEN 1 END) AS visits,
-      MAX(CASE WHEN a.status = 'done' THEN a.date END) AS last_visit,
+      COUNT(CASE WHEN a.status = 'done' AND a.start_at <= ? THEN 1 END) AS visits,
+      MAX(CASE WHEN a.status = 'done' AND a.start_at <= ? THEN a.date END) AS last_visit,
       MIN(CASE WHEN a.status = 'booked' AND a.date >= ? THEN a.date END) AS next_visit,
       COALESCE(SUM(CASE WHEN a.status IN ('arrived','done') THEN a.total_cents - a.paid_cents END), 0) AS owed_cents,
       COALESCE(SUM(a.paid_cents), 0) AS spent_cents,
       COUNT(CASE WHEN a.status = 'no_show' THEN 1 END) AS no_shows
     FROM clients c LEFT JOIN appointments a ON a.client_id = c.id
-    WHERE ${where.join(' AND ')} GROUP BY c.id ORDER BY COALESCE(MAX(a.date), '') DESC, c.name LIMIT 500`).bind(today(env, worker), ...binds).all();
+    WHERE ${where.join(' AND ')} GROUP BY c.id ORDER BY COALESCE(MAX(a.date), '') DESC, c.name LIMIT 500`).bind(nowMs(env), nowMs(env), today(env, worker), ...binds).all();
   return json({ clients: results });
 }
 
@@ -515,7 +652,7 @@ export async function createClient(ctx) {
   const { env, worker } = ctx;
   const b = await readJson(ctx.request);
   const name = str(b.name, { field: 'Name', required: true, max: 60 });
-  const phone = b.phone ? phoneParam(b.phone) : null;
+  const phone = b.phone ? phoneParam(b.phone, 'Phone', worker.country) : null;
   if (phone && (await env.DB.prepare('SELECT 1 FROM clients WHERE worker_id = ? AND phone = ?').bind(worker.id, phone).first())) throw new HttpError(409, 'A client with this number already exists');
   const relation = ['client', 'partner', 'friend', 'family', 'blocked'].includes(b.relation) ? b.relation : 'client';
   const id = randomId();
@@ -530,7 +667,8 @@ export async function getClient(ctx) {
   if (!c) throw notFound('Client not found');
   const { results } = await env.DB.prepare('SELECT * FROM appointments WHERE client_id = ? AND worker_id = ? ORDER BY date DESC, start_min DESC LIMIT 200').bind(c.id, worker.id).all();
   const visits = await withServices(env, results);
-  const done = visits.filter((v) => v.status === 'done');
+  const now = nowMs(env);
+  const done = visits.filter((v) => v.status === 'done' && v.start_at <= now);
   return json({
     client: c,
     visits: visits.map((v) => ({ ...v, owed_cents: ['arrived', 'done'].includes(v.status) ? Math.max(0, v.total_cents - v.paid_cents) : 0 })),
@@ -542,6 +680,7 @@ export async function getClient(ctx) {
       first_visit: done.length ? done[done.length - 1].date : null,
     },
     whatsapp_link: c.phone ? `https://wa.me/${c.phone}` : null,
+    sms_link: c.phone ? `sms:+${c.phone}` : null,
   });
 }
 
@@ -550,7 +689,7 @@ export async function updateClient(ctx) {
   const b = await readJson(ctx.request);
   const sets = {};
   if ('name' in b) sets.name = str(b.name, { field: 'Name', required: true, max: 60 });
-  if ('phone' in b) sets.phone = b.phone ? phoneParam(b.phone) : null;
+  if ('phone' in b) sets.phone = b.phone ? phoneParam(b.phone, 'Phone', worker.country) : null;
   if ('notes' in b) sets.notes = str(b.notes, { field: 'Notes', max: 1000 }) || '';
   if ('instagram_handle' in b) sets.instagram_handle = (str(b.instagram_handle, { field: 'Instagram', max: 60 }) || '').replace(/^@/, '') || null;
   if ('relation' in b) { if (!['client', 'partner', 'friend', 'family', 'blocked'].includes(b.relation)) throw bad('Unknown type'); sets.relation = b.relation; }
@@ -593,22 +732,28 @@ export async function readNotice(ctx) {
   return json({ ok: true });
 }
 
+/** My plan: the free trial, then US$25 a month, paid online once a payment provider is connected. */
 export async function billing(ctx) {
   const { env, worker } = ctx;
   const plan = await env.DB.prepare('SELECT * FROM plans WHERE id = ?').bind(worker.plan).first();
   const { results } = await env.DB.prepare('SELECT amount_cents, currency, method, months, period_from, period_to, created_at FROM subscription_payments WHERE worker_id = ? ORDER BY created_at DESC LIMIT 24').bind(worker.id).all();
+  const contact = env.OWNER_WHATSAPP ? normalizePhone(String(env.OWNER_WHATSAPP), 'US') : null;
   return json({
-    plan, access: accessState(worker, today(env, worker), env), paid_until: worker.paid_until, trial_ends: worker.trial_ends,
-    how_to_pay: {
-      bank: env.PAY_BANK_DETAILS || null,
-      lynk: env.PAY_LYNK_HANDLE || null,
-      cash: true,
-      contact_whatsapp: env.OWNER_WHATSAPP || null,
-      reference: `${worker.slug}`,
-      price_text: plan ? formatMoney(plan.price_cents, plan.currency) + ' a month' : null,
-    },
+    plan: plan ? { id: plan.id, name: plan.name, price_cents: plan.price_cents, currency: plan.currency } : null,
+    price_text: plan ? `${planPrice(plan.price_cents, plan.currency)} a month` : null,
+    access: accessState(worker, today(env, worker), env),
+    paid_until: worker.paid_until,
+    trial_ends: worker.trial_ends,
+    online_ready: !!billingProvider(env),
+    contact_whatsapp: contact ? `https://wa.me/${contact}?text=${encodeURIComponent(`Hi, I'd like to pay for my FullChair plan. My link name is ${worker.slug}.`)}` : null,
     history: results,
   });
+}
+
+export async function checkout(ctx) {
+  const b = await readJson(ctx.request).catch(() => ({}));
+  const months = int(b.months ?? 1, { field: 'Months', min: 1, max: 12 }) || 1;
+  return json(await startCheckout(ctx.env, ctx.worker, ctx.baseUrl, months));
 }
 
 // ---------- activity tracking for the owner dashboard ----------

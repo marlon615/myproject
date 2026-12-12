@@ -3,6 +3,7 @@ import { accessState } from '../lib/access.js';
 import { clientIp, createSession, destroySession, hashPassword, rateLimit } from '../lib/auth.js';
 import { markSubscriptionPaid, ownerOverview, ownerToday, paymentNoticeText } from '../lib/billing.js';
 import { workerStats } from '../lib/stats.js';
+import { billingProvider } from '../lib/checkout.js';
 import { HttpError, bad, notFound, json, readJson, str, int, nowMs, randomId, timingSafeEqual, waLink } from '../lib/util.js';
 
 export async function login(ctx) {
@@ -19,7 +20,8 @@ export async function logout(ctx) {
 }
 
 export async function overview(ctx) {
-  return json(await ownerOverview(ctx.env));
+  const provider = billingProvider(ctx.env);
+  return json({ ...(await ownerOverview(ctx.env)), billing: { online_ready: !!provider, provider: provider ? provider.name : null, trial_days: Number(ctx.env.TRIAL_DAYS || 14) } });
 }
 
 async function loadWorker(env, id) {

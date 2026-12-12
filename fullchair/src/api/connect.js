@@ -1,6 +1,7 @@
 // Connecting WhatsApp Business and Instagram, and the AI replies inbox.
 import { connectInstagram, connectWhatsAppEmbedded, graphVersion, instagramAuthUrl } from '../messaging/meta.js';
 import { PERSONAL } from '../ai/agent.js';
+import { aiReady } from '../lib/features.js';
 import { HttpError, bad, notFound, json, readJson, str, bool, nowMs, randomId, randomToken, normalizePhone } from '../lib/util.js';
 
 function setup(env, baseUrl) {
@@ -8,6 +9,7 @@ function setup(env, baseUrl) {
     whatsapp_ready: !!(env.META_APP_ID && env.META_APP_SECRET && env.META_CONFIG_ID),
     instagram_ready: !!(env.INSTAGRAM_APP_ID && env.INSTAGRAM_APP_SECRET),
     ai_reader: env.ANTHROPIC_API_KEY ? 'claude' : 'rules',
+    ai_ready: aiReady(env),
     meta_app_id: env.META_APP_ID || null,
     meta_config_id: env.META_CONFIG_ID || null,
     graph_version: graphVersion(env),
@@ -121,7 +123,7 @@ export async function updateConversation(ctx) {
     if (!['client', ...PERSONAL].includes(relation)) throw bad('Unknown type');
     let clientId = v.client_id;
     if (!clientId) {
-      const phone = v.channel === 'whatsapp' ? normalizePhone(v.contact_id) : null;
+      const phone = v.channel === 'whatsapp' ? normalizePhone('+' + v.contact_id) : null;
       const found = phone
         ? await env.DB.prepare('SELECT id FROM clients WHERE worker_id = ? AND phone = ?').bind(worker.id, phone).first()
         : await env.DB.prepare('SELECT id FROM clients WHERE worker_id = ? AND instagram_id = ?').bind(worker.id, v.contact_id).first();
@@ -147,7 +149,7 @@ export async function addPersonal(ctx) {
   const name = str(b.name, { field: 'Name', required: true, max: 60 });
   const relation = String(b.relation || 'friend');
   if (!PERSONAL.includes(relation)) throw bad('Type must be partner, friend, family or blocked');
-  const phone = b.phone ? normalizePhone(b.phone) : null;
+  const phone = b.phone ? normalizePhone(b.phone, worker.country) : null;
   const handle = (str(b.instagram_handle, { field: 'Instagram', max: 60 }) || '').replace(/^@/, '') || null;
   if (!phone && !handle) throw bad('Enter a WhatsApp number or Instagram name');
   if (phone) {

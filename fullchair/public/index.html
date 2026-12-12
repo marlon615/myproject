@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>__APP_NAME__: bookings, clients and money for barbers and stylists</title>
-<meta name="description" content="__APP_NAME__ is the booking app for barbers, hairdressers and makeup artists. Your own booking link, a Today screen, money tracking, reminders and AI replies on WhatsApp and Instagram.">
+<meta name="description" content="__APP_NAME__ is the booking app for barbers and stylists. Your own booking link, a Today screen, money tracking, receipts and reminders. __PLAN_PRICE__ a month after a 14-day free trial.">
 <meta name="theme-color" content="#0B0B0D">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icons/icon-192.png">
@@ -23,23 +23,39 @@
   </header>
   <section class="hero-l">
     <h1>Keep your chair <em>full.</em><br>Your whole day in one app.</h1>
-    <p>__APP_NAME__ is the booking app for barbers, hairdressers and hair and makeup artists. Clients book themselves, you see who's next, and you always know who paid.</p>
+    <p>__APP_NAME__ is the booking app for barbers and stylists. Clients book themselves, you see who's next, and you always know who paid.</p>
     <div class="btns" style="max-width:420px;margin-top:24px">
       <a class="btn primary" href="#signup" data-auth="signup">Start free for 14 days</a>
       <a class="btn" href="#login" data-auth="login">Log in</a>
     </div>
-    <p class="small faint" style="margin-top:12px">No card needed. Works on any phone. Add it to your home screen like an app.</p>
+    <p class="small faint" style="margin-top:12px">No card needed to start. Works on any phone. Add it to your home screen like an app.</p>
+  </section>
+  <section class="demo" id="demo">
+    <h2>See it in action</h2>
+    __DEMO_VIDEO__
   </section>
   <section class="features">
     <div class="feature"><div class="ico">🔗</div><h3>Your own booking link</h3><p>Put it in your Instagram bio and WhatsApp status, or show your QR code to walk-ins. Clients only ever see times that are truly free.</p></div>
     <div class="feature"><div class="ico">⏱️</div><h3>Today, at a glance</h3><p>Who's next, the time until they arrive, and one tap for Arrived, Done, No-show and Paid.</p></div>
-    <div class="feature"><div class="ico">💵</div><h3>Money you can see</h3><p>Cash, transfer or card on your own machine, straight to you. Send a receipt in one tap. See who owes, and what you made today and this week.</p></div>
-    <div class="feature"><div class="ico">💬</div><h3>AI booking replies</h3><p>Answers booking messages on WhatsApp Business and Instagram and books clients into free slots. Never answers friends or family.</p></div>
-    <div class="feature"><div class="ico">🔔</div><h3>Reminders and rebooking</h3><p>Reminders before each visit, and a one-tap "time for your next cut" message for your regulars.</p></div>
+    <div class="feature"><div class="ico">💵</div><h3>Money you can see</h3><p>Cash, card, Cash App, Zelle or transfer, straight to you. Send a receipt by WhatsApp or text in one tap. See who owes, and what you made today and this week.</p></div>
+    <div class="feature"><div class="ico">🔔</div><h3>Reminders and rebooking</h3><p>Reminders before each visit by WhatsApp or text, and a one-tap "time for your next cut" message for your regulars.</p></div>
     <div class="feature"><div class="ico">📈</div><h3>Your dashboard</h3><p>Bookings, money, clients, no-shows and your busiest days, all in one place.</p></div>
+    <div class="feature">__AI_FEATURE__</div>
+  </section>
+  <section class="pricing" id="pricing">
+    <h2>One simple price</h2>
+    <div class="price-card">
+      <div class="price"><b>__PLAN_PRICE__</b><span> a month</span></div>
+      <p>Free for the first 14 days. Everything included: booking link, Today screen, money, receipts, clients, reminders and rebooking.</p>
+      <a class="btn primary" href="#signup" data-auth="signup">Start free for 14 days</a>
+      <p class="small faint">No card needed to start. Cancel any time.</p>
+    </div>
   </section>
   <section id="auth" class="authbox hidden"></section>
-  <footer class="foot">© __YEAR__ __APP_NAME__ · __COMPANY__</footer>
+  <footer class="foot">
+    <nav class="foot-links"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></nav>
+    <div>© __YEAR__ __APP_NAME__ · __COMPANY__</div>
+  </footer>
 </div>
 </body>
 </html>

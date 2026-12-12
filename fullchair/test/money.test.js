@@ -25,7 +25,11 @@ test('mark paid in cash or transfer, partly or in full', async () => {
   const rest = await call(env, 'POST', `/api/appointments/${a.id}/pay`, { client, body: { method: 'transfer', mark_done: true } });
   assert.equal(rest.data.payment.amount_cents, 150000);
   assert.equal(rest.data.appointment.paid_cents, 200000);
-  assert.equal(rest.data.appointment.status, 'done');
+  // Paid before the 10:00 start: paying early is fine, but the visit is not done yet.
+  assert.equal(rest.data.appointment.status, 'booked');
+  assert.equal(rest.data.appointment.receipt_ready, true);
+  env.__now += 2 * HOUR + 45 * 60000; // 10:45, the visit is over
+  assert.equal((await call(env, 'POST', `/api/appointments/${a.id}/status`, { client, body: { status: 'done' } })).data.appointment.status, 'done');
   const again = await call(env, 'POST', `/api/appointments/${a.id}/pay`, { client, body: { method: 'cash' } });
   assert.equal(again.status, 400);
   const cheque = await call(env, 'POST', `/api/appointments/${a.id}/pay`, { client, body: { method: 'cheque', amount_cents: 1 } });
@@ -43,9 +47,9 @@ test('card is recorded like cash and transfer (the worker\'s own card machine; F
   await call(env, 'POST', `/api/appointments/${b.id}/pay`, { client, body: { method: 'cash', amount_cents: 50000 } });
   await call(env, 'POST', `/api/appointments/${b.id}/pay`, { client, body: { method: 'card' } });
   const m = (await call(env, 'GET', `/api/money?date=${MON}`, { client })).data;
-  assert.deepEqual(m.week.by_method, { cash: 50000, transfer: 0, card: 350000 });
+  assert.deepEqual(m.week.by_method, { cash: 50000, transfer: 0, card: 350000, cashapp: 0, zelle: 0 });
   assert.ok(m.recent.some((p) => p.method === 'card'));
-  // The database itself only accepts the three methods.
+  // The database itself only accepts the five methods.
   assert.throws(() => env.DB.raw.prepare(`INSERT INTO payments (id, worker_id, appointment_id, client_id, amount_cents, method, paid_at, paid_date) VALUES ('x', ?, ?, 'c', 1, 'crypto', 0, ?)`).run(r.data.appointment.worker_id, a.id, MON), /CHECK/);
 });
 
@@ -69,6 +73,7 @@ test('who owes: arrived or done visits not fully paid, grouped by client', async
   const b = await add(MON, 660, 'Dee', '8765550204');
   const c = await add(MON, 780, 'Eli', '8765550205');
   const d = await add(MON, 900, 'Fay', '8765550206'); // still booked: not owing yet
+  env.__now += 12 * HOUR; // Monday evening, after all four visits
   for (const x of [a, b, c]) await call(env, 'POST', `/api/appointments/${x.id}/status`, { client, body: { status: 'done' } });
   await call(env, 'POST', `/api/appointments/${a.id}/pay`, { client, body: { amount_cents: 120000, method: 'cash' } });
   await call(env, 'POST', `/api/appointments/${c.id}/pay`, { client, body: { method: 'transfer' } });
@@ -96,7 +101,7 @@ test('daily and weekly totals of money made, split by cash, transfer and card', 
   assert.equal(m.today.total_cents, 200000);
   assert.equal(m.week.total_cents, 550000);
   assert.equal(m.week.from, MON);
-  assert.deepEqual(m.week.by_method, { cash: 400000, transfer: 150000, card: 0 });
+  assert.deepEqual(m.week.by_method, { cash: 400000, transfer: 150000, card: 0, cashapp: 0, zelle: 0 });
   assert.equal(m.week.days[0].total_cents, 350000);
   assert.equal(m.week.days[1].total_cents, 200000);
   assert.equal(m.month.total_cents, 550000);
@@ -128,6 +133,7 @@ test('Today screen: order, who is next, minutes until them, and totals', async (
   const t2 = (await call(env, 'GET', '/api/today', { client })).data;
   assert.equal(t2.in_chair, early.id);
   assert.equal(t2.next.id, late.id);
+  env.__now += 6 * HOUR + 15 * 60000; // 3:15 PM
   await call(env, 'POST', `/api/appointments/${early.id}/pay`, { client, body: { method: 'cash', mark_done: true } });
   await call(env, 'POST', `/api/appointments/${late.id}/status`, { client, body: { status: 'no_show' } });
   const t3 = (await call(env, 'GET', '/api/today', { client })).data;
@@ -143,6 +149,7 @@ test('worker dashboard: bookings, money, clients, no-shows and busiest days', as
   const a = await add(MON, 540, 'Jo', '8765550213');
   const b = await add(MON, 660, 'Kai', '8765550214');
   const c = await add('2026-12-15', 540, 'Jo', '8765550213');
+  env.__now += 12 * HOUR; // Monday evening
   await call(env, 'POST', `/api/appointments/${a.id}/pay`, { client, body: { method: 'cash', mark_done: true } });
   await call(env, 'POST', `/api/appointments/${b.id}/status`, { client, body: { status: 'no_show' } });
   env.__now += 7 * DAY;
@@ -166,6 +173,7 @@ test('worker dashboard: bookings, money, clients, no-shows and busiest days', as
 test('client card: visits, what they had, what they paid, what they owe, notes', async () => {
   const { env, client, add } = await scene();
   const a = await add(MON, 540, 'Mo', '8765550216');
+  env.__now += 2 * HOUR; // 10:00, after the 9:00 start
   await call(env, 'POST', `/api/appointments/${a.id}/pay`, { client, body: { method: 'cash', amount_cents: 150000, mark_done: true } });
   const id = a.client_id;
   const upd = await call(env, 'PATCH', `/api/clients/${id}`, { client, body: { notes: 'Low fade, number 1 on the sides' } });
@@ -183,4 +191,38 @@ test('client card: visits, what they had, what they paid, what they owe, notes',
   assert.equal(byPhone.length, 1);
   const dup = await call(env, 'POST', '/api/clients', { client, body: { name: 'Other', phone: '8765550216' } });
   assert.equal(dup.status, 409);
+});
+
+test('Cash App and Zelle are recorded like cash, and show on the receipt', async () => {
+  const { env, client, add } = await scene();
+  const a = await add(MON, 600, 'Zed', '2125550301');
+  const b = await add(MON, 720, 'Cass', '2125550302');
+  const z = await call(env, 'POST', `/api/appointments/${a.id}/pay`, { client, body: { method: 'zelle' } });
+  assert.equal(z.status, 200);
+  assert.equal(z.data.payment.method, 'zelle');
+  await call(env, 'POST', `/api/appointments/${b.id}/pay`, { client, body: { method: 'cashapp', amount_cents: 100000 } });
+  await call(env, 'POST', `/api/appointments/${b.id}/pay`, { client, body: { method: 'cash' } });
+  const m = (await call(env, 'GET', `/api/money?date=${MON}`, { client })).data;
+  assert.deepEqual(m.week.by_method, { cash: 100000, transfer: 0, card: 0, cashapp: 100000, zelle: 200000 });
+  const r = (await call(env, 'GET', `/api/appointments/${b.id}/receipt`, { client })).data.receipt;
+  assert.match(r.text, /by Cash App and cash/);
+  assert.equal((await call(env, 'POST', `/api/appointments/${a.id}/pay`, { client, body: { method: 'venmo', amount_cents: 1 } })).status, 400);
+});
+
+test('a visit counts as done only from its start time; paying early is fine', async () => {
+  const { env, client, add } = await scene(); // Monday 8:00 AM
+  const a = await add(TUE, 600, 'Early Payer', '2125550303');
+  const paid = await call(env, 'POST', `/api/appointments/${a.id}/pay`, { client, body: { method: 'cash', mark_done: true } });
+  assert.equal(paid.status, 200);
+  assert.equal(paid.data.appointment.paid_cents, 200000);
+  assert.equal(paid.data.appointment.status, 'booked'); // not done before it starts
+  assert.equal(paid.data.appointment.can_finish, false);
+  assert.equal((await call(env, 'POST', `/api/appointments/${a.id}/status`, { client, body: { status: 'done' } })).data.code, 'too_early');
+  // Even if a visit is marked done some other way, the counts ignore it until its start time.
+  env.DB.raw.prepare(`UPDATE appointments SET status = 'done' WHERE id = ?`).run(a.id);
+  const card = (await call(env, 'GET', `/api/clients/${a.client_id}`, { client })).data;
+  assert.equal(card.totals.visits, 0);
+  assert.equal((await call(env, 'GET', '/api/clients', { client })).data.clients.find((c) => c.id === a.client_id).visits, 0);
+  env.__now += 26 * HOUR; // Tuesday 10:00
+  assert.equal((await call(env, 'GET', `/api/clients/${a.client_id}`, { client })).data.totals.visits, 1);
 });

@@ -63,7 +63,7 @@ const ASSETS = {
   },
 };
 
-// Monday 14 December 2026, 08:00 in Jamaica (UTC-5).
+// Monday 14 December 2026, 08:00 in New York (UTC-5).
 export const MONDAY_8AM = Date.UTC(2026, 11, 14, 13, 0);
 export const HOUR = 3600000;
 export const DAY = 86400000;
@@ -71,7 +71,7 @@ export const DAY = 86400000;
 export function makeEnv(extra = {}) {
   return {
     DB: makeDb(), ASSETS, __now: MONDAY_8AM, APP_URL: 'https://fullchair.test',
-    OWNER_KEY: 'owner-key-for-tests-0123456789', TRIAL_DAYS: '14', GRACE_DAYS: '3', OWNER_TIMEZONE: 'America/Jamaica',
+    OWNER_KEY: 'owner-key-for-tests-0123456789', TRIAL_DAYS: '14', GRACE_DAYS: '3', OWNER_TIMEZONE: 'America/New_York',
     ...extra,
   };
 }
@@ -99,13 +99,26 @@ export async function call(env, method, path, { body, client, headers = {} } = {
   return { status: res.status, data, headers: res.headers };
 }
 
+/** The services typed on the sign-up screen in most tests (amounts kept from the first version of the tests). */
+export const SIGNUP_SERVICES = [
+  { name: 'Haircut', duration_min: 45, price_cents: 200000 },
+  { name: 'Haircut and beard', duration_min: 60, price_cents: 280000 },
+  { name: 'Beard trim', duration_min: 20, price_cents: 100000 },
+  { name: 'Kids cut', duration_min: 30, price_cents: 150000 },
+  { name: 'Lineup', duration_min: 15, price_cents: 80000 },
+];
+
 let n = 0;
-/** Sign up a worker and return { client, worker }. */
+/** Sign up a worker and return { client, worker }. New York is UTC-5 in December, like the times in these tests. */
 export async function signup(env, over = {}) {
   n++;
   const client = { ip: `10.1.${n}.1` };
   const r = await call(env, 'POST', '/api/auth/signup', {
-    client, body: { business_name: over.business_name || `Sharp Cuts ${n}`, email: over.email || `shop${n}@example.com`, phone: over.phone || `876555${String(1000 + n)}`, password: 'correct-horse-9', trade: over.trade || 'barber', ...over },
+    client,
+    body: {
+      business_name: over.business_name || `Sharp Cuts ${n}`, email: over.email || `shop${n}@example.com`, phone: over.phone || `212555${String(1000 + n)}`,
+      password: 'correct-horse-9', country: 'US', timezone: 'America/New_York', location: '12 Main Street, Brooklyn, NY', services: SIGNUP_SERVICES, ...over,
+    },
   });
   if (r.status !== 201) throw new Error('signup failed ' + JSON.stringify(r.data));
   return { client, worker: r.data.worker };

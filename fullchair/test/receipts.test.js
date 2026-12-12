@@ -19,8 +19,10 @@ function fakeMeta({ fail = false } = {}) {
 
 async function scene(extra = {}) {
   const env = makeEnv(extra);
-  const { client, worker } = await signup(env, { business_name: 'Sharp Cuts Studio' });
+  // A shop outside the US (Jamaican dollars), which still works the same way.
+  const { client, worker } = await signup(env, { business_name: 'Sharp Cuts Studio', country: 'JM', timezone: 'America/Jamaica', location: 'Shop 4, Main Road' });
   setWorker(env, worker.id, { paid_until: '2027-12-31' });
+  env.__now += 12 * HOUR; // Monday 8 PM: every visit below has started
   const list = await services(env, client);
   const cut = list.find((s) => s.name === 'Haircut');
   const beard = list.find((s) => s.name === 'Beard trim');
@@ -53,8 +55,13 @@ test('receipt wording comes straight from the booking', () => {
   assert.equal(methodWords([{ method: 'transfer' }, { method: 'transfer' }]), 'transfer');
   assert.equal(methodWords([{ method: 'cash' }, { method: 'transfer' }, { method: 'card' }]), 'cash, transfer and card');
   assert.equal(receiptReady({ status: 'done', paid_cents: 1, total_cents: 2 }), false);
-  assert.equal(receiptReady({ status: 'arrived', paid_cents: 2, total_cents: 2 }), false);
+  assert.equal(receiptReady({ status: 'arrived', paid_cents: 2, total_cents: 2 }), true); // paid in full early is fine
+  assert.equal(receiptReady({ status: 'cancelled', paid_cents: 2, total_cents: 2 }), false);
   assert.equal(receiptReady({ status: 'done', paid_cents: 2, total_cents: 2 }), true);
+  // The shop address is on the receipt.
+  const withAddress = receiptText({ ...w, location: '12 Main St, Brooklyn' }, a, [{ method: 'zelle' }], 'https://x.test');
+  assert.match(withAddress, /^Receipt from Sharp Cuts\nNo\. AB12CD34\nAddress: 12 Main St, Brooklyn\n/);
+  assert.match(withAddress, /by Zelle/);
 });
 
 test('Send receipt shows only once the visit is Done and Paid, and opens in the worker\'s own WhatsApp', async () => {
@@ -74,8 +81,12 @@ test('Send receipt shows only once the visit is Done and Paid, and opens in the 
   assert.match(r.text, /Client: Tia Brown/);
   assert.match(r.text, /Haircut: J\$2,000\nBeard trim: J\$1,000\nTotal: J\$3,000\nPaid: J\$3,000 by card/);
   assert.match(r.text, /Date: Monday, December 14 at 10:00 AM/);
+  assert.match(r.text, /Address: Shop 4, Main Road/);
   assert.ok(r.whatsapp_link.startsWith('https://wa.me/18765550401?text='));
   assert.equal(decodeURIComponent(r.whatsapp_link.split('?text=')[1]), r.text);
+  // Send by text: the phone's own Messages app with the same receipt.
+  assert.ok(r.sms_link.startsWith('sms:+18765550401?&body='));
+  assert.equal(decodeURIComponent(r.sms_link.split('&body=')[1]), r.text);
   assert.equal(r.can_send_from_app, false);
   assert.equal(r.auto, false);
   assert.equal(r.sent_at, null);

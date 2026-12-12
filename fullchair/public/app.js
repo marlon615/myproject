@@ -4,6 +4,7 @@ import {
   minToInput, inputToMin, ago, initials, phonePretty, toast, sheet, closeSheet, confirmSheet, busy, field, input, select, toggle,
   copyText, waShare, registerSW, icon, parseDate,
 } from '/common.js';
+import { COUNTRIES, CURRENCY_SYMBOL, country, allZones, phoneExample } from '/countries.js';
 
 const $top = document.getElementById('top');
 const $view = document.getElementById('view');
@@ -11,7 +12,7 @@ const $tabs = document.getElementById('tabs');
 const $fab = document.getElementById('fab');
 
 const S = { me: null, bookingUrl: '', notices: [], today: null, timer: null, route: '' };
-const cur = () => S.me?.currency || 'JMD';
+const cur = () => S.me?.currency || 'USD';
 const m = (c) => money(c, cur());
 
 const STATUS = {
@@ -31,8 +32,16 @@ function renderTabs(active) {
   })));
 }
 
+/** The barber's photo or logo, or their initials until they add one. */
+function meAvatar(cls = 'div.me-avatar') {
+  const w = S.me || {};
+  return w.photo_url
+    ? h(cls, h('img', { src: w.photo_url, alt: '' }))
+    : h(cls, initials(w.business_name || 'FC'));
+}
+
 function top(title, { sub, back, right } = {}) {
-  const bell = h('button.icon-btn', { 'aria-label': 'Notices', onclick: () => go('notices') }, icon('bell'), S.notices.length ? h('span.dot') : null);
+  const bell = h('button.me-btn', { 'aria-label': 'Photo, logo and settings', onclick: () => go('settings') }, meAvatar(), S.notices.length ? h('span.dot') : null);
   mount($top,
     back ? h('button.back', { onclick: () => (history.length > 1 ? history.back() : go(back)) }, 'Back') : null,
     h('div.row.between',
@@ -54,6 +63,9 @@ async function loadMe() {
   S.me = r.worker;
   S.notices = r.notices || [];
   S.bookingUrl = r.booking_url;
+  S.link_live = r.link_live !== false;
+  S.unpriced = r.unpriced_services || 0;
+  S.ai_ready = !!r.ai_ready;
   return r;
 }
 
@@ -160,7 +172,7 @@ async function today() {
       h('div.name', inChair.client_name),
       h('p.muted', serviceText(inChair), ' · ', `since ${fmtTime(inChair.start_min)}`),
       h('div.btns', { style: { marginTop: '12px' } },
-        h('button.btn.good', { onclick: (e) => setStatus(e.currentTarget, inChair, 'done') }, '✓ Done'),
+        inChair.can_finish ? h('button.btn.good', { onclick: (e) => setStatus(e.currentTarget, inChair, 'done') }, '✓ Done') : null,
         inChair.owed_cents > 0 ? h('button.btn.primary', { onclick: () => paySheet(inChair, true) }, `Mark paid ${m(inChair.owed_cents)}`) : null),
       next ? h('p.small.muted', { style: { marginTop: '10px' } }, `Next: ${next.client_name} at ${fmtTime(next.start_min)}`) : null);
   } else if (next) {
@@ -207,11 +219,18 @@ async function today() {
   mount($view, h('div.stack',
     accessBanner(),
     S.me.accepting_bookings ? null : h('a.banner.warn', { href: '#/link' }, '⏸️', h('div.grow', 'Your booking link is paused. Tap to switch it back on.')),
+    priceBanner(),
     heroCard, stats,
     extras.length ? h('div.stack', extras) : null,
     h('div.section-label', `Today's list`),
     list,
     d.tomorrow.length ? h('p.small.muted.center', { style: { marginTop: '16px' } }, `${d.tomorrow.length} booked for tomorrow`) : null));
+}
+
+function priceBanner() {
+  if (!S.link_live) return h('a.banner.warn', { href: '#/services' }, '💲', h('div.grow', 'Your booking link is not live yet. Set your prices to open it.'));
+  if (S.unpriced > 0) return h('a.banner.info', { href: '#/services' }, '💲', h('div.grow', `${S.unpriced} service${S.unpriced === 1 ? ' has' : 's have'} no price, so clients cannot book ${S.unpriced === 1 ? 'it' : 'them'} yet. Tap to set prices.`));
+  return null;
 }
 
 function stat(v, l, cls = '') { return h('div.stat', h('div.v' + (cls ? '.' + cls : ''), v), h('div.l', l)); }
@@ -223,9 +242,11 @@ function apptCard(a, { next = false, showDate = false } = {}) {
   const acts = [];
   if (a.status === 'booked') {
     acts.push(h('button.btn.xs.good', { onclick: (e) => { e.stopPropagation(); setStatus(e.currentTarget, a, 'arrived'); } }, 'Arrived'));
-    acts.push(h('button.btn.xs', { onclick: (e) => { e.stopPropagation(); setStatus(e.currentTarget, a, 'done'); } }, 'Done'));
-    acts.push(h('button.btn.xs.bad', { onclick: (e) => { e.stopPropagation(); noShow(e.currentTarget, a); } }, 'No-show'));
-  } else if (a.status === 'arrived') {
+    if (a.can_finish) {
+      acts.push(h('button.btn.xs', { onclick: (e) => { e.stopPropagation(); setStatus(e.currentTarget, a, 'done'); } }, 'Done'));
+      acts.push(h('button.btn.xs.bad', { onclick: (e) => { e.stopPropagation(); noShow(e.currentTarget, a); } }, 'No-show'));
+    }
+  } else if (a.status === 'arrived' && a.can_finish) {
     acts.push(h('button.btn.xs.good', { onclick: (e) => { e.stopPropagation(); setStatus(e.currentTarget, a, 'done'); } }, '✓ Done'));
   }
   if (a.owed_cents > 0 && a.status !== 'cancelled' && a.status !== 'no_show') {
@@ -251,12 +272,12 @@ async function setStatus(btn, a, status) {
   await busy(btn, async () => {
     const res = await api('POST', `/api/appointments/${a.id}/status`, { status });
     const msg = { arrived: `${a.client_name} is in the chair`, done: 'Marked done', no_show: 'Marked no-show', booked: 'Booking put back', cancelled: 'Booking cancelled' }[status];
-    toast(msg);
+    if (!(status === 'done' && (a.owed_cents > 0 || res.appointment?.receipt_ready))) toast(msg);
     closeSheet();
     if (status === 'done' && a.owed_cents > 0) {
       setTimeout(() => paySheet({ ...a, status: 'done' }, false), 250);
     } else if (status === 'done' && res.appointment?.receipt_ready) {
-      setTimeout(() => receiptSheet(a.id), 250);
+      setTimeout(() => receiptSheet(a.id, 'Marked done ✓'), 250);
     }
     refresh();
   });
@@ -271,24 +292,24 @@ function refresh() {
   if (['', 'today', 'schedule', 'client', 'money'].includes(S.route)) route();
 }
 
-const METHOD = { cash: 'Cash', transfer: 'Transfer', card: 'Card' };
+const METHOD = { cash: 'Cash', card: 'Card', transfer: 'Transfer', cashapp: 'Cash App', zelle: 'Zelle' };
 
 function paySheet(a, markDone) {
   sheet((close) => {
     const amount = input({ inputmode: 'decimal', value: centsToInput(a.owed_cents), placeholder: '0' });
     let method = 'cash';
-    const seg = h('div.seg', Object.entries(METHOD).map(([v, l]) => h('button', { type: 'button', class: v === method ? 'on' : '', onclick: (e) => { method = v; seg.querySelectorAll('button').forEach((b) => b.classList.remove('on')); e.currentTarget.classList.add('on'); } }, l)));
-    const done = markDone && ['booked', 'arrived'].includes(a.status);
+    const seg = h('div.seg.grid', Object.entries(METHOD).map(([v, l]) => h('button', { type: 'button', class: v === method ? 'on' : '', onclick: (e) => { method = v; seg.querySelectorAll('button').forEach((b) => b.classList.remove('on')); e.currentTarget.classList.add('on'); } }, l)));
+    const done = markDone && ['booked', 'arrived'].includes(a.status) && a.can_finish !== false;
     let doneBox = done;
     const btn = h('button.btn.primary.block', {
       onclick: (e) => busy(e.currentTarget, async () => {
         const cents = toCents(amount.value);
         if (!cents) throw new Error('Enter the amount paid');
         const res = await api('POST', `/api/appointments/${a.id}/pay`, { amount_cents: cents, method, mark_done: doneBox });
-        toast(`Paid ${m(cents)}`);
         close();
         refresh();
-        if (res.appointment?.receipt_ready) setTimeout(() => receiptSheet(a.id), 250);
+        if (res.appointment?.receipt_ready) setTimeout(() => receiptSheet(a.id, `Paid ${m(cents)} ✓`), 250);
+        else toast(`Paid ${m(cents)}`);
       }),
     }, 'Mark paid');
     return h('div.stack',
@@ -309,18 +330,23 @@ async function apptSheet(id) {
     const acts = [];
     if (a.status === 'booked') {
       acts.push(h('button.btn.good', { onclick: (e) => setStatus(e.currentTarget, a, 'arrived') }, 'Arrived'));
-      acts.push(h('button.btn', { onclick: (e) => setStatus(e.currentTarget, a, 'done') }, 'Done'));
-      acts.push(h('button.btn.bad', { onclick: (e) => noShow(e.currentTarget, a) }, 'No-show'));
+      if (a.can_finish) {
+        acts.push(h('button.btn', { onclick: (e) => setStatus(e.currentTarget, a, 'done') }, 'Done'));
+        acts.push(h('button.btn.bad', { onclick: (e) => noShow(e.currentTarget, a) }, 'No-show'));
+      }
     } else if (a.status === 'arrived') {
-      acts.push(h('button.btn.good', { onclick: (e) => setStatus(e.currentTarget, a, 'done') }, '✓ Done'));
+      if (a.can_finish) acts.push(h('button.btn.good', { onclick: (e) => setStatus(e.currentTarget, a, 'done') }, '✓ Done'));
       acts.push(h('button.btn', { onclick: (e) => setStatus(e.currentTarget, a, 'booked') }, 'Not arrived'));
     } else if (a.status === 'done') {
       acts.push(h('button.btn', { onclick: (e) => setStatus(e.currentTarget, a, 'arrived') }, 'Undo done'));
     } else if (a.status === 'no_show' || a.status === 'cancelled') {
       acts.push(h('button.btn', { onclick: (e) => setStatus(e.currentTarget, a, 'booked') }, 'Put booking back'));
     }
+    const reminded = () => api('POST', `/api/appointments/${a.id}/reminded`).catch(() => {});
     const reminder = a.reminder_link
-      ? h('a.btn.wa.block', { href: a.reminder_link, target: '_blank', rel: 'noopener', onclick: () => api('POST', `/api/appointments/${a.id}/reminded`).catch(() => {}) }, a.reminder_sent_at ? 'Send reminder again' : 'Send reminder on WhatsApp')
+      ? h('div.btns',
+        h('a.btn.wa', { href: a.reminder_link, target: '_blank', rel: 'noopener', onclick: reminded }, a.reminder_sent_at ? 'Remind again on WhatsApp' : 'Remind on WhatsApp'),
+        a.reminder_sms_link ? h('a.btn', { href: a.reminder_sms_link, onclick: reminded }, 'Remind by text') : null)
       : null;
     return h('div.stack',
       h('div.row.between', h('h2.grow.ellipsis', a.client_name), h('span.chip' + (tone ? '.' + tone : ''), label)),
@@ -335,9 +361,11 @@ async function apptSheet(id) {
       a.owed_cents > 0 && !['cancelled', 'no_show'].includes(a.status) ? h('button.btn.primary.block', { onclick: () => paySheet(a, true) }, `Mark paid ${m(a.owed_cents)}`) : null,
       a.receipt_ready ? h('button.btn.wa.block', { onclick: () => receiptSheet(a.id) }, a.receipt_sent_at ? '🧾 Receipt sent · see or send again' : '🧾 Send receipt') : null,
       acts.length ? h('div.btns', acts) : null,
+      a.can_finish || !['booked', 'arrived'].includes(a.status) ? null : h('p.small.muted', `Done and No-show open at ${fmtTime(a.start_min)}. You can mark it paid any time.`),
       reminder,
       h('div.btns',
         a.whatsapp_link ? h('a.btn.wa', { href: a.whatsapp_link, target: '_blank', rel: 'noopener' }, 'WhatsApp') : null,
+        a.sms_link ? h('a.btn', { href: a.sms_link }, 'Text') : null,
         h('a.btn', { href: `#/clients/${a.client_id}`, onclick: close }, 'Client card')),
       field('Note', note),
       h('button.btn.sm', { onclick: (e) => busy(e.currentTarget, async () => { await api('PATCH', `/api/appointments/${a.id}`, { note: note.value }); toast('Note saved'); refresh(); }) }, 'Save note'),
@@ -346,10 +374,10 @@ async function apptSheet(id) {
   });
 }
 
-async function receiptSheet(id) {
+async function receiptSheet(id, note = '') {
   let r;
   try { r = (await api('GET', `/api/appointments/${id}/receipt`)).receipt; } catch (e) { toast(e.message, 'bad'); return; }
-  if (!r.ready) { toast('Mark the visit done and paid in full first'); return; }
+  if (!r.ready) { toast('Mark the visit paid in full first'); return; }
   sheet((close) => {
     const status = r.sent_at
       ? h('p.small.good', r.sent_via === 'whatsapp_api' ? `✓ Sent on WhatsApp by FullChair ${ago(r.sent_at)}` : `✓ Opened in your WhatsApp ${ago(r.sent_at)}`)
@@ -366,13 +394,18 @@ async function receiptSheet(id) {
       : null;
     const own = r.whatsapp_link
       ? h('a.btn.wa.block', { href: r.whatsapp_link, target: '_blank', rel: 'noopener', onclick: () => { api('POST', `/api/appointments/${id}/receipt/opened`).catch(() => {}); setTimeout(() => { close(); refresh(); }, 400); } }, r.can_send_from_app ? 'Open in my WhatsApp' : 'Send on WhatsApp')
-      : h('p.small.muted', 'No WhatsApp number on this client card. Copy the receipt and send it however you like.');
+      : h('p.small.muted', 'No phone number on this client card. Copy the receipt and send it however you like.');
+    const byText = r.sms_link
+      ? h('a.btn.block', { href: r.sms_link, onclick: () => { api('POST', `/api/appointments/${id}/receipt/opened`).catch(() => {}); } }, '💬 Send by text')
+      : null;
     return h('div.stack',
+      note ? h('div.paid-note', note) : null,
       h('h2', '🧾 Receipt'),
       status,
       h('div.receipt', r.text),
       fromApp,
       own,
+      byText,
       h('button.btn.block', { onclick: async () => { await copyText(r.text); toast('Receipt copied'); } }, 'Copy receipt'));
   });
 }
@@ -380,28 +413,28 @@ async function receiptSheet(id) {
 function remindersSheet(list) {
   sheet(() => h('div.stack',
     h('h2', 'Reminders for tomorrow'),
-    h('p.muted.small', 'Each button opens WhatsApp with the reminder written for you. Just press send.'),
+    h('p.muted.small', 'Each button opens WhatsApp or your text messages with the reminder written for you. Just press send.'),
     h('div.list', list.filter((a) => a.reminder_link).map((a) => {
       const sent = h('span.chip' + (a.reminder_sent_at ? '.good' : ''), a.reminder_sent_at ? 'Sent' : fmtTime(a.start_min));
-      return h('a.item', {
-        href: a.reminder_link, target: '_blank', rel: 'noopener',
-        onclick: () => { api('POST', `/api/appointments/${a.id}/reminded`).then(() => { sent.className = 'chip good'; sent.textContent = 'Sent'; }).catch(() => {}); },
-      }, h('div.avatar', initials(a.client_name)), h('div.grow', h('div', a.client_name), h('div.small.muted', serviceText(a))), sent);
+      const mark = () => { api('POST', `/api/appointments/${a.id}/reminded`).then(() => { sent.className = 'chip good'; sent.textContent = 'Sent'; }).catch(() => {}); };
+      return h('div.item', { style: { cursor: 'default' } },
+        h('div.avatar', initials(a.client_name)),
+        h('div.grow', h('div', a.client_name, ' ', sent), h('div.small.muted', serviceText(a)),
+          h('div.acts', h('a.btn.xs.wa', { href: a.reminder_link, target: '_blank', rel: 'noopener', onclick: mark }, 'WhatsApp'),
+            a.reminder_sms_link ? h('a.btn.xs', { href: a.reminder_sms_link, onclick: mark }, 'Text') : null)));
     }))));
 }
 
 // ---------- WELCOME ----------
 async function welcome() {
   top('Welcome to FullChair', { sub: S.me.business_name });
+  await loadMe().catch(() => {});
   const steps = [
-    ['✂️', 'Check your services', 'Set what you do, how long it takes and your prices.', 'services'],
-    ['🕘', 'Set your hours and breaks', 'Clients can only book inside these times.', 'hours'],
-    ['🔗', 'Share your booking link', 'Put it in your Instagram bio and WhatsApp status.', 'link'],
-    ['📲', 'Add the app to your home screen', 'Open it in one tap, like WhatsApp.', 'install'],
-    ['💬', 'Turn on AI booking replies', 'Optional. Answers booking messages for you.', 'ai'],
+    ['💲', S.link_live && !S.unpriced ? '✓ Your prices are set' : 'Set your prices', 'Check each service and its price. Clients see these on your booking page.', 'services'],
+    ['🔗', 'Share your link', 'Put it in your Instagram bio and WhatsApp status.', 'link'],
   ];
   mount($view, h('div.stack',
-    h('div.card.gold.stack-sm', h('h2', 'You are set up.'), h('p.muted', `Your free trial runs until ${fmtDate(S.me.access.until || S.me.trial_ends || '')}. Five quick steps to get the most out of it:`)),
+    h('div.card.gold.stack-sm', h('h2', 'You are set up.'), h('p.muted', `Your free trial runs until ${fmtDate(S.me.access.until || S.me.trial_ends || '')}. Two steps and clients can book you:`)),
     h('div.list', steps.map(([e, t, s, r]) => h('a.item', { href: `#/${r}` }, h('div.avatar', e), h('div.grow', h('div', t), h('div.small.muted', s)), h('span.chev', '›')))),
     h('a.btn.primary.block', { href: '#/today' }, 'Go to Today')));
 }
@@ -722,15 +755,15 @@ async function more() {
       item('📊', 'My dashboard', '#/dashboard', 'Bookings, money, clients, no-shows, busiest days'),
       item('🔗', 'My booking link', '#/link', S.bookingUrl.replace(/^https?:\/\//, '')),
       item('▦', 'My QR code', '#/qr', 'Walk-ins scan it to book. Print it for the mirror or counter.'),
-      item('💬', 'AI booking replies', '#/ai', S.me.ai_enabled ? 'On' : 'Off'),
+      item('💬', 'AI booking replies', '#/ai', S.ai_ready ? (S.me.ai_enabled ? 'On' : 'Off') : 'Coming soon'),
       item('↻', 'Rebook regulars', '#/rebook', '"Time for your next cut" messages')),
     h('div.list',
-      item('✂️', 'Services and prices', '#/services', `Breathing space between clients: ${S.me.buffer_min} min`),
+      item('✂️', 'Services and prices', '#/services', S.unpriced ? `${S.unpriced} without a price` : 'What clients see and pay'),
       item('🕘', 'Hours, breaks and time off', '#/hours'),
-      item('⚙️', 'Settings', '#/settings', 'Business details, booking rules, reminders, password'),
+      item('⚙️', 'Settings', '#/settings', 'Photo or logo, shop address, country, booking rules, password'),
       item('🔔', 'Notices', '#/notices', S.notices.length ? `${S.notices.length} new` : null),
       item('📲', 'Add to home screen', '#/install'),
-      item('🧾', 'My plan and payment', '#/billing', planText)),
+      item('🧾', 'My plan', '#/billing', planText)),
     h('button.btn.ghost.block', { onclick: logout }, 'Log out'),
     h('p.tiny.faint.center', 'FullChair · M. D. Williams Enterprise')));
 }
@@ -804,7 +837,7 @@ async function bookingLink() {
       toggle(!!S.me.accepting_bookings, async (v, box) => { try { await saveMe({ accepting_bookings: v }); toast(v ? 'Your link is taking bookings' : 'Your link is paused'); } catch (e) { box.checked = !v; toast(e.message, 'bad'); } })),
     h('div.card.stack',
       h('h3', 'Change your link name'),
-      field('fullchair link name', slug, 'Letters, numbers and dashes. Your old link stops working if you change it.'),
+      field('Link name', slug, 'Letters, numbers and dashes. Your old link stops working if you change it.'),
       h('button.btn.sm', { onclick: (e) => busy(e.currentTarget, async () => { await saveMe({ slug: slug.value }); toast('Link changed'); route(); }) }, 'Save link name'))));
 }
 
@@ -866,8 +899,6 @@ async function saveMe(body) {
 async function services() {
   top('Services and prices', { back: 'more', right: null });
   const { services: list } = await api('GET', '/api/services');
-  const buffer = select([0, 5, 10, 15, 20, 30, 45, 60].map((n) => [n, n ? `${n} minutes` : 'None']), S.me.buffer_min);
-  buffer.addEventListener('change', () => busy(buffer, async () => { await saveMe({ buffer_min: Number(buffer.value) }); toast('Breathing space saved'); }));
   const move = async (i, dir) => {
     const ids = list.map((s) => s.id);
     const j = i + dir;
@@ -877,15 +908,12 @@ async function services() {
     route();
   };
   mount($view, h('div.stack',
-    h('div.card.stack-sm',
-      h('h3', 'Breathing space between clients'),
-      h('p.small.muted', 'Added after every booking so you have time to clean up and reset. Clients never see it.'),
-      buffer),
-    h('p.small.muted', 'Clients can pick more than one service, like hair plus makeup. They book as one longer slot.'),
+    priceBanner(),
+    h('p.small.muted', 'Tap a service to change its price. Clients can pick more than one service and book them as one longer slot.'),
     list.length ? h('div.list', list.map((s, i) => h('div.item', { style: { cursor: 'default', opacity: s.active ? 1 : 0.5 } },
       h('div.grow', { onclick: () => serviceSheet(s), style: { cursor: 'pointer' } },
-        h('div', s.name, s.active ? null : h('span.chip', { style: { marginLeft: '8px' } }, 'Hidden')),
-        h('div.small.muted', [fmtLen(s.duration_min), m(s.price_cents), s.rebook_weeks ? `rebook after ${s.rebook_weeks} weeks` : null].filter(Boolean).join(' · '))),
+        h('div', s.name, s.active ? null : h('span.chip', { style: { marginLeft: '8px' } }, 'Hidden'), s.active && !(s.price_cents > 0) ? h('span.chip.warn', { style: { marginLeft: '8px' } }, 'Needs a price') : null),
+        h('div.small.muted', [fmtLen(s.duration_min), s.price_cents > 0 ? m(s.price_cents) : 'No price', s.rebook_weeks ? `rebook after ${s.rebook_weeks} weeks` : null].filter(Boolean).join(' · '))),
       h('div.row', { style: { gap: '4px' } },
         h('button.btn.xs.ghost', { 'aria-label': 'Move up', disabled: i === 0, onclick: () => move(i, -1) }, '↑'),
         h('button.btn.xs.ghost', { 'aria-label': 'Move down', disabled: i === list.length - 1, onclick: () => move(i, 1) }, '↓'))))) : emptyState('✂️', 'Add your first service.'),
@@ -898,21 +926,23 @@ function serviceSheet(s) {
     const name = input({ value: s?.name || '', placeholder: 'e.g. Haircut', maxlength: 60 });
     const lens = LENGTHS.includes(s?.duration_min) || !s ? LENGTHS : [...LENGTHS, s.duration_min].sort((a, b) => a - b);
     const len = select(lens.map((n) => [n, fmtLen(n)]), s?.duration_min || 45);
-    const price = input({ inputmode: 'decimal', value: centsToInput(s?.price_cents), placeholder: '0' });
+    const price = input({ inputmode: 'decimal', value: centsToInput(s?.price_cents), placeholder: 'Your price', required: true });
     const rebook = select([['', 'No reminder'], ...[1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24].map((n) => [n, `${n} week${n === 1 ? '' : 's'}`])], s?.rebook_weeks ?? '');
     const desc = input({ value: s?.description || '', placeholder: 'Short description clients see (optional)', maxlength: 200 });
     let active = s ? !!s.active : true;
     return h('div.stack',
       h('h2', s ? 'Edit service' : 'New service'),
-      field('Name', name), h('div.grid2', field('How long it takes', len), field(`Price (${cur()})`, price)),
+      field('Name', name), h('div.grid2', field('How long it takes', len), field(`Price (${CURRENCY_SYMBOL[cur()] || cur()})`, price)),
       field('Rebook nudge after', rebook, 'For regulars: when to suggest their next visit.'),
       field('Description', desc),
       s ? h('div.row.between.card.tight', h('span', 'Show on my booking link'), toggle(active, (v) => { active = v; })) : null,
       h('button.btn.primary.block', {
         onclick: (e) => busy(e.currentTarget, async () => {
+          if (!(toCents(price.value) > 0)) throw new Error('Enter a price for this service');
           const body = { name: name.value, duration_min: Number(len.value), price_cents: toCents(price.value), rebook_weeks: rebook.value ? Number(rebook.value) : null, description: desc.value };
           if (s) await api('PATCH', `/api/services/${s.id}`, { ...body, active });
           else await api('POST', '/api/services', body);
+          await loadMe().catch(() => {});
           toast('Saved');
           close();
           route();
@@ -1024,10 +1054,12 @@ async function aiReplies(params) {
     h('div.card.gold.stack-sm',
       h('h3', 'Books clients while you work'),
       h('p.small.muted', 'When a client messages to book, the AI offers your truly free times and books them in. It only answers booking messages. It never replies to partner, friends or family, never chats about anything else, and steps back as soon as you reply yourself.')),
-    h('div.card.row.between',
-      h('div.grow', h('h3', 'AI replies'), h('p.small.muted', anyConnected ? (S.me.ai_enabled ? 'On. Answering booking messages.' : 'Off') : 'Connect WhatsApp or Instagram first')),
-      toggle(!!S.me.ai_enabled, async (v, box) => { try { await saveMe({ ai_enabled: v }); toast(v ? 'AI replies are on' : 'AI replies are off'); } catch (e) { box.checked = !v; toast(e.message, 'bad'); } })),
-    connectCard('whatsapp'), connectCard('instagram'),
+    S.ai_ready
+      ? h('div.card.row.between',
+        h('div.grow', h('h3', 'AI replies'), h('p.small.muted', anyConnected ? (S.me.ai_enabled ? 'On. Answering booking messages.' : 'Off') : 'Connect WhatsApp or Instagram first')),
+        toggle(!!S.me.ai_enabled, async (v, box) => { try { await saveMe({ ai_enabled: v }); toast(v ? 'AI replies are on' : 'AI replies are off'); } catch (e) { box.checked = !v; toast(e.message, 'bad'); } }))
+      : h('div.card.row.between', h('div.grow', h('h3', 'AI replies'), h('p.small.muted', 'Not switched on yet. Your booking link, reminders and receipts all work without it.')), h('span.soon', 'Coming soon')),
+    S.ai_ready ? connectCard('whatsapp') : null, S.ai_ready ? connectCard('instagram') : null,
     h('a.card.link.row', { href: '#/clients?tab=personal' }, h('div.avatar', '🛡️'), h('div.grow', h('h3', 'Never reply to these people'), h('p.small.muted', 'Partner, friends and family')), h('span.chev', '›')),
     h('div.section-label', `Chats · ${inbox.booked_by_ai_30d} booked by AI in 30 days`),
     inbox.conversations.length ? h('div.list', inbox.conversations.map((v) => h('a.item', { href: `#/ai/${v.id}` },
@@ -1130,95 +1162,170 @@ async function rebook() {
 }
 
 // ---------- BILLING ----------
-async function billing() {
-  top('My plan and payment', { back: S.me.access.usable ? 'more' : '', right: null });
+async function billing(params = {}) {
+  top('My plan', { back: S.me.access.usable ? 'more' : '', right: null });
   const b = await api('GET', '/api/billing');
   const a = b.access;
-  const label = { active: ['Paid', 'good'], trial: ['Free trial', 'gold'], grace: ['Fee due', 'warn'], unpaid: ['Paused', 'bad'], off: ['Switched off', 'bad'] }[a.state] || [a.state, ''];
-  const how = b.how_to_pay;
-  const ref = `FullChair ${how.reference}`;
+  const label = { active: ['Paid', 'good'], trial: ['Free trial', 'gold'], grace: ['Payment due', 'warn'], unpaid: ['Paused', 'bad'], off: ['Switched off', 'bad'] }[a.state] || [a.state, ''];
+  const PAID_BY = { online: 'Paid online', card: 'Card', bank: 'Bank transfer', cash: 'Cash', free: 'Free month', lynk: 'Lynk' };
+  const trialEnd = b.trial_ends ? fmtDate(b.trial_ends, { long: true, year: true }) : '';
+  const payBtn = h('button.btn.primary.block', {
+    onclick: (e) => busy(e.currentTarget, async () => {
+      try {
+        const r = await api('POST', '/api/billing/checkout', { months: 1 });
+        location.href = r.url;
+      } catch (err) {
+        if (err.code === 'billing_not_ready') toast('Paying online is coming soon. Message us on WhatsApp to pay for now.');
+        else throw err;
+      }
+    }),
+  }, b.online_ready ? `Pay ${b.price_text}` : 'Pay now');
   mount($view, h('div.stack',
+    params.paid ? h('div.banner.good', '✓', h('div.grow', 'Thank you. Your payment is being confirmed and shows here in a minute.')) : null,
     h('div.card.gold.stack-sm',
       h('div.row.between', h('h2', b.plan?.name || 'FullChair'), h('span.chip.' + label[1], label[0])),
-      h('div.bigmoney', how.price_text || ''),
-      h('p.muted', a.state === 'active' ? `Paid until ${fmtDate(a.until, { long: true })}.`
-        : a.state === 'trial' ? `Your free trial runs until ${fmtDate(a.until, { long: true })}.`
-          : a.state === 'grace' ? `Your fee is due. Your account stays on until ${fmtDate(a.until, { long: true })}.`
-            : 'Your account is paused until your fee is paid. Your bookings and clients are safe.')),
+      h('div.bigmoney', b.price_text || ''),
+      h('p.muted', a.state === 'active' ? `Paid until ${fmtDate(a.until, { long: true, year: true })}.`
+        : a.state === 'trial' ? `Your free trial ends ${trialEnd}. After that it is ${b.price_text}.`
+          : a.state === 'grace' ? `Your payment is due. Your account stays on until ${fmtDate(a.until, { long: true })}.`
+            : 'Your account is paused until your payment comes in. Your bookings and clients are safe.')),
     h('div.card.stack',
-      h('h3', 'How to pay'),
-      h('p.small.muted', 'No cards. Pay by bank transfer, Lynk or cash. Once we mark you paid, your account carries on.'),
-      how.bank ? h('div', h('div.small.muted', 'Bank transfer'), h('div', how.bank)) : null,
-      how.lynk ? h('div', h('div.small.muted', 'Lynk'), h('div', how.lynk)) : null,
-      h('div', h('div.small.muted', 'Cash'), h('div', 'Arrange a time on WhatsApp')),
-      h('div', h('div.small.muted', 'Reference to use'), h('div.row', h('b.grow', ref), h('button.btn.xs', { onclick: () => copyText(ref) }, 'Copy'))),
-      how.contact_whatsapp ? h('a.btn.wa.block', { href: `https://wa.me/${how.contact_whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(`Hi, I'm paying my FullChair fee. Reference: ${ref}`)}`, target: '_blank', rel: 'noopener' }, 'Message us on WhatsApp') : null),
+      h('h3', 'Pay for your plan'),
+      h('p.small.muted', b.online_ready
+        ? 'Pay securely online. Your account carries on as soon as the payment comes through.'
+        : 'Paying online is coming soon. For now, message us on WhatsApp and we will mark you paid.'),
+      b.online_ready ? payBtn : null,
+      b.contact_whatsapp ? h('a.btn.wa.block', { href: b.contact_whatsapp, target: '_blank', rel: 'noopener' }, 'Message us on WhatsApp') : null),
+    b.history.length ? h('div.section-label', 'Payments') : null,
     b.history.length ? h('div.list', b.history.map((p) => h('div.item', { style: { cursor: 'default' } },
-      h('div.grow', h('div', `${fmtDate(p.period_from)} to ${fmtDate(p.period_to)}`), h('div.small.muted', `${p.method} · ${p.months} month${p.months === 1 ? '' : 's'}`)),
+      h('div.grow', h('div', `${fmtDate(p.period_from)} to ${fmtDate(p.period_to)}`), h('div.small.muted', `${PAID_BY[p.method] || p.method} · ${p.months} month${p.months === 1 ? '' : 's'}`)),
       h('div.num', money(p.amount_cents, p.currency))))) : null,
     S.me.access.usable ? null : h('button.btn.ghost.block', { onclick: logout }, 'Log out')));
 }
 
 // ---------- SETTINGS ----------
-const TRADES = [['barber', 'Barber'], ['hair', 'Hairdresser / stylist'], ['makeup', 'Makeup artist'], ['hair_makeup', 'Hair and makeup'], ['nails', 'Nails'], ['lashes', 'Lashes and brows'], ['other', 'Something else']];
-const CURRENCIES = [['JMD', 'J$ Jamaican dollar'], ['USD', 'US$ US dollar'], ['CAD', 'C$ Canadian dollar'], ['GBP', '£ Pound'], ['TTD', 'TT$ Trinidad dollar'], ['BBD', 'Bds$ Barbados dollar'], ['XCD', 'EC$ East Caribbean dollar'], ['EUR', '€ Euro']];
-const ZONES = ['America/Jamaica', 'America/New_York', 'America/Chicago', 'America/Los_Angeles', 'America/Toronto', 'America/Port_of_Spain', 'America/Barbados', 'America/Nassau', 'America/Cayman', 'Europe/London'];
+function withValue(options, value, label) {
+  return options.some(([v]) => Number(v) === Number(value)) ? options : [...options, [value, label(value)]].sort((x, y) => Number(x[0]) - Number(y[0]));
+}
+
+/** Shrink a picture on the phone to a small square JPEG, so it uploads fast and fits the 300 KB limit. */
+function shrinkPhoto(file, size = 320) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = size; c.height = size;
+      const s = Math.min(img.width, img.height);
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, size, size);
+      ctx.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('That picture could not be opened. Try a JPG or PNG.')); };
+    img.src = url;
+  });
+}
 
 async function settings() {
   top('Settings', { back: S.me.access.usable ? 'more' : 'billing', right: null });
   const w = S.me;
+  const zones = allZones();
+  const zoneOptions = (code) => {
+    const list = zones.filter((z) => z.country === code).map((z) => [z.zone, z.zone.replace(/^[^/]+\//, '').replace(/_/g, ' ')]);
+    return list.some(([z]) => z === w.timezone) || !w.timezone ? list : [[w.timezone, w.timezone.replace(/_/g, ' ')], ...list];
+  };
+  const hoursLabel = (n) => (n === 0 ? 'Any time before' : `${n} hour${n === 1 ? '' : 's'} before`);
   const f = {
     business_name: input({ value: w.business_name, maxlength: 60 }),
-    trade: select(TRADES, w.trade),
-    phone: input({ type: 'tel', value: w.phone ? '+' + w.phone : '' }),
+    country: select(COUNTRIES.map((c) => [c.code, `${c.name} (+${c.dial})`]), w.country || 'US'),
+    phone: input({ type: 'tel', value: w.phone ? '+' + w.phone : '', placeholder: phoneExample(w.country) }),
+    location: input({ value: w.location || '', placeholder: 'e.g. 120 Main Street, Brooklyn, NY', maxlength: 120, required: true }),
+    email: input({ type: 'email', value: w.email || '', placeholder: 'Optional', autocomplete: 'email' }),
     instagram: input({ value: w.instagram ? '@' + w.instagram : '', placeholder: '@yourname' }),
-    location: input({ value: w.location || '', placeholder: 'e.g. Half Way Tree, Kingston', maxlength: 120 }),
     bio: h('textarea.input', { maxlength: 400, placeholder: 'A line about you for your booking page' }, w.bio || ''),
-    currency: select(CURRENCIES, w.currency),
-    timezone: select((ZONES.includes(w.timezone) ? ZONES : [w.timezone, ...ZONES]).map((z) => [z, z.replace('_', ' ')]), w.timezone),
-    min_notice_min: select([[0, 'Any time'], [30, '30 minutes'], [60, '1 hour'], [120, '2 hours'], [240, '4 hours'], [720, '12 hours'], [1440, '1 day']], w.min_notice_min),
-    booking_window_days: select([[7, '1 week'], [14, '2 weeks'], [30, '1 month'], [60, '2 months'], [90, '3 months']], w.booking_window_days),
-    slot_step_min: select([[10, 'Every 10 min'], [15, 'Every 15 min'], [20, 'Every 20 min'], [30, 'Every 30 min'], [60, 'Every hour']], w.slot_step_min),
-    cancel_notice_hours: select([[0, 'Any time before'], [2, '2 hours before'], [6, '6 hours before'], [12, '12 hours before'], [24, '24 hours before'], [48, '48 hours before']], w.cancel_notice_hours),
-    reminder_hours: select([[2, '2 hours before'], [4, '4 hours before'], [12, '12 hours before'], [24, '1 day before'], [48, '2 days before']], w.reminder_hours),
+    timezone: select(zoneOptions(w.country || 'US'), w.timezone),
+    buffer_min: select(withValue([0, 5, 10, 15, 20, 30, 45, 60].map((n) => [n, n ? `${n} minutes` : 'None']), w.buffer_min, (n) => `${n} minutes`), w.buffer_min),
+    min_notice_min: select(withValue([[0, 'Any time'], [30, '30 minutes'], [60, '1 hour'], [120, '2 hours'], [240, '4 hours'], [720, '12 hours'], [1440, '1 day']], w.min_notice_min, (n) => `${n} minutes`), w.min_notice_min),
+    booking_window_days: select(withValue([[7, '1 week'], [14, '2 weeks'], [30, '1 month'], [60, '2 months'], [90, '3 months']], w.booking_window_days, (n) => `${n} days`), w.booking_window_days),
+    slot_step_min: select(withValue([[10, 'Every 10 min'], [15, 'Every 15 min'], [20, 'Every 20 min'], [30, 'Every 30 min'], [60, 'Every hour']], w.slot_step_min, (n) => `Every ${n} min`), w.slot_step_min),
+    cancel_notice_hours: select(withValue([0, 1, 2, 3, 6, 12, 24, 48].map((n) => [n, hoursLabel(n)]), w.cancel_notice_hours, hoursLabel), w.cancel_notice_hours),
+    reminder_hours: select(withValue([[2, '2 hours before'], [4, '4 hours before'], [12, '12 hours before'], [24, '1 day before'], [48, '2 days before']], w.reminder_hours, (n) => `${n} hours before`), w.reminder_hours),
     rebook_min_visits: select([[1, 'After 1 visit'], [2, 'After 2 visits'], [3, 'After 3 visits']], w.rebook_min_visits),
   };
+  f.country.addEventListener('change', () => {
+    f.phone.placeholder = phoneExample(f.country.value);
+    const opts = zoneOptions(f.country.value).filter(([z]) => zones.some((x) => x.zone === z && x.country === f.country.value));
+    mount(f.timezone, ...opts.map(([v, l]) => h('option', { value: v }, l)));
+  });
   let auto = !!w.auto_reminders;
   let autoReceipts = !!w.auto_receipts;
+
+  // 5. Photo or logo, initials until there is one
+  const preview = h('div.me-avatar.big');
+  const showPreview = () => mount(preview, S.me.photo_url ? h('img', { src: S.me.photo_url, alt: '' }) : initials(S.me.business_name || 'FC'));
+  showPreview();
+  const fileIn = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', class: 'hidden' });
+  fileIn.addEventListener('change', () => busy(photoBtn, async () => {
+    const file = fileIn.files[0];
+    if (!file) return;
+    const data = await shrinkPhoto(file);
+    await api('PUT', '/api/me/photo', { data });
+    await loadMe();
+    showPreview();
+    top('Settings', { back: S.me.access.usable ? 'more' : 'billing', right: null });
+    toast('Photo saved');
+    fileIn.value = '';
+  }));
+  const photoBtn = h('button.btn.sm', { type: 'button', onclick: () => fileIn.click() }, w.photo_url ? 'Change photo or logo' : 'Add photo or logo');
+  const removeBtn = w.photo_url ? h('button.btn.sm.ghost', { type: 'button', onclick: (e) => busy(e.currentTarget, async () => { await api('DELETE', '/api/me/photo'); await loadMe(); route(); }) }, 'Remove') : null;
+
   const saveBtn = h('button.btn.primary.block', {
     onclick: (e) => busy(e.currentTarget, async () => {
+      if (!f.location.value.trim()) throw new Error('Enter your shop address');
       const body = {
-        business_name: f.business_name.value, trade: f.trade.value, phone: f.phone.value, instagram: f.instagram.value, location: f.location.value, bio: f.bio.value,
-        currency: f.currency.value, timezone: f.timezone.value, auto_reminders: auto, auto_receipts: autoReceipts,
+        business_name: f.business_name.value, country: f.country.value, phone: f.phone.value, location: f.location.value, email: f.email.value,
+        instagram: f.instagram.value, bio: f.bio.value, timezone: f.timezone.value, auto_reminders: auto, auto_receipts: autoReceipts,
       };
-      for (const k of ['min_notice_min', 'booking_window_days', 'slot_step_min', 'cancel_notice_hours', 'reminder_hours', 'rebook_min_visits']) body[k] = Number(f[k].value);
+      for (const k of ['buffer_min', 'min_notice_min', 'booking_window_days', 'slot_step_min', 'cancel_notice_hours', 'reminder_hours', 'rebook_min_visits']) body[k] = Number(f[k].value);
       await saveMe(body);
+      top('Settings', { back: S.me.access.usable ? 'more' : 'billing', right: null });
       toast('Settings saved');
     }),
   }, 'Save settings');
   const pw1 = input({ type: 'password', autocomplete: 'current-password', placeholder: 'Current password' });
   const pw2 = input({ type: 'password', autocomplete: 'new-password', placeholder: 'New password (8+ characters)' });
   mount($view, h('div.stack',
+    h('div.card.row', preview, h('div.grow.stack-sm', h('h3', 'Photo or logo'), h('p.small.muted', 'Shown at the top of your app and on your booking page.'), h('div.btns', photoBtn, removeBtn)), fileIn),
     h('div.section-label', 'Your business'),
-    field('Business name', f.business_name), field('What you do', f.trade), field('WhatsApp number', f.phone),
-    field('Instagram', f.instagram), field('Where you work', f.location), field('About you', f.bio),
-    h('div.grid2', field('Money', f.currency), field('Time zone', f.timezone)),
-    h('div.section-label', 'Booking rules'),
-    field('Shortest notice for a booking', f.min_notice_min),
-    field('How far ahead clients can book', f.booking_window_days),
-    field('Start times offered', f.slot_step_min),
-    field('Clients can cancel online until', f.cancel_notice_hours),
+    field('Business name', f.business_name),
+    field('Country', f.country, 'Sets your phone code, money and time zone.'),
+    field('WhatsApp number', f.phone, 'You log in with this number.'),
+    field('Shop address', f.location, 'Shown on your booking page, booking confirmations and receipts.'),
+    field('Email', f.email, 'Optional. You can also log in with it.'),
+    field('Instagram', f.instagram), field('About you', f.bio),
+    field('Clients can cancel online', f.cancel_notice_hours, 'Clients see this rule before they book.'),
     h('div.section-label', 'Reminders and rebooking'),
     field('Send reminders', f.reminder_hours),
-    h('div.card.row.between', h('div.grow', h('h3', 'Send reminders for me'), h('p.small.muted', 'Once WhatsApp Business is connected, reminders go out by themselves. Until then you send them in one tap from Today.')), toggle(auto, (v) => { auto = v; })),
+    h('div.card.row.between', h('div.grow', h('h3', 'Send reminders for me'), h('p.small.muted', 'Once WhatsApp Business is connected, reminders go out by themselves. Until then you send them in one tap from Today, by WhatsApp or text.')), toggle(auto, (v) => { auto = v; })),
     h('div.card.row.between', h('div.grow', h('h3', 'Send receipts for me'), h('p.small.muted', 'Once WhatsApp Business is connected, each client gets a receipt by themselves when you mark the visit Done and Paid. Never to partner, friends or family. Until then you send it in one tap.')), toggle(autoReceipts, (v) => { autoReceipts = v; })),
     field('Rebook nudge for regulars', f.rebook_min_visits),
+    h('details.card.advanced', h('summary', 'Advanced'),
+      h('div.stack', { style: { marginTop: '12px' } },
+        h('p.small.muted', 'These are set for you already. Change them only if you need to.'),
+        field('Breathing space between clients', f.buffer_min, 'Added after every booking so you have time to reset. Clients never see it.'),
+        field('Start times offered', f.slot_step_min),
+        field('Shortest notice for a booking', f.min_notice_min),
+        field('How far ahead clients can book', f.booking_window_days),
+        field('Time zone', f.timezone, 'Found from your phone. Change it only if it is wrong.'))),
     h('div.sticky-cta', saveBtn),
     h('div.section-label', 'Password'),
     h('div.card.stack', pw1, pw2, h('button.btn.sm', {
       onclick: (e) => busy(e.currentTarget, async () => { await api('POST', '/api/me/password', { current: pw1.value, password: pw2.value }); pw1.value = ''; pw2.value = ''; toast('Password changed'); }),
     }, 'Change password')),
-    h('p.tiny.faint.center', `Signed in as ${w.email}`)));
+    h('p.tiny.faint.center', `Signed in as ${w.phone ? phonePretty(w.phone) : w.email}`)));
 }
 
 // ---------- NOTICES ----------

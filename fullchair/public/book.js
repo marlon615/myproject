@@ -8,6 +8,28 @@ const path = location.pathname.replace(/\/+$/, '');
 const slugMatch = /^\/b\/([a-z0-9-]+)$/.exec(path);
 const tokenMatch = /^\/c\/([a-f0-9]{32})$/.exec(path);
 
+/** The date and minute of the day right now in the shop's time zone. */
+function shopNow(tz) {
+  try {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      .formatToParts(new Date()).map((x) => [x.type, x.value]));
+    return { date: `${parts.year}-${parts.month}-${parts.day}`, min: Number(parts.hour) * 60 + Number(parts.minute) };
+  } catch { return null; }
+}
+
+/** Minutes from now until a time on a date, both in the shop's time zone. */
+function minutesUntil(tz, date, startMin) {
+  const n = shopNow(tz);
+  if (!n) return Infinity;
+  const days = Math.round((parseDate(date) - parseDate(n.date)) / 86400000);
+  return days * 1440 + startMin - n.min;
+}
+
+function addressLine(location, mapUrl) {
+  if (!location) return null;
+  return mapUrl ? h('a', { href: mapUrl, target: '_blank', rel: 'noopener' }, location) : location;
+}
+
 function fail(msg) {
   mount($view, h('div.empty', h('div.big', '✂️'), h('p', msg)));
 }
@@ -25,16 +47,16 @@ async function bookFlow(slug) {
   const st = { step: 1, ids: [], date: null, start: null, days: [], slots: [] };
 
   const head = () => h('div.biz-head',
-    h('div.mark', initials(w.business_name)),
+    w.photo_url ? h('div.mark.photo', h('img', { src: w.photo_url, alt: '' })) : h('div.mark', initials(w.business_name)),
     h('h1', w.business_name),
-    w.location ? h('p.muted.small', '📍 ' + w.location) : null,
+    w.location ? h('p.muted.small', '📍 ', addressLine(w.location, w.map_url)) : null,
     w.bio ? h('p.muted', { style: { marginTop: '6px' } }, w.bio) : null,
     w.instagram ? h('p.small', { style: { marginTop: '6px' } }, h('a', { href: `https://instagram.com/${w.instagram}`, target: '_blank', rel: 'noopener' }, '@' + w.instagram)) : null);
 
   if (!w.open || !prof.services.length) {
     mount($view, head(), h('div.card.center.stack-sm',
-      h('h3', 'Online booking is closed right now'),
-      h('p.muted.small', 'Please message to book.'),
+      h('h3', w.not_ready ? 'Online booking opens soon' : 'Online booking is closed right now'),
+      h('p.muted.small', w.not_ready ? 'Prices are being set up. Please message to book for now.' : 'Please message to book.'),
       w.contact_whatsapp ? h('a.btn.wa.block', { href: w.contact_whatsapp, target: '_blank', rel: 'noopener' }, 'Message on WhatsApp') : null));
     return;
   }
@@ -124,7 +146,7 @@ async function bookFlow(slug) {
   function drawDetails() {
     const saved = JSON.parse(localStorage.getItem('fc_client') || '{}');
     const name = input({ autocomplete: 'name', placeholder: 'Your name', value: saved.name || '', maxlength: 60 });
-    const phone = input({ type: 'tel', autocomplete: 'tel', placeholder: 'e.g. 876 555 0123', value: saved.phone || '', inputmode: 'tel' });
+    const phone = input({ type: 'tel', autocomplete: 'tel', placeholder: w.phone_example || 'Mobile number', value: saved.phone || '', inputmode: 'tel' });
     const note = h('textarea.input', { placeholder: 'Anything to know? (optional)', maxlength: 300, style: { minHeight: '64px' } });
     const hp = h('input', { name: 'website', tabindex: -1, autocomplete: 'off' });
     const err = h('div.err.hidden');
@@ -132,7 +154,7 @@ async function bookFlow(slug) {
       onclick: (e) => busy(e.currentTarget, async () => {
         err.classList.add('hidden');
         if (name.value.trim().length < 2) { err.textContent = 'Please enter your name.'; err.classList.remove('hidden'); return; }
-        if (phone.value.replace(/\D/g, '').length < 7) { err.textContent = 'Please enter your WhatsApp number.'; err.classList.remove('hidden'); return; }
+        if (phone.value.replace(/\D/g, '').length < 7) { err.textContent = 'Please enter your mobile number.'; err.classList.remove('hidden'); return; }
         try {
           const r = await api('POST', `/api/public/${slug}/book`, {
             name: name.value, phone: phone.value, note: note.value, date: st.date, start_min: st.start, service_ids: st.ids, website: hp.value,
@@ -150,15 +172,21 @@ async function bookFlow(slug) {
         }
       }),
     }, 'Confirm booking');
+    const hrs = w.cancel_notice_hours;
+    const tooClose = hrs > 0 && minutesUntil(w.timezone, st.date, st.start) < hrs * 60;
+    const rule = h('div.card.tight.cancel-rule' + (tooClose ? '.warn' : ''),
+      h('div.small', h('b', 'Cancelling: '), w.cancel_rule || ''),
+      tooClose ? h('div.small', { style: { marginTop: '4px' } }, `This time is less than ${hrs} hour${hrs === 1 ? '' : 's'} away, so you will not be able to cancel it online. To change it, message ${w.business_name}.`) : null);
     mount($view, head(), stepper(), summary(),
       h('h2', 'Your details'),
       h('div.stack', { style: { marginTop: '12px' } },
         field('Name', name),
-        field('WhatsApp number', phone, `${w.business_name} uses this to confirm and remind you.`),
+        field('Mobile number', phone, `${w.business_name} uses this to confirm and remind you by WhatsApp or text.`),
         field('Note', note),
         h('div.hp', { 'aria-hidden': 'true' }, h('label', 'Website', hp)),
         err,
-        h('p.tiny.faint', w.cancel_notice_hours ? `You can cancel online up to ${w.cancel_notice_hours} hours before.` : 'You can cancel online any time before.'),
+        w.location ? h('p.small.muted', '📍 ', addressLine(w.location, w.map_url)) : null,
+        rule,
         h('div.sticky-cta', btn)));
   }
 
@@ -179,9 +207,11 @@ function showBooking(b, fresh = false) {
       h('div.row.between', h('span.muted', 'When'), h('b', `${b.date_text}, ${b.time_text}`)),
       h('div.row.between', h('span.muted', 'For'), h('span.right', b.service_text)),
       h('div.row.between', h('span.muted', 'Price'), h('span', money(b.total_cents, b.currency))),
-      b.location ? h('div.row.between', h('span.muted', 'Where'), h('span.right', b.location)) : null,
+      b.location ? h('div.row.between', h('span.muted', 'Where'), h('span.right', addressLine(b.location, b.map_url))) : null,
       h('div.row.between', h('span.muted', 'Name'), h('span', b.client_name))),
     h('p.small.muted.center', { style: { margin: '12px 0' } }, cancelled ? '' : 'You pay at your appointment.'),
+    !cancelled && b.status === 'booked' ? h('p.small.muted.center', { style: { marginBottom: '12px' } },
+      b.cancel_rule || '', b.cancel_by_text && b.can_cancel ? ` Cancel by ${b.cancel_by_text}.` : '') : null,
     h('div.stack-sm',
       !cancelled && b.status === 'booked' ? h('a.btn.block', { href: b.ics_url }, 'Add to my calendar') : null,
       fresh ? h('button.btn.block', { onclick: () => { navigator.clipboard?.writeText(b.manage_url).then(() => toast('Link copied')).catch(() => {}); } }, 'Copy link to this booking') : null,
@@ -194,7 +224,7 @@ function showBooking(b, fresh = false) {
           showBooking(r.booking);
         }),
       }, 'Cancel booking') : null,
-      !b.can_cancel && b.status === 'booked' ? h('p.tiny.faint.center', `Online cancelling has closed. Please message ${b.business_name} to change this booking.`) : null,
+      !b.can_cancel && b.status === 'booked' ? h('p.small.muted.center', `Online cancelling for this booking has closed. Please message ${b.business_name} to change it.`) : null,
       h('a.btn.ghost.block', { href: `/b/${b.slug}` }, cancelled || done ? 'Book again' : 'Book another appointment')));
 }
 

@@ -77,7 +77,13 @@ function draw() {
     class: S.filter === v ? 'gold' : '', style: { cursor: 'pointer', border: 0 },
     onclick: () => { S.filter = v; draw(); },
   }, l)));
+  const plan = d.plans.find((p) => p.id === 'standard') || d.plans[0];
+  const bill = d.billing || {};
   mount($view, h('div.stack',
+    plan ? h('div.card.gold.stack-sm',
+      h('div.row.between', h('h3', 'FullChair plan'), h('b', `${money(plan.price_cents, plan.currency)} a month`)),
+      h('p.small.muted', `Each barber starts with a ${bill.trial_days || 14}-day free trial, then pays ${money(plan.price_cents, plan.currency)} a month on their My plan page.`),
+      h('p.small', bill.online_ready ? h('span.good', `✓ Online payments connected (${bill.provider})`) : h('span.warn', 'Online payments are not connected yet. Mark payments by hand for now.'))) : null,
     h('div.stats.three',
       stat(s.workers, 'Signed up'), stat(s.paying, 'Paying', 'good'), stat(s.trial, 'On trial'),
       stat(s.due, 'Due or unpaid', s.due ? 'warn' : ''), stat(s.off, 'Switched off', s.off ? 'bad' : ''),
@@ -104,6 +110,7 @@ function workerRow(w) {
       h('div.tiny.faint', `${w.usage.bookings_30d} bookings · ${w.usage.clients} clients · active ${w.usage.active_days_30d} of 30 days${w.last_active_at ? ` · seen ${ago(w.last_active_at)}` : ''}`)),
     h('div.stack-sm.right',
       h('span.chip.' + tone, label),
+      w.access.until ? h('span.tiny.faint', `${w.access.state === 'trial' ? 'Trial ends' : w.access.state === 'active' ? 'Paid to' : 'Due'} ${fmtDate(w.access.until)}`) : null,
       h('span.tiny' + (w.paid_this_month ? '.good' : '.faint'), w.paid_this_month ? 'Paid this month' : 'Not paid this month')));
 }
 
@@ -117,7 +124,7 @@ async function workerSheet(id) {
     return h('div.stack',
       h('div.row', h('div.avatar', initials(w.business_name)), h('div.grow', h('h2.ellipsis', w.business_name), h('div.small.muted', TRADE[w.trade] || w.trade)), h('span.chip.' + tone, label)),
       h('div.list',
-        rowKV('Email', w.email), rowKV('WhatsApp', phonePretty(w.phone) || 'Not given'),
+        rowKV('Email', /@users\.fullchair\.invalid$/.test(w.email || '') ? 'Not given' : w.email), rowKV('WhatsApp', phonePretty(w.phone) || 'Not given'),
         rowKV('Booking link', h('a', { href: r.booking_url, target: '_blank', rel: 'noopener' }, r.booking_url.replace(/^https?:\/\//, ''))),
         rowKV('Joined', fmtDate(new Date(w.created_at).toISOString().slice(0, 10), { year: true })),
         rowKV('Plan', `${plan?.name || w.plan} · ${money(plan?.price_cents, plan?.currency)}/mo`),
@@ -163,7 +170,7 @@ function paidSheet(w, plan) {
   sheet((close) => {
     const months = select([1, 2, 3, 6, 12].map((n) => [n, `${n} month${n === 1 ? '' : 's'}`]), 1);
     const amount = input({ inputmode: 'decimal', value: centsToInput(plan?.price_cents) });
-    const method = select([['bank', 'Bank transfer'], ['lynk', 'Lynk'], ['cash', 'Cash'], ['free', 'Free (no charge)']], 'bank');
+    const method = select([['card', 'Card'], ['bank', 'Bank transfer'], ['cash', 'Cash'], ['online', 'Online'], ['free', 'Free (no charge)']], 'card');
     const note = input({ placeholder: 'Reference or note (optional)', maxlength: 200 });
     months.addEventListener('change', () => { amount.value = centsToInput((plan?.price_cents || 0) * Number(months.value)); });
     return h('div.stack',

@@ -91,7 +91,7 @@ test('owner marks a worker paid, and that stacks months and switches them back o
   const o = (await call(env, 'GET', '/api/owner/overview', { client: owner })).data;
   assert.equal(o.workers.find((w) => w.id === a.worker.id).paid_this_month, true);
   assert.equal(o.summary.collected_this_month_cents, 2500);
-  assert.equal((await call(env, 'POST', `/api/owner/workers/${a.worker.id}/paid`, { client: owner, body: { method: 'card' } })).status, 400);
+  assert.equal((await call(env, 'POST', `/api/owner/workers/${a.worker.id}/paid`, { client: owner, body: { method: 'bitcoin' } })).status, 400);
   // Undo the payment.
   const undo = await call(env, 'DELETE', `/api/owner/payments/${r.data.payment.id}`, { client: owner });
   assert.equal(undo.data.worker.paid_until, null);
@@ -138,7 +138,7 @@ test('owner switches a worker off and on; off signs them out', async () => {
 });
 
 test('payment notice: shows in the worker app and gives the owner a WhatsApp message to send', async () => {
-  const env = makeEnv({ PAY_BANK_DETAILS: 'BANK PLACEHOLDER 000', PAY_LYNK_HANDLE: '@lynk-placeholder' });
+  const env = makeEnv();
   const owner = {};
   await call(env, 'POST', '/api/owner/login', { client: owner, body: { key: env.OWNER_KEY } });
   const a = await signup(env, { business_name: 'Gamma Cuts' });
@@ -146,7 +146,8 @@ test('payment notice: shows in the worker app and gives the owner a WhatsApp mes
   assert.equal(r.status, 201);
   assert.match(r.data.notice.message, /Gamma Cuts/);
   assert.match(r.data.notice.message, /US\$25/);
-  assert.match(r.data.notice.message, /BANK PLACEHOLDER 000/);
+  assert.match(r.data.notice.message, /My plan page/);
+  assert.doesNotMatch(r.data.notice.message, /Lynk|bank/i);
   assert.match(r.data.notice.message, /FullChair, M\. D\. Williams Enterprise/);
   assert.match(r.data.notice.message, /Please pay by (Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), [A-Z][a-z]+ \d+\./);
   assert.ok(r.data.whatsapp_link.startsWith(`https://wa.me/${a.worker.phone}?text=`));

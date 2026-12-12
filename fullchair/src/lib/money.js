@@ -1,12 +1,12 @@
-// Money: clients pay the worker directly (cash, transfer, or card on the worker's own machine). The worker marks it paid here.
-// FullChair never takes card payments itself; 'card' only records how the client paid.
+// Money: clients pay the barber directly (cash, transfer, card on the barber's own machine, Cash App or Zelle).
+// The barber marks it paid here. FullChair never takes these payments itself; the method only records how the client paid.
 import { localNow, weekStart, addDays, monthStart } from './time.js';
 import { HttpError, bad, nowMs, randomId } from './util.js';
 
-export const PAY_METHODS = ['cash', 'transfer', 'card'];
+export const PAY_METHODS = ['cash', 'transfer', 'card', 'cashapp', 'zelle'];
 
 export async function recordPayment(env, worker, appt, { amount_cents, method }) {
-  if (!PAY_METHODS.includes(method)) throw bad('Payment method must be cash, transfer or card');
+  if (!PAY_METHODS.includes(method)) throw bad('Payment method must be cash, transfer, card, Cash App or Zelle');
   if (appt.status === 'cancelled') throw bad('This booking was cancelled');
   const remaining = appt.total_cents - appt.paid_cents;
   const amount = amount_cents == null ? remaining : amount_cents;
@@ -72,7 +72,7 @@ export async function moneySummary(env, worker, date) {
   ]);
   const dailyMap = new Map(daily.results.map((r) => [r.paid_date, r.total]));
   const week_days = Array.from({ length: 7 }, (_, i) => { const d = addDays(ws, i); return { date: d, total_cents: dailyMap.get(d) || 0 }; });
-  const methods = { cash: 0, transfer: 0, card: 0 };
+  const methods = { cash: 0, transfer: 0, card: 0, cashapp: 0, zelle: 0 };
   for (const r of byMethod.results) methods[r.method] = r.total;
   return {
     date: today, currency: worker.currency,

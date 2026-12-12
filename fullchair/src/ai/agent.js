@@ -27,7 +27,7 @@ function humanPauseMs(env) {
 
 async function findClientFor(env, workerId, channel, contactId) {
   if (channel === 'whatsapp') {
-    const phone = normalizePhone(contactId);
+    const phone = normalizePhone('+' + contactId);
     return phone ? env.DB.prepare('SELECT * FROM clients WHERE worker_id = ? AND phone = ?').bind(workerId, phone).first() : null;
   }
   return env.DB.prepare('SELECT * FROM clients WHERE worker_id = ? AND instagram_id = ?').bind(workerId, contactId).first();
@@ -203,7 +203,7 @@ export async function handleMessage(env, worker, { channel, contactId, contactNa
   async function book(s) {
     const name = s.name || convo.contact_name || client?.name || null;
     if (!name) return finish(`Almost done. What name should I put the booking under?`, 'asked_name', { ...s, step: 'need_name' });
-    const identity = channel === 'whatsapp' ? { phone: normalizePhone(contactId) } : { instagram_id: contactId };
+    const identity = channel === 'whatsapp' ? { phone: normalizePhone('+' + contactId) } : { instagram_id: contactId };
     const me = client || (await findOrCreateClient(env, worker.id, { name, ...identity }));
     if (PERSONAL.includes(me.relation)) return finish(null, 'personal_contact');
     convo.client_id = me.id;

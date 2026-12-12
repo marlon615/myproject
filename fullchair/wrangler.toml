@@ -24,11 +24,18 @@ crons = ["*/10 * * * *"]
 enabled = true
 
 [vars]
-# Set APP_URL to the live address, for example https://fullchair.YOUR-SUBDOMAIN.workers.dev
+# APP_URL is the address customers see in booking links, receipts and messages.
+# Once FullChair has its own web address (see the routes block below), change this to it,
+# for example "https://fullchair.app". Pages opened on the old workers.dev address then move there by themselves.
 APP_URL = "https://fullchair.marlon615.workers.dev"
 TRIAL_DAYS = "14"
 GRACE_DAYS = "3"
+# Owner dashboard only ("collected this month"). Customers and barbers never see it.
 OWNER_TIMEZONE = "America/Jamaica"
+# Optional: a YouTube, Vimeo or https .mp4 link for the demo video on the front page.
+DEMO_VIDEO_URL = ""
+# Optional: the payment provider for the US$25 plan, once its code and keys are added (for example "paypal").
+BILLING_PROVIDER = ""
 META_GRAPH_VERSION = "v23.0"
 WA_REMINDER_TEMPLATE = "appointment_reminder"
 WA_RECEIPT_TEMPLATE = "visit_receipt"
@@ -41,4 +48,11 @@ AI_HUMAN_PAUSE_HOURS = "12"
 #   ANTHROPIC_API_KEY     lets the AI read booking messages in any wording (optional: simple rules work without it)
 #   META_APP_ID, META_APP_SECRET, META_CONFIG_ID, META_VERIFY_TOKEN   WhatsApp Business (Embedded Signup)
 #   INSTAGRAM_APP_ID, INSTAGRAM_APP_SECRET                           Instagram messaging
-#   PAY_BANK_DETAILS, PAY_LYNK_HANDLE, OWNER_WHATSAPP                  how workers pay you
+#   OWNER_WHATSAPP        your WhatsApp number with country code; the "Message us" button on My plan
+#   (payment provider keys go here once a provider is picked)
+
+# Own web address. After buying the domain and adding it to this Cloudflare account, remove the # signs
+# below, put in the domain, set APP_URL to https://<domain> and deploy again.
+# routes = [
+#   { pattern = "fullchair.app", custom_domain = true },
+# ]
