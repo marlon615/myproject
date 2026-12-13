@@ -14,6 +14,8 @@ import {
   nowMs, randomId, slugify, waLink, formatMoney, planPrice,
 } from '../lib/util.js';
 import { billingProvider, startCheckout } from '../lib/checkout.js';
+import { cancelSubscription, freeDaysLeft, syncSubscription } from '../lib/paypal.js';
+import { ownerToday } from '../lib/billing.js';
 import { rebookWeeksFor } from '../lib/defaults.js';
 import { aiReady, PLACEHOLDER_EMAIL_DOMAIN, isPlaceholderEmail } from '../lib/features.js';
 import { DEFAULT_COUNTRY, isCountry, zoneFor } from '../../public/countries.js';
@@ -785,17 +787,36 @@ export async function readNotice(ctx) {
 
 /** My plan: the free trial, then US$25 a month, paid online once a payment provider is connected. */
 export async function billing(ctx) {
-  const { env, worker } = ctx;
+  const { env } = ctx;
+  let worker = ctx.worker;
+  const provider = await billingProvider(env);
+  // Coming back from PayPal (or a payment PayPal has not told us about yet): read it from PayPal, at most every 20 seconds.
+  if (provider?.name === 'paypal' && worker.paypal_sub_id && worker.paypal_status !== 'CANCELLED' && worker.paypal_status !== 'EXPIRED'
+    && (!worker.paypal_synced_at || nowMs(env) - worker.paypal_synced_at > 20000)) {
+    try {
+      await syncSubscription(env, worker.paypal_sub_id, { expectWorker: worker.id });
+    } catch (e) { console.error('PayPal sync on My plan failed', e.message); }
+    await env.DB.prepare('UPDATE workers SET paypal_synced_at = ? WHERE id = ?').bind(nowMs(env), worker.id).run();
+    worker = await env.DB.prepare('SELECT * FROM workers WHERE id = ?').bind(worker.id).first();
+  }
   const plan = await env.DB.prepare('SELECT * FROM plans WHERE id = ?').bind(worker.plan).first();
-  const { results } = await env.DB.prepare('SELECT amount_cents, currency, method, months, period_from, period_to, created_at FROM subscription_payments WHERE worker_id = ? ORDER BY created_at DESC LIMIT 24').bind(worker.id).all();
+  const { results } = await env.DB.prepare('SELECT amount_cents, currency, method, provider, months, period_from, period_to, created_at FROM subscription_payments WHERE worker_id = ? ORDER BY created_at DESC LIMIT 24').bind(worker.id).all();
   const contact = env.OWNER_WHATSAPP ? normalizePhone(String(env.OWNER_WHATSAPP), 'US') : null;
+  const ppOn = !!worker.paypal_sub_id && ['ACTIVE', 'APPROVED'].includes(worker.paypal_status);
   return json({
     plan: plan ? { id: plan.id, name: plan.name, price_cents: plan.price_cents, currency: plan.currency } : null,
     price_text: plan ? `${planPrice(plan.price_cents, plan.currency)} a month` : null,
     access: accessState(worker, today(env, worker), env),
     paid_until: worker.paid_until,
     trial_ends: worker.trial_ends,
-    online_ready: !!billingProvider(env),
+    online_ready: !!provider,
+    provider: provider ? provider.name : null,
+    paypal: provider?.name === 'paypal' ? {
+      on: ppOn,
+      status: worker.paypal_status || null,
+      next_payment: ppOn ? worker.paypal_next_billing : null,
+      free_days: ppOn ? 0 : freeDaysLeft(worker, ownerToday(env), env),
+    } : null,
     contact_whatsapp: contact ? `https://wa.me/${contact}?text=${encodeURIComponent(`Hi, I'd like to pay for my FullChair plan. My link name is ${worker.slug}.`)}` : null,
     history: results,
   });
@@ -805,6 +826,30 @@ export async function checkout(ctx) {
   const b = await readJson(ctx.request).catch(() => ({}));
   const months = int(b.months ?? 1, { field: 'Months', min: 1, max: 12 }) || 1;
   return json(await startCheckout(ctx.env, ctx.worker, ctx.baseUrl, months));
+}
+
+/** POST /api/billing/paypal/stop: the barber stops the PayPal monthly payment. Time already paid is kept. */
+export async function stopPaypal(ctx) {
+  const { env, worker } = ctx;
+  if (!worker.paypal_sub_id || !['ACTIVE', 'APPROVED', 'SUSPENDED', 'APPROVAL_PENDING'].includes(worker.paypal_status)) throw bad('PayPal monthly payment is not on.', 'paypal_not_on');
+  await cancelSubscription(env, null, worker.paypal_sub_id, 'Stopped by the barber in FullChair');
+  await syncSubscription(env, worker.paypal_sub_id, { expectWorker: worker.id }).catch(() => {});
+  await env.DB.prepare(`UPDATE workers SET paypal_status = 'CANCELLED', paypal_next_billing = NULL WHERE id = ? AND paypal_sub_id = ?`).bind(worker.id, worker.paypal_sub_id).run();
+  return json({ ok: true });
+}
+
+/** GET /connect/paypal/return: PayPal sends the barber back here after they agree. Reads the subscription from PayPal. */
+export async function paypalReturn(ctx) {
+  const { env, url, request } = ctx;
+  let subId = url.searchParams.get('subscription_id') || '';
+  if (!/^I-[A-Z0-9]{6,40}$/.test(subId)) {
+    const { readSession } = await import('../lib/auth.js');
+    const s = await readSession(env, request, 'worker').catch(() => null);
+    const w = s && (await env.DB.prepare('SELECT paypal_sub_id FROM workers WHERE id = ?').bind(s.worker_id).first());
+    subId = w?.paypal_sub_id || '';
+  }
+  if (subId) await syncSubscription(env, subId).catch((e) => console.error('PayPal return sync failed', e.message));
+  return new Response(null, { status: 302, headers: { location: `${ctx.baseUrl}/app#/billing?paid=1`, 'cache-control': 'no-store' } });
 }
 
 // ---------- activity tracking for the owner dashboard ----------

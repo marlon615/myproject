@@ -1249,7 +1249,9 @@ async function billing(params = {}) {
   const label = { active: ['Paid', 'good'], trial: ['Free trial', 'gold'], grace: ['Payment due', 'warn'], unpaid: ['Paused', 'bad'], off: ['Switched off', 'bad'] }[a.state] || [a.state, ''];
   const PAID_BY = { online: 'Paid online', card: 'Card', bank: 'Bank transfer', cash: 'Cash', free: 'Free month', lynk: 'Lynk' };
   const trialEnd = b.trial_ends ? fmtDate(b.trial_ends, { long: true, year: true }) : '';
-  const payBtn = h('button.btn.primary.block', {
+  const pp = b.paypal;
+  const PAID_BY_PROVIDER = { paypal: 'PayPal' };
+  const payBtn = h('button.btn.block' + (b.provider === 'paypal' ? '.paypal' : '.primary'), {
     onclick: (e) => busy(e.currentTarget, async () => {
       try {
         const r = await api('POST', '/api/billing/checkout', { months: 1 });
@@ -1259,9 +1261,25 @@ async function billing(params = {}) {
         else throw err;
       }
     }),
-  }, b.online_ready ? `Pay ${b.price_text}` : 'Pay now');
+  }, b.provider === 'paypal' ? h('span', 'Pay with ', h('b', 'PayPal')) : (b.online_ready ? `Pay ${b.price_text}` : 'Pay now'));
+  const stopBtn = h('button.btn.ghost.block', {
+    onclick: (e) => busy(e.currentTarget, async () => {
+      if (!(await confirmSheet('Stop PayPal monthly payments?', 'No more payments are taken. Your account stays on until your paid time ends, then it pauses until you pay again.', 'Stop payments', 'bad'))) return;
+      await api('POST', '/api/billing/paypal/stop');
+      toast('PayPal payments stopped');
+      billing();
+    }),
+  }, 'Stop PayPal payments');
+  const payText = pp
+    ? (pp.on
+      ? `PayPal pays your ${b.price_text} every month by itself.${pp.next_payment ? ` Next payment: ${fmtDate(pp.next_payment, { long: true, year: true })}.` : ''}`
+      : pp.free_days > 0
+        ? `Set it up once and you are done. Nothing is taken now: your first ${b.price_text.replace(' a month', '')} is taken after your ${pp.free_days} free day${pp.free_days === 1 ? '' : 's'}, then once a month. Stop any time.`
+        : `Pay ${b.price_text} with PayPal or a card through PayPal. It renews by itself each month, so your booking link stays on. Stop any time.`)
+    : (b.online_ready ? 'Pay securely online. Your account carries on as soon as the payment comes through.'
+      : 'Paying online is coming soon. For now, message us on WhatsApp and we will mark you paid.');
   mount($view, h('div.stack',
-    params.paid ? h('div.banner.good', '✓', h('div.grow', 'Thank you. Your payment is being confirmed and shows here in a minute.')) : null,
+    params.paid ? h('div.banner.good', '✓', h('div.grow', pp?.on ? 'PayPal is set up. Thank you!' : 'Thank you. Your payment is being confirmed and shows here in a minute.')) : null,
     h('div.card.gold.stack-sm',
       h('div.row.between', h('h2', b.plan?.name || 'FullChair'), h('span.chip.' + label[1], label[0])),
       h('div.bigmoney', b.price_text || ''),
@@ -1270,15 +1288,14 @@ async function billing(params = {}) {
           : a.state === 'grace' ? `Your payment is due. Your account stays on until ${fmtDate(a.until, { long: true })}.`
             : 'Your account is paused until your payment comes in. Your bookings and clients are safe.')),
     h('div.card.stack',
-      h('h3', 'Pay for your plan'),
-      h('p.small.muted', b.online_ready
-        ? 'Pay securely online. Your account carries on as soon as the payment comes through.'
-        : 'Paying online is coming soon. For now, message us on WhatsApp and we will mark you paid.'),
-      b.online_ready ? payBtn : null,
-      b.contact_whatsapp ? h('a.btn.wa.block', { href: b.contact_whatsapp, target: '_blank', rel: 'noopener' }, 'Message us on WhatsApp') : null),
+      h('div.row.between', h('h3', pp?.on ? 'PayPal monthly payment' : 'Pay for your plan'), pp?.on ? h('span.chip.good', 'On') : null),
+      h('p.small.muted', payText),
+      b.online_ready && !pp?.on ? payBtn : null,
+      pp?.on ? stopBtn : null,
+      b.contact_whatsapp ? h('a.btn.wa.block', { href: b.contact_whatsapp, target: '_blank', rel: 'noopener' }, b.online_ready ? 'Questions? Message us on WhatsApp' : 'Message us on WhatsApp') : null),
     b.history.length ? h('div.section-label', 'Payments') : null,
     b.history.length ? h('div.list', b.history.map((p) => h('div.item', { style: { cursor: 'default' } },
-      h('div.grow', h('div', `${fmtDate(p.period_from)} to ${fmtDate(p.period_to)}`), h('div.small.muted', `${PAID_BY[p.method] || p.method} · ${p.months} month${p.months === 1 ? '' : 's'}`)),
+      h('div.grow', h('div', `${fmtDate(p.period_from)} to ${fmtDate(p.period_to)}`), h('div.small.muted', `${PAID_BY_PROVIDER[p.provider] || PAID_BY[p.method] || p.method} · ${p.months} month${p.months === 1 ? '' : 's'}`)),
       h('div.num', money(p.amount_cents, p.currency))))) : null,
     S.me.access.usable ? null : h('button.btn.ghost.block', { onclick: logout }, 'Log out')));
 }

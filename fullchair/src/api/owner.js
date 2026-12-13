@@ -4,6 +4,7 @@ import { clientIp, createSession, destroySession, hashPassword, rateLimit } from
 import { markSubscriptionPaid, ownerOverview, ownerToday, paymentNoticeText } from '../lib/billing.js';
 import { workerStats } from '../lib/stats.js';
 import { billingProvider } from '../lib/checkout.js';
+import { connectPaypal, disconnectPaypal, paypalStatus } from '../lib/paypal.js';
 import { HttpError, bad, notFound, json, readJson, str, int, nowMs, randomId, timingSafeEqual, waLink } from '../lib/util.js';
 
 export async function login(ctx) {
@@ -20,8 +21,15 @@ export async function logout(ctx) {
 }
 
 export async function overview(ctx) {
-  const provider = billingProvider(ctx.env);
-  return json({ ...(await ownerOverview(ctx.env)), billing: { online_ready: !!provider, provider: provider ? provider.name : null, trial_days: Number(ctx.env.TRIAL_DAYS || 14) } });
+  const { env } = ctx;
+  const provider = await billingProvider(env);
+  const { results: recent } = await env.DB.prepare(`SELECT p.id, p.worker_id, w.business_name, p.amount_cents, p.currency, p.method, p.provider, p.period_from, p.period_to, p.created_at
+    FROM subscription_payments p JOIN workers w ON w.id = p.worker_id ORDER BY p.created_at DESC LIMIT 30`).all();
+  return json({
+    ...(await ownerOverview(env)),
+    billing: { online_ready: !!provider, provider: provider ? provider.name : null, trial_days: Number(env.TRIAL_DAYS || 14), grace_days: Number(env.GRACE_DAYS || 3), paypal: await paypalStatus(env) },
+    recent_payments: recent,
+  });
 }
 
 async function loadWorker(env, id) {
@@ -128,4 +136,20 @@ export async function resetPassword(ctx) {
     env.DB.prepare(`DELETE FROM sessions WHERE kind = 'worker' AND worker_id = ?`).bind(w.id),
   ]);
   return json({ temporary_password: temp });
+}
+
+export async function paypalGet(ctx) {
+  return json({ paypal: await paypalStatus(ctx.env), webhook_url: `${ctx.baseUrl}/webhooks/billing/paypal` });
+}
+
+/** The owner pastes the PayPal app's Client ID and Secret. FullChair checks them with PayPal and sets everything up. */
+export async function paypalConnect(ctx) {
+  const b = await readJson(ctx.request);
+  const status = await connectPaypal(ctx.env, ctx.baseUrl, { clientId: b.client_id, secret: b.secret, mode: b.mode });
+  return json({ paypal: status });
+}
+
+export async function paypalDisconnect(ctx) {
+  await disconnectPaypal(ctx.env);
+  return json({ paypal: await paypalStatus(ctx.env) });
 }

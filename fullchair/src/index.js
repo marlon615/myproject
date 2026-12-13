@@ -13,6 +13,7 @@ import * as O from './api/owner.js';
 import * as C from './api/connect.js';
 import * as H from './api/webhooks.js';
 import { billingWebhook } from './lib/checkout.js';
+import { syncDueSubscriptions } from './lib/paypal.js';
 import { aiFeatureHtml, demoVideoHtml, onTheWayHtml, planPriceText } from './lib/landing.js';
 
 const api = new Router();
@@ -44,6 +45,7 @@ wr('delete', '/api/me/photo', W.deletePhoto);
 wr('post', '/api/me/password', W.changePassword, { allowLocked: true });
 wr('get', '/api/billing', W.billing, { allowLocked: true });
 wr('post', '/api/billing/checkout', W.checkout, { allowLocked: true });
+wr('post', '/api/billing/paypal/stop', W.stopPaypal, { allowLocked: true });
 wr('get', '/api/notices', W.notices, { allowLocked: true });
 wr('post', '/api/notices/:id/read', W.readNotice, { allowLocked: true });
 wr('get', '/api/services', W.listServices);
@@ -100,10 +102,14 @@ ow('post', '/api/owner/workers/:id/notice', O.sendNotice);
 ow('post', '/api/owner/workers/:id/reset-password', O.resetPassword);
 ow('delete', '/api/owner/payments/:id', O.undoPaid);
 ow('patch', '/api/owner/plans/:id', O.updatePlan);
+ow('get', '/api/owner/paypal', O.paypalGet);
+ow('post', '/api/owner/paypal', O.paypalConnect);
+ow('delete', '/api/owner/paypal', O.paypalDisconnect);
 // Meta
 api.get('/webhooks/meta', H.verify);
 api.post('/webhooks/meta', H.receive);
 api.get('/connect/instagram/callback', C.instagramCallback);
+api.get('/connect/paypal/return', W.paypalReturn);
 // Plan payments from the payment provider (switched on once a provider is connected).
 api.post('/webhooks/billing/:provider', billingWebhook);
 
@@ -254,13 +260,14 @@ export async function handleScheduled(env) {
   const now = nowMs(env);
   const reminders = await sendDueReminders(env);
   const receipts = await sendDueReceipts(env).catch((e) => ({ error: e.message }));
+  const paypal = await syncDueSubscriptions(env).catch((e) => ({ error: e.message }));
   await env.DB.batch([
     env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now),
     env.DB.prepare('DELETE FROM oauth_states WHERE expires_at < ?').bind(now),
     env.DB.prepare('DELETE FROM rate_limits WHERE window_start < ?').bind(now - 86400000),
     env.DB.prepare('DELETE FROM message_log WHERE created_at < ?').bind(now - 90 * 86400000),
   ]);
-  return { reminders, receipts };
+  return { reminders, receipts, paypal };
 }
 
 export default {
