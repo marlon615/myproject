@@ -2638,6 +2638,17 @@ async function api(request, env, path) {
     const buyer = await stub.setBuyerContact(id, ph.phone, em.email);
     return buyer ? json({ buyer }) : json({ error: "not found" }, 404);
   }
+  if (path === "/api/console/rename" && request.method === "POST") {
+    // Only the name changes: the company's links, keys, phones, products and settings stay exactly as they are.
+    let body;
+    try { body = await readJson(request, 500); } catch { return json({ error: "bad request" }, 400); }
+    const id = hex32(body.id);
+    if (!id) return json({ error: "bad request" }, 400);
+    const name = typeof body.name === "string" ? body.name.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+    if (!name) return json({ error: "Type the new name." }, 400);
+    const buyer = await stub.renameBuyer(id, name);
+    return buyer ? json({ buyer: { id: buyer.id, name: buyer.name } }) : json({ error: "not found" }, 404);
+  }
   if (path === "/api/console/buyer-update" && request.method === "POST") {
     let body;
     try { body = await readJson(request, 1000); } catch { return json({ error: "bad request" }, 400); }

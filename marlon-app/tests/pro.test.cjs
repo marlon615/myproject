@@ -296,6 +296,25 @@ async function shelfJpeg(page) {
     check(offRes.status === 200 && !(await offRes.json()).buyer.pro, "switching Pro off from the page works (Save with Pro off)");
     const noName = await post("/api/console/buyer-update", { id: team.buyer.id, name: "  ", phone: "", email: "", pro: false, discountPct: 0 }, token);
     check(noName.status === 400 && (await noName.json()).field === "name", "a blank name is refused");
+    // "Edit name": renames the company only; its links, keys, phones and settings stay exactly the same.
+    const beforeRename = (await buyers()).buyers.find((b) => b.id === team.buyer.id);
+    const renamed = await post("/api/console/rename", { id: team.buyer.id, name: "  S.S.S   Mobile (HWT) " }, token);
+    const afterRename = (await buyers()).buyers.find((b) => b.id === team.buyer.id);
+    const { name: n1, ...restBefore } = beforeRename, { name: n2, ...restAfter } = afterRename;
+    check(renamed.status === 200 && n2 === "S.S.S Mobile (HWT)" && JSON.stringify(restBefore) === JSON.stringify(restAfter),
+      "Edit name renames the company and changes nothing else (same id, links, phones, products and settings)", n2);
+    check((await post("/api/console/rename", { id: team.buyer.id, name: "   " }, token)).status === 400 && (await buyers()).buyers.find((b) => b.id === team.buyer.id).name === "S.S.S Mobile (HWT)", "a blank new name is refused");
+    check((await post("/api/console/rename", { id: team.buyer.id, name: "Sneaky" })).status === 401, "only the maker (signed in) can rename");
+    await con.goto(`${BASE}/console#all`);
+    await con.reload();
+    await con.waitForSelector(".con-buyer");
+    await con.locator(".con-buyer", { hasText: "S.S.S Mobile (HWT)" }).locator(".con-edit-big").click();
+    await con.waitForSelector(".ed-page .ed-rename");
+    con.once("dialog", (d) => d.accept(team.buyer.name));
+    await con.click(".ed-page .ed-rename");
+    await con.waitForFunction((n) => document.querySelector(".ed-title h1")?.textContent === n, team.buyer.name);
+    check((await buyers()).buyers.find((b) => b.id === team.buyer.id).name === team.buyer.name, "the Edit name button on the company page renames it (back to its first name)");
+    await con.goto(`${BASE}/console#all`);
     await post("/api/console/pro", { id: team.buyer.id, pro: true, reps: 3, discountPct: 0 }, token);
 
     // ── The buyer's phone and email fill in WhatsApp and email ──────────────────────────────────────────────────

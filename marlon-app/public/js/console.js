@@ -526,9 +526,23 @@ function editPage(b, back) {
   return el("div", { class: "ed-page", dataset: { id: b.id } },
     el("button", { type: "button", class: "btn btn-ghost ed-back", onclick: () => back() }, "‹ All buyers"),
     el("div", { class: "ed-title" }, el("h1", {}, b.name), el("span", { class: b.kind === "team" ? "con-badge con-badge-team" : "con-badge con-badge-off" }, b.kind === "team" ? "Team" : "Solo"),
-      b.pro ? el("span", { class: "con-badge con-badge-pro" }, "Pro") : null),
+      b.pro ? el("span", { class: "con-badge con-badge-pro" }, "Pro") : null,
+      el("button", { type: "button", class: "btn btn-ghost ed-rename", onclick: () => renameCompany(b, back) }, "Edit name")),
     el("p", { class: "con-note" }, `${b.kind === "team" ? `${b.devices} rep place${b.devices === 1 ? "" : "s"}` : `${b.devices} device${b.devices === 1 ? "" : "s"}`} · paid ${money(b.amountCents)} · created ${dateText(b.created)}`),
     form);
+}
+
+/** "Edit name": renames the company only. Its links, phones, products and settings stay exactly the same. */
+async function renameCompany(b, back) {
+  const typed = prompt(`New name for ${b.name}:`, b.name);
+  if (typed === null) return;
+  const name = typed.replace(/\s+/g, " ").trim();
+  if (!name) { alert("Type the new name."); return; }
+  if (name === b.name) return;
+  const r = await api("/api/console/rename", { method: "POST", auth: true, body: { id: b.id, name } }).catch(() => ({ ok: false, data: { error: "No connection. Try again when you're online." } }));
+  if (r.status === 401) { setToken(""); start(); return; }
+  if (!r.ok) { alert(r.data.error || "That didn't work. Please try again."); return; }
+  await back({ stay: b.id, saved: true });
 }
 
 /** The automatic team discounts (plain Marlon and Marlon Pro use the same table). */
