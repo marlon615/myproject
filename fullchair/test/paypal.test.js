@@ -284,3 +284,115 @@ test('pages: My plan has the Pay with PayPal button and the owner dashboard has 
   assert.match(owner, /Latest fee payments/);
   assert.match(css, /\.btn\.paypal \{/);
 });
+
+// ---------- PayPal's own Smart Buttons on My plan (PayPal + Debit or Credit Card) ----------
+
+test('Smart Buttons: My plan gets the public Client ID and the US$25 plan, never the Secret', async () => {
+  const { pp, env } = await connected();
+  const { client, worker } = await signup(env);
+  const r = await call(env, 'GET', '/api/billing/paypal/buttons', { client });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.client_id, CLIENT_ID);
+  assert.equal(r.data.custom_id, worker.id);
+  assert.equal(r.data.currency, 'USD');
+  assert.equal(r.data.free_days, 14);
+  assert.match(r.data.plan_id, /^P-/);
+  assert.equal(JSON.stringify(r.data).includes(SECRET), false);
+  const plan = pp.plans.find((p) => p.id === r.data.plan_id);
+  assert.deepEqual(plan.billing_cycles.at(-1).pricing_scheme.fixed_price, { value: '25.00', currency_code: 'USD' });
+  // The same plan is reused on the next visit, not made again.
+  const again = await call(env, 'GET', '/api/billing/paypal/buttons', { client });
+  assert.equal(again.data.plan_id, r.data.plan_id);
+  assert.equal(pp.plans.length, 1);
+  // Not logged in: refused.
+  assert.equal((await call(env, 'GET', '/api/billing/paypal/buttons', { client: {} })).status, 401);
+});
+
+test('Smart Buttons: not connected says coming soon', async () => {
+  const env = makeEnv();
+  const { client } = await signup(env);
+  const r = await call(env, 'GET', '/api/billing/paypal/buttons', { client });
+  assert.equal(r.status, 503);
+  assert.equal(r.data.code, 'billing_not_ready');
+});
+
+test('Smart Buttons: after approving in PayPal window (PayPal or card), FullChair checks with PayPal and turns the monthly payment on', async () => {
+  const { pp, env } = await connected();
+  const { client, worker } = await signup(env);
+  const setup = (await call(env, 'GET', '/api/billing/paypal/buttons', { client })).data;
+  // What PayPal's button does in the browser: makes the subscription with our plan and the barber's id.
+  const id = 'I-CARDBUTTON01';
+  pp.subs.set(id, { id, status: 'ACTIVE', plan_id: setup.plan_id, custom_id: setup.custom_id, create_time: '2026-12-14T13:00:00Z', next: '2026-12-28T10:00:00Z' });
+  pp.txs.set(id, []);
+  const ok = await call(env, 'POST', '/api/billing/paypal/approved', { client, body: { subscription_id: id } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  assert.equal(ok.data.status, 'ACTIVE');
+  assert.equal(ok.data.next_payment, '2026-12-28');
+  let b = (await call(env, 'GET', '/api/billing', { client })).data;
+  assert.equal(b.paypal.on, true);
+  // The first US$25 is charged by PayPal after the trial; it counts once and extends the plan.
+  pp.charge(id, 'TX-CARD-1');
+  await call(env, 'POST', '/api/billing/paypal/approved', { client, body: { subscription_id: id } });
+  await call(env, 'POST', '/api/billing/paypal/approved', { client, body: { subscription_id: id } });
+  const n = env.DB.raw.prepare(`SELECT COUNT(*) AS n FROM subscription_payments WHERE worker_id = ? AND provider = 'paypal'`).get(worker.id).n;
+  assert.equal(n, 1);
+  // Buttons are not offered again while it is on.
+  assert.equal((await call(env, 'GET', '/api/billing/paypal/buttons', { client })).status, 409);
+});
+
+test('Smart Buttons: a subscription id that PayPal does not tie to this barber is refused', async () => {
+  const { pp, env } = await connected();
+  const a = await signup(env);
+  const id = 'I-SOMEONEELSE1';
+  pp.subs.set(id, { id, status: 'ACTIVE', plan_id: 'P-X', custom_id: 'someone-else', create_time: '2026-12-14T13:00:00Z' });
+  pp.txs.set(id, []);
+  const r = await call(env, 'POST', '/api/billing/paypal/approved', { client: a.client, body: { subscription_id: id } });
+  assert.equal(r.status, 400);
+  assert.equal(r.data.code, 'paypal_not_confirmed');
+  assert.equal((await call(env, 'POST', '/api/billing/paypal/approved', { client: a.client, body: { subscription_id: 'not-an-id' } })).status, 400);
+  assert.equal((await call(env, 'POST', '/api/billing/paypal/approved', { client: a.client, body: { subscription_id: 'I-DOESNOTEXIST9' } })).status, 400);
+  const w = env.DB.raw.prepare('SELECT paypal_sub_id FROM workers WHERE id = ?').get(a.worker.id);
+  assert.equal(w.paypal_sub_id, null);
+});
+
+test('Smart Buttons: PayPal script is allowed only on the barber app and owner page, with a fresh nonce each time', async () => {
+  const env = makeEnv();
+  const app1 = await call(env, 'GET', '/app');
+  const app2 = await call(env, 'GET', '/app');
+  const csp1 = app1.headers.get('content-security-policy');
+  const csp2 = app2.headers.get('content-security-policy');
+  const n1 = /'nonce-([^']+)'/.exec(csp1)?.[1];
+  const n2 = /'nonce-([^']+)'/.exec(csp2)?.[1];
+  assert.ok(n1 && n2 && n1 !== n2);
+  assert.ok(app1.data.includes(`<meta name="csp-nonce" content="${n1}">`));
+  assert.match(csp1, /script-src [^;]*https:\/\/\*\.paypal\.com/);
+  assert.match(csp1, /frame-src [^;]*https:\/\/\*\.paypal\.com/);
+  assert.match(csp1, /connect-src [^;]*https:\/\/\*\.paypalobjects\.com/);
+  assert.doesNotMatch(csp1, /script-src [^;]*unsafe-inline/);
+  const owner = await call(env, 'GET', '/owner');
+  assert.match(owner.headers.get('content-security-policy'), /script-src [^;]*paypal\.com[^;]*'nonce-/);
+  // The website and client booking pages keep the strict policy, with no PayPal.
+  for (const path of ['/', '/terms']) {
+    const r = await call(env, 'GET', path);
+    const csp = r.headers.get('content-security-policy') || '';
+    assert.doesNotMatch(csp, /paypal/, path);
+  }
+});
+
+test('Smart Buttons: My plan shows PayPal and Debit or Credit Card buttons, with the old button only as a fallback', async () => {
+  const { readFileSync } = await import('node:fs');
+  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const btns = readFileSync(new URL('../public/paypal-buttons.js', import.meta.url), 'utf8');
+  const owner = readFileSync(new URL('../public/owner.js', import.meta.url), 'utf8');
+  assert.match(btns, /vault: 'true'/);
+  assert.match(btns, /intent: 'subscription'/);
+  assert.match(btns, /fundingSource: paypal\.FUNDING\.PAYPAL/);
+  assert.match(btns, /fundingSource: paypal\.FUNDING\.CARD/);
+  assert.match(btns, /actions\.subscription\.create\(\{\s*plan_id: setup\.plan_id,\s*custom_id: setup\.custom_id/);
+  assert.match(btns, /isEligible\(\)/);
+  assert.match(btns, /data-csp-nonce/);
+  assert.match(app, /paypalButtonsArea\(payBtn\)/);
+  assert.match(app, /\/api\/billing\/paypal\/approved/);
+  assert.match(app, /No PayPal account needed for a card/);
+  assert.match(owner, /cardEligible\(/);
+});

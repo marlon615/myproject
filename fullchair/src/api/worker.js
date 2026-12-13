@@ -14,7 +14,7 @@ import {
   nowMs, randomId, slugify, waLink, formatMoney, planPrice,
 } from '../lib/util.js';
 import { billingProvider, startCheckout } from '../lib/checkout.js';
-import { cancelSubscription, freeDaysLeft, syncSubscription } from '../lib/paypal.js';
+import { approvedFromButtons, buttonsSetup, cancelSubscription, freeDaysLeft, syncSubscription } from '../lib/paypal.js';
 import { ownerToday } from '../lib/billing.js';
 import { rebookWeeksFor } from '../lib/defaults.js';
 import { aiReady, PLACEHOLDER_EMAIL_DOMAIN, isPlaceholderEmail } from '../lib/features.js';
@@ -826,6 +826,20 @@ export async function checkout(ctx) {
   const b = await readJson(ctx.request).catch(() => ({}));
   const months = int(b.months ?? 1, { field: 'Months', min: 1, max: 12 }) || 1;
   return json(await startCheckout(ctx.env, ctx.worker, ctx.baseUrl, months));
+}
+
+/** GET /api/billing/paypal/buttons: what the page needs to show PayPal's buttons (PayPal and Debit or Credit Card). */
+export async function paypalButtons(ctx) {
+  const provider = await billingProvider(ctx.env);
+  if (provider?.name !== 'paypal') throw new HttpError(503, 'Paying online is coming soon. For now, message us on WhatsApp to pay.', 'billing_not_ready');
+  return json(await buttonsSetup(ctx.env, ctx.worker));
+}
+
+/** POST /api/billing/paypal/approved: the barber finished in PayPal's window. Checked with PayPal before anything changes. */
+export async function paypalApproved(ctx) {
+  const b = await readJson(ctx.request).catch(() => ({}));
+  const r = await approvedFromButtons(ctx.env, ctx.worker, b.subscription_id);
+  return json({ ok: true, status: r?.paypal_status || null, next_payment: r?.paypal_next_billing || null, paid_until: r?.paid_until || null });
 }
 
 /** POST /api/billing/paypal/stop: the barber stops the PayPal monthly payment. Time already paid is kept. */

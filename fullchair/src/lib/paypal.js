@@ -190,7 +190,7 @@ export async function paypalStatus(env) {
 }
 
 // ---------- plans: one per price and free-days count, made when first needed ----------
-async function planFor(env, cfg, plan, freeDays) {
+export async function planFor(env, cfg, plan, freeDays) {
   const key = `paypal_plan_${plan.price_cents}_${plan.currency}_${freeDays}`;
   const have = await getSetting(env, key);
   if (have) return have;
@@ -224,6 +224,42 @@ export function freeDaysLeft(worker, today, env) {
 }
 
 const LIVE_STATES = ['APPROVAL_PENDING', 'APPROVED', 'ACTIVE'];
+
+/**
+ * What My plan needs to show PayPal's own buttons (PayPal and "Debit or Credit Card") on the page.
+ * The Client ID is public by design (it goes in PayPal's script address); the Secret never leaves the server.
+ * The plan is the US$25 monthly plan with the barber's remaining free days first, made once and reused.
+ */
+export async function buttonsSetup(env, worker) {
+  const cfg = await paypalConfig(env);
+  if (!cfg || !(await paypalProvider.ready(env))) throw new HttpError(503, 'Paying online is coming soon. For now, message us on WhatsApp to pay.', 'billing_not_ready');
+  if (worker.paypal_sub_id && ['ACTIVE', 'APPROVED'].includes(worker.paypal_status)) {
+    throw new HttpError(409, 'Your PayPal monthly payment is already on.', 'paypal_already_on');
+  }
+  const plan = await env.DB.prepare('SELECT * FROM plans WHERE id = ?').bind(worker.plan).first();
+  if (!plan) throw new HttpError(409, 'No plan found for this account', 'no_plan');
+  const freeDays = freeDaysLeft(worker, ownerToday(env), env);
+  const planId = await planFor(env, cfg, plan, freeDays);
+  return {
+    client_id: cfg.clientId,
+    mode: cfg.mode,
+    plan_id: planId,
+    custom_id: worker.id,
+    currency: plan.currency,
+    free_days: freeDays,
+  };
+}
+
+/**
+ * The barber approved a subscription in PayPal's window on My plan. Never trusts the page: reads the subscription
+ * from PayPal and only takes it when PayPal says it belongs to this barber.
+ */
+export async function approvedFromButtons(env, worker, subId) {
+  if (!SUB_ID.test(String(subId || ''))) throw new HttpError(400, 'That is not a PayPal subscription id.', 'bad_subscription');
+  const owner = await syncSubscription(env, String(subId), { expectWorker: worker.id });
+  if (!owner) throw new HttpError(400, 'PayPal did not confirm this payment for your account. Please try again.', 'paypal_not_confirmed');
+  return env.DB.prepare('SELECT paypal_sub_id, paypal_status, paypal_next_billing, paid_until FROM workers WHERE id = ?').bind(worker.id).first();
+}
 
 // ---------- provider used by checkout.js ----------
 export const paypalProvider = {

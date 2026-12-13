@@ -5,6 +5,7 @@ import {
   copyText, waShare, registerSW, icon, parseDate,
 } from '/common.js';
 import { COUNTRIES, CURRENCY_SYMBOL, country, allZones, phoneExample } from '/countries.js';
+import { renderSubscriptionButtons } from '/paypal-buttons.js';
 
 const $top = document.getElementById('top');
 const $view = document.getElementById('view');
@@ -1290,7 +1291,7 @@ async function billing(params = {}) {
     h('div.card.stack',
       h('div.row.between', h('h3', pp?.on ? 'PayPal monthly payment' : 'Pay for your plan'), pp?.on ? h('span.chip.good', 'On') : null),
       h('p.small.muted', payText),
-      b.online_ready && !pp?.on ? payBtn : null,
+      b.online_ready && !pp?.on ? (b.provider === 'paypal' ? paypalButtonsArea(payBtn) : payBtn) : null,
       pp?.on ? stopBtn : null,
       b.contact_whatsapp ? h('a.btn.wa.block', { href: b.contact_whatsapp, target: '_blank', rel: 'noopener' }, b.online_ready ? 'Questions? Message us on WhatsApp' : 'Message us on WhatsApp') : null),
     b.history.length ? h('div.section-label', 'Payments') : null,
@@ -1298,6 +1299,58 @@ async function billing(params = {}) {
       h('div.grow', h('div', `${fmtDate(p.period_from)} to ${fmtDate(p.period_to)}`), h('div.small.muted', `${PAID_BY_PROVIDER[p.provider] || PAID_BY[p.method] || p.method} · ${p.months} month${p.months === 1 ? '' : 's'}`)),
       h('div.num', money(p.amount_cents, p.currency))))) : null,
     S.me.access.usable ? null : h('button.btn.ghost.block', { onclick: logout }, 'Log out')));
+}
+
+/**
+ * PayPal's own buttons on My plan: a PayPal button and a "Debit or Credit Card" button (no PayPal account needed),
+ * each shown when PayPal offers it. If PayPal's script cannot load, the old "Pay with PayPal" button is shown instead.
+ */
+function paypalButtonsArea(fallbackBtn) {
+  const paypalBox = h('div.pp-btn');
+  const cardBox = h('div.pp-btn');
+  const note = h('p.small.muted.center', 'Loading PayPal…');
+  const fallback = h('div.hidden', fallbackBtn);
+  const wrap = h('div.pp-buttons.stack-sm', paypalBox, cardBox, note, fallback);
+  const useFallback = (why) => {
+    paypalBox.replaceChildren(); cardBox.replaceChildren();
+    note.textContent = why;
+    fallback.classList.remove('hidden');
+  };
+  (async () => {
+    let setup;
+    try {
+      setup = await api('GET', '/api/billing/paypal/buttons');
+    } catch (err) {
+      if (err.code === 'paypal_already_on') { billing(); return; }
+      useFallback('PayPal is not ready right now. You can still pay below.');
+      return;
+    }
+    try {
+      const shown = await renderSubscriptionButtons(setup, {
+        paypalBox, cardBox,
+        onApproved: async (subId) => {
+          note.textContent = 'Checking your payment with PayPal…';
+          try {
+            await api('POST', '/api/billing/paypal/approved', { subscription_id: subId });
+            toast('PayPal is set up. Thank you!');
+            billing({ paid: 1 });
+          } catch (e) {
+            note.textContent = 'PayPal has your payment, and it shows here in a minute.';
+            setTimeout(() => billing({ paid: 1 }), 15000);
+          }
+        },
+        onCancel: () => { note.textContent = 'Nothing was taken. You can try again any time.'; },
+        onError: () => { toast('PayPal had a problem. Please try again.'); },
+      });
+      if (!shown.paypal && !shown.card) { useFallback('PayPal is not offering its buttons here right now. You can still pay below.'); return; }
+      note.textContent = shown.card
+        ? 'Pay with PayPal, or tap Debit or Credit Card to pay by card. No PayPal account needed for a card.'
+        : 'Pay with your PayPal account. PayPal is not offering card payment here right now.';
+    } catch {
+      useFallback('PayPal did not load. You can still pay below.');
+    }
+  })();
+  return wrap;
 }
 
 // ---------- SETTINGS ----------

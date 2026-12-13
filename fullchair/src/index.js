@@ -46,6 +46,8 @@ wr('post', '/api/me/password', W.changePassword, { allowLocked: true });
 wr('get', '/api/billing', W.billing, { allowLocked: true });
 wr('post', '/api/billing/checkout', W.checkout, { allowLocked: true });
 wr('post', '/api/billing/paypal/stop', W.stopPaypal, { allowLocked: true });
+wr('get', '/api/billing/paypal/buttons', W.paypalButtons, { allowLocked: true });
+wr('post', '/api/billing/paypal/approved', W.paypalApproved, { allowLocked: true });
 wr('get', '/api/notices', W.notices, { allowLocked: true });
 wr('post', '/api/notices/:id/read', W.readNotice, { allowLocked: true });
 wr('get', '/api/services', W.listServices);
@@ -113,18 +115,28 @@ api.get('/connect/paypal/return', W.paypalReturn);
 // Plan payments from the payment provider (switched on once a provider is connected).
 api.post('/webhooks/billing/:provider', billingWebhook);
 
-const CSP = [
-  "default-src 'self'",
-  "script-src 'self' https://connect.facebook.net",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: https:",
-  "media-src 'self' https:",
-  "connect-src 'self' https://graph.facebook.com https://www.facebook.com",
-  'frame-src https://www.facebook.com https://web.facebook.com https://business.facebook.com https://www.youtube-nocookie.com https://player.vimeo.com',
-  "frame-ancestors 'none'",
-  "base-uri 'none'",
-  "form-action 'self'",
-].join('; ');
+// PayPal's buttons (PayPal and Debit or Credit Card) on My plan and the owner's card check: PayPal's own script and
+// windows are allowed on the barber app and the owner page only, with a fresh nonce for each page load, as PayPal
+// asks in its CSP guide. Every other page keeps the strict policy.
+const PAYPAL_HOSTS = 'https://*.paypal.com https://*.paypalobjects.com https://*.venmo.com';
+const PAYPAL_PAGES = /^\/(app|owner)(\/|$|\.html$)/;
+export function cspFor(pathname, nonce) {
+  const pp = !!nonce && PAYPAL_PAGES.test(pathname);
+  return [
+    "default-src 'self'",
+    `script-src 'self' https://connect.facebook.net${pp ? ` ${PAYPAL_HOSTS} 'nonce-${nonce}'` : ''}`,
+    `style-src 'self' 'unsafe-inline'${pp ? ` ${PAYPAL_HOSTS}` : ''}`,
+    "img-src 'self' data: https:",
+    "media-src 'self' https:",
+    `connect-src 'self' https://graph.facebook.com https://www.facebook.com${pp ? ` ${PAYPAL_HOSTS}` : ''}`,
+    `frame-src https://www.facebook.com https://web.facebook.com https://business.facebook.com https://www.youtube-nocookie.com https://player.vimeo.com${pp ? ` ${PAYPAL_HOSTS}` : ''}`,
+    ...(pp ? [`child-src ${PAYPAL_HOSTS}`] : []),
+    "frame-ancestors 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+  ].join('; ');
+}
+const CSP = cspFor('/');
 
 function baseUrl(env, url) {
   return (env.APP_URL || url.origin).replace(/\/+$/, '');
@@ -192,9 +204,11 @@ async function page(request, env, url, file) {
   html = html.replaceAll('__APP_NAME__', APP_NAME).replaceAll('__COMPANY__', COMPANY)
     .replaceAll('__PAGE_TITLE__', escapeHtml(title)).replaceAll('__PAGE_DESC__', escapeHtml(desc))
     .replaceAll('__YEAR__', String(new Date(nowMs(env)).getUTCFullYear()));
+  const nonce = html.includes('__CSP_NONCE__') ? btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))) : null;
+  if (nonce) html = html.replaceAll('__CSP_NONCE__', nonce);
   return new Response(html, {
     headers: {
-      'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': CSP,
+      'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': nonce ? cspFor(url.pathname, nonce) : CSP,
       'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin',
       ...(url.pathname.startsWith('/owner') ? { 'x-robots-tag': 'noindex, nofollow' } : {}),
     },

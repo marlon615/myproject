@@ -4,7 +4,7 @@ import { clientIp, createSession, destroySession, hashPassword, rateLimit } from
 import { markSubscriptionPaid, ownerOverview, ownerToday, paymentNoticeText } from '../lib/billing.js';
 import { workerStats } from '../lib/stats.js';
 import { billingProvider } from '../lib/checkout.js';
-import { connectPaypal, disconnectPaypal, paypalStatus } from '../lib/paypal.js';
+import { connectPaypal, disconnectPaypal, paypalConfig, paypalStatus } from '../lib/paypal.js';
 import { HttpError, bad, notFound, json, readJson, str, int, nowMs, randomId, timingSafeEqual, waLink } from '../lib/util.js';
 
 export async function login(ctx) {
@@ -139,7 +139,9 @@ export async function resetPassword(ctx) {
 }
 
 export async function paypalGet(ctx) {
-  return json({ paypal: await paypalStatus(ctx.env), webhook_url: `${ctx.baseUrl}/webhooks/billing/paypal` });
+  const cfg = await paypalConfig(ctx.env);
+  // The Client ID is public (it goes in PayPal's script address), so the owner page can ask PayPal which buttons it offers.
+  return json({ paypal: await paypalStatus(ctx.env), client_id: cfg ? cfg.clientId : null, webhook_url: `${ctx.baseUrl}/webhooks/billing/paypal` });
 }
 
 /** The owner pastes the PayPal app's Client ID and Secret. FullChair checks them with PayPal and sets everything up. */

@@ -398,3 +398,8 @@ details.advanced summary { cursor: pointer; font-weight: 700; }
 .item > .stack-sm.right { display: flex; flex-direction: column; align-items: flex-end; flex: 0 0 auto; max-width: 45%; }
 .item > .stack-sm.right > * + * { margin-top: 3px; }
 .item > .stack-sm.right > .tiny { white-space: nowrap; }
+
+/* PayPal's own buttons on My plan */
+.pp-buttons .pp-btn:empty { display: none; }
+.pp-buttons .pp-btn { min-height: 0; border-radius: 10px; overflow: hidden; background: #fff; padding: 8px 8px 0; }
+.pp-buttons .pp-btn + .pp-btn { margin-top: 2px; }

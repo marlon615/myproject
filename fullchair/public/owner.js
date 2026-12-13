@@ -2,6 +2,7 @@
 import {
   h, mount, api, money, fmtDate, ago, initials, phonePretty, toast, sheet, confirmSheet, busy, field, input, select, copyText, toCents, centsToInput, registerSW,
 } from '/common.js';
+import { cardEligible } from '/paypal-buttons.js';
 
 const $top = document.getElementById('top');
 const $view = document.getElementById('view');
@@ -113,6 +114,7 @@ function paypalCard(pp, graceDays = 3) {
       h('div.row.between', h('h3', 'PayPal'), h('span.chip.good', pp.mode === 'sandbox' ? 'Connected · test mode' : 'Connected')),
       h('p.small.muted', `Barbers tap Pay with PayPal on My plan. Their free days come first, then PayPal takes the monthly fee by itself and it shows below. If payments stop, their booking link pauses after ${graceDays} grace day${graceDays === 1 ? '' : 's'}.`),
       h('p.tiny.faint', `PayPal app ${pp.client_id_hint || ''}${pp.connected_at ? ` · connected ${fmtDate(new Date(pp.connected_at).toISOString().slice(0, 10), { year: true })}` : ''}`),
+      cardCheck(),
       pp.from === 'dashboard' ? h('div.btns',
         h('button.btn.ghost', { onclick: () => paypalSheet(pp) }, 'Change keys'),
         h('button.btn.ghost.bad', { onclick: (e) => busy(e.currentTarget, async () => {
@@ -124,6 +126,27 @@ function paypalCard(pp, graceDays = 3) {
     h('div.row.between', h('h3', 'PayPal'), h('span.chip.warn', pp.needs_keys_again ? 'Enter keys again' : 'Not connected')),
     h('p.small.muted', 'Connect your PayPal so barbers pay the monthly fee by themselves. You need the Client ID and Secret from your PayPal app.'),
     h('button.btn.paypal.block', { onclick: () => paypalSheet(pp) }, h('span', 'Connect ', h('b', 'PayPal'))));
+}
+
+/**
+ * Asks PayPal itself whether it offers the "Debit or Credit Card" button for monthly payments on this PayPal account.
+ * PayPal decides by the account, the country and its own checks, so this is the real answer, checked from this phone.
+ */
+function cardCheck() {
+  const out = h('p.small', h('span.faint', 'Checking with PayPal whether barbers can pay by card…'));
+  (async () => {
+    try {
+      const r = await api('GET', '/api/owner/paypal');
+      if (!r.client_id) { out.replaceChildren(h('span.faint', 'Card check: connect PayPal first.')); return; }
+      const e = await cardEligible(r.client_id, 'USD');
+      out.replaceChildren(e.card
+        ? h('span.good', '✓ PayPal offers the Debit or Credit Card button on your account. Barbers can pay by card without a PayPal account.')
+        : h('span.warn', 'PayPal does not offer the Debit or Credit Card button for monthly payments on your account, checked from here. Barbers can only pay with a PayPal account.'));
+    } catch {
+      out.replaceChildren(h('span.faint', 'Card check: PayPal could not be reached right now.'));
+    }
+  })();
+  return out;
 }
 
 function paypalSheet(pp) {
