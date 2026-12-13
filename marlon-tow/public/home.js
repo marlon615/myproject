@@ -98,6 +98,7 @@ function setupCountry() {
 
 async function signup(e) {
   e.preventDefault();
+  warmApp();
   const f = e.target;
   const err = $('#s-err');
   err.textContent = '';
@@ -129,8 +130,18 @@ async function signup(e) {
   }
 }
 
+/** Fetch the app's one file quietly so it is already on the phone when log-in or sign-up opens the app. */
+let warmed = false;
+function warmApp() {
+  const file = document.querySelector('meta[name="mt-app-bundle"]')?.content;
+  if (warmed || !file) return;
+  warmed = true;
+  fetch(file).catch(() => { warmed = false; });
+}
+
 async function login(e) {
   e.preventDefault();
+  warmApp();
   const f = e.target;
   const err = $('#l-err');
   err.textContent = '';
@@ -147,6 +158,8 @@ async function login(e) {
 
 async function start() {
   registerSw();
+  if (document.readyState === 'complete') setTimeout(warmApp, 800);
+  else window.addEventListener('load', () => setTimeout(warmApp, 800));
   $('#signup').onsubmit = signup;
   $('#login').onsubmit = login;
   setupCountry();

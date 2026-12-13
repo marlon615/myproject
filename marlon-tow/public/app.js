@@ -150,6 +150,19 @@ S.refreshMe = async () => {
   try { S.me = await loadMe(); S.off.setContext(S.me); } catch { /* keep the old copy */ }
 };
 
+/** Details the server put in the page. Only trusted when fresh: an old copy of the page never carries them. */
+function readBoot() {
+  try {
+    const el = document.getElementById('boot');
+    if (!el) return null;
+    const boot = JSON.parse(el.textContent);
+    el.remove();
+    return boot?.me?.user && Math.abs(Date.now() - boot.at) < 5 * 60000 ? boot : null;
+  } catch {
+    return null;
+  }
+}
+
 /** "No connection / Try again", drawn in place of whatever was loading. */
 function noConnection(message, retry) {
   const main = screen({ title: 'Marlon Tow', nav: false });
@@ -206,9 +219,17 @@ async function start() {
   } catch { return; }
   if (location.pathname !== '/app') history.replaceState(null, '', '/app' + location.hash);
 
-  // Opened before on this phone: draw straight away from the phone's copy, then check with the server quietly.
+  // The server wrote the signed-in details into the page: draw straight away, no more waiting on weak signal.
+  const boot = readBoot();
   const saved = await S.off.getKv('me').catch(() => null);
-  if (saved) {
+  if (boot) {
+    if (saved && saved.user.id !== boot.me.user.id) await db.clear().catch(() => {}); // someone else signed in on this phone
+    S.off.setKv('me', boot.me).catch(() => {});
+    S.me = boot.me;
+    S.boot = boot;
+    begin();
+  } else if (saved) {
+    // Opened before on this phone: draw straight away from the phone's copy, then check with the server quietly.
     S.me = saved;
     begin();
     loadMe().then(async (fresh) => {

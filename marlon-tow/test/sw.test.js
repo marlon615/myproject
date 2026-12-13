@@ -11,7 +11,7 @@ function makeWorker(env) {
   const store = new Map();
   const cache = {
     async addAll(list) { for (const p of list) { const r = await handleFetch(new Request('https://tow.test' + p), env, {}); if (!r.ok) throw new Error('shell file missing ' + p); store.set(p, r); } },
-    async put(req, res) { const u = new URL(req.url); store.set(u.pathname + u.search, res); },
+    async put(req, res) { const u = new URL(typeof req === 'string' ? 'https://tow.test' + req : req.url); store.set(u.pathname + u.search, res); },
     async match(req) { const u = new URL(typeof req === 'string' ? 'https://tow.test' + req : req.url); const r = store.get(u.pathname + u.search); return r ? r.clone() : undefined; },
     async keys() { return [...store.keys()].map((k) => new Request('https://tow.test' + k)); },
     async delete(req) { const u = new URL(req.url); return store.delete(u.pathname + u.search); },
@@ -21,8 +21,8 @@ function makeWorker(env) {
   const sandbox = {
     self: { addEventListener: (t, f) => { listeners[t] = f; }, skipWaiting: async () => {}, clients: { claim: async () => {} } },
     location: new URL('https://tow.test/'),
-    caches: { open: async () => cache, keys: async () => ['old-v0', 'mt-v2'], delete: async () => true, match: (r) => cache.match(r) },
-    fetch: async (req) => { if (!state.online) throw new TypeError('offline'); return handleFetch(req, env, {}); },
+    caches: { open: async () => cache, keys: async () => ['old-v0', 'mt-v3'], delete: async () => true, match: (r) => cache.match(r) },
+    fetch: async (req) => { if (!state.online) throw new TypeError('offline'); return handleFetch(typeof req === 'string' ? new Request('https://tow.test' + req) : req, env, {}); },
     URL, Response, Request, Promise, setTimeout, clearTimeout, console,
   };
   vm.runInNewContext(readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8'), sandbox);

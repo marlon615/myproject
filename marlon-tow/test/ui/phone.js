@@ -64,7 +64,10 @@ export class Phone {
     const u = new URL(path, ORIGIN);
     if (this.offline) throw new Error('A phone with no signal can only open pages the offline worker kept (tested separately)');
     const res = await this.request(u.pathname + u.search);
-    const html = await res.text();
+    let html = await res.text();
+    // Very weak signal: the page itself never arrives, so the phone opens its own kept copy, which never carries
+    // the signed-in details the server writes into a fresh page.
+    if (this.hang) html = html.replace(/<script type="application\/json" id="boot">[\s\S]*?<\/script>\n?/, '');
     this.status = res.status;
     const vc = new VirtualConsole();
     vc.on('error', (...a) => this.errors.push(a.map((x) => (x?.stack || x?.message || String(x))).join(' ')));

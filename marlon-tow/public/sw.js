@@ -1,7 +1,7 @@
 // Keeps the app on the phone so it opens fast on weak signal and with no signal at all. Never keeps /api answers.
 // Deployed, the app page loads one bundled file (/b/app.<hash>.js); the hash changes with every update, so that file
 // is kept for good. SHELL lists the separate script files, kept only when the page loads them (not bundled).
-const VERSION = 'mt-v2';
+const VERSION = 'mt-v3';
 const BASE = ['/app', '/ui.css', '/icons/icon-192.png', '/manifest.webmanifest?app=app'];
 const SHELL = [
   '/app.js', '/common.js', '/offline.js',
@@ -12,6 +12,12 @@ const NAV_WAIT_MS = 3500; // weak signal: after this, open the phone's copy of t
 
 const scriptsIn = (html) => [...html.matchAll(/<script type="module" src="([^"]+)"/g)].map((m) => m[1]);
 const keyOf = (req) => { const u = new URL(typeof req === 'string' ? req : req.url, location.origin); return u.pathname + u.search; };
+
+/** The app page as kept on the phone: without the signed-in details the server writes into it. */
+async function pageCopy(res) {
+  const html = (await res.text()).replace(/<script type="application\/json" id="boot">[\s\S]*?<\/script>\n?/, '');
+  return { html, res: new Response(html, { status: res.status, headers: res.headers }) };
+}
 
 /** Keep one bundle per page: the newest. */
 async function keepBundle(cache, req, res) {
@@ -28,9 +34,10 @@ async function keepBundle(cache, req, res) {
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
     const cache = await caches.open(VERSION);
-    await cache.addAll(BASE);
-    const page = await cache.match('/app');
-    const scripts = page ? scriptsIn(await page.text()) : [];
+    await cache.addAll(BASE.filter((p) => p !== '/app'));
+    const page = await pageCopy(await fetch('/app'));
+    await cache.put('/app', page.res);
+    const scripts = scriptsIn(page.html);
     const bundled = scripts.some((s) => s.startsWith('/b/'));
     await cache.addAll(bundled ? scripts : SHELL);
     await self.skipWaiting();
@@ -71,8 +78,8 @@ self.addEventListener('fetch', (e) => {
       const res = await networkOr(req, NAV_WAIT_MS, copy).catch(() => Response.error());
       // A fresh app page: keep it, and the bundle it loads, for next time.
       if (res && res !== copy && res.ok && url.pathname === '/app') {
-        const html = await res.clone().text();
-        cache.put('/app', res.clone());
+        const { html, res: copy } = await pageCopy(res.clone());
+        cache.put('/app', copy);
         for (const s of scriptsIn(html)) if (s.startsWith('/b/') && !(await cache.match(s))) fetch(s).then((r) => r.ok && keepBundle(cache, s, r)).catch(() => {});
       }
       return res;
@@ -99,7 +106,10 @@ self.addEventListener('fetch', (e) => {
     const cache = await caches.open(VERSION);
     const copy = await cache.match(req);
     const fresh = fetch(req).then((res) => {
-      if (res.ok && kept) cache.put(req, res.clone());
+      if (res.ok && kept) {
+        if (url.pathname === '/app') pageCopy(res.clone()).then((p) => cache.put(req, p.res)).catch(() => {});
+        else cache.put(req, res.clone());
+      }
       return res;
     });
     if (copy) { fresh.catch(() => {}); return copy; }
