@@ -1,0 +1,25 @@
+{
+  "name": "marlon-tow",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Marlon Tow: jobs, billing, receipts, pound checks and dashboards for tow truck and wrecker companies. M. D. Williams Enterprise.",
+  "type": "module",
+  "scripts": {
+    "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=spec test/*.test.js",
+    "dev": "node scripts/pack-assets.cjs && wrangler dev",
+    "db:migrate:local": "wrangler d1 migrations apply marlon_tow_db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply marlon_tow_db --remote",
+    "deploy": "node scripts/pack-assets.cjs && wrangler deploy",
+    "check": "node scripts/pack-assets.cjs && wrangler deploy --dry-run --outdir dist",
+    "pack": "node scripts/pack-assets.cjs"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "^6.2.9",
+    "jsdom": "^31.3.0",
+    "jsqr": "^1.4.0",
+    "wrangler": "^4.0.0"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}
