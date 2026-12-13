@@ -163,7 +163,7 @@ export async function cancel(ctx) {
   if (now > a.start_at - w.cancel_notice_hours * 3600000) {
     throw new HttpError(409, `${cancelRuleText(w.cancel_notice_hours)} That time has passed, so please message ${w.business_name} directly.`, 'too_late');
   }
-  await env.DB.prepare(`UPDATE appointments SET status = 'cancelled', cancelled_at = ?, updated_at = ?, note = CASE WHEN note = '' THEN 'Cancelled by client' ELSE note || ' (cancelled by client)' END WHERE id = ? AND status = 'booked'`)
+  await env.DB.prepare(`UPDATE appointments SET status = 'cancelled', cancelled_at = ?, updated_at = ?, seen_at = NULL, note = CASE WHEN note = '' THEN 'Cancelled by client' ELSE note || ' (cancelled by client)' END WHERE id = ? AND status = 'booked'`)
     .bind(now, now, a.id).run();
   return json({ booking: clientView(ctx, w, await getAppointment(env, w.id, a.id)) });
 }

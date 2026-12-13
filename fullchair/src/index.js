@@ -57,6 +57,8 @@ wr('get', '/api/time-off', W.listTimeOff);
 wr('post', '/api/time-off', W.addTimeOff);
 wr('delete', '/api/time-off/:id', W.deleteTimeOff);
 wr('get', '/api/today', W.todayView);
+wr('get', '/api/pulse', W.pulse);
+wr('post', '/api/appointments/seen', W.markSeen);
 wr('get', '/api/slots', W.workerSlots);
 wr('get', '/api/appointments', W.listAppts);
 wr('post', '/api/appointments', W.createAppt);

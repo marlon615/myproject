@@ -128,6 +128,6 @@ test('no $0 prices: every service needs a real price, and the link waits until o
   // Every service row on the page prints its price.
   const book = pub('book.js');
   assert.match(book, /prof\.services\.map\(\(s\) =>[\s\S]{0,900}money\(s\.price_cents, cur\)/);
-  assert.equal(money(450000, 'JMD'), 'J$4,500');
-  assert.equal(money(2550, 'USD'), '$25.50');
+  assert.equal(money(450000, 'JMD'), 'US$4,500'); // always US dollars
+  assert.equal(money(2550, 'USD'), 'US$25.50');
 });

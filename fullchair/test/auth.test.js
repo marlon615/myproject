@@ -141,9 +141,9 @@ test('phone numbers, link names and money format', () => {
   assert.equal(normalizePhone('0044 7700 900123'), '447700900123');
   assert.equal(normalizePhone('12'), null);
   assert.equal(slugify("Tasha's Hair & Makeup!"), 'tasha-s-hair-makeup');
-  assert.equal(formatMoney(3500, 'USD'), '$35');
-  assert.equal(formatMoney(2550, 'USD'), '$25.50');
-  assert.equal(formatMoney(250000, 'JMD'), 'J$2,500');
+  assert.equal(formatMoney(3500, 'USD'), 'US$35');
+  assert.equal(formatMoney(2550, 'USD'), 'US$25.50');
+  assert.equal(formatMoney(250000, 'JMD'), 'US$2,500'); // always US dollars
 });
 
 test('sign up asks only for business name, WhatsApp, shop address, prices and a password', async () => {
@@ -196,10 +196,10 @@ test('the country picker sets the phone code, money and time zone', async () => 
   } });
   assert.equal(r.status, 201, JSON.stringify(r.data));
   assert.equal(r.data.worker.phone, '18765550123');
-  assert.equal(r.data.worker.currency, 'JMD');
+  assert.equal(r.data.worker.currency, 'USD'); // US dollars in every country
   assert.equal(r.data.worker.timezone, 'America/Jamaica');
   const uk = await call(env, 'PATCH', '/api/me', { client: c, body: { country: 'GB', detected_timezone: 'Europe/London' } });
-  assert.equal(uk.data.worker.currency, 'GBP');
+  assert.equal(uk.data.worker.currency, 'USD');
   assert.equal(uk.data.worker.timezone, 'Europe/London');
   assert.equal((await call(env, 'PATCH', '/api/me', { client: c, body: { phone: '07700 900123' } })).data.worker.phone, '447700900123');
   assert.equal((await call(env, 'PATCH', '/api/me', { client: c, body: { country: 'XX' } })).status, 400);

@@ -1,7 +1,7 @@
 // FullChair service worker: makes the app open fast and install on the home screen.
 // Pages load from the network first (so they are always current) and fall back to the cache when offline.
 // Data from /api is never cached.
-const VERSION = 'fullchair-v4';
+const VERSION = 'fullchair-v5';
 const SHELL = ['/ui.css', '/common.js', '/countries.js', '/app.js', '/home.js', '/book.js', '/owner.js', '/qr.js', '/vendor/qrcode.js', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {

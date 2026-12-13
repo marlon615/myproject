@@ -1,24 +1,24 @@
-// Countries FullChair supports: phone code, money and time zone. Used by the pages and by the server.
+// Countries FullChair supports: phone code and time zone. Money is always US dollars. Used by the pages and by the server.
 // The United States is the default. "area" is the single area code of a one-area-code country, so a
 // 7-digit local number can be completed. Time zones: the first one is the country's main zone.
 export const COUNTRIES = [
   { code: 'US', name: 'United States', dial: '1', currency: 'USD', zones: ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix', 'America/Los_Angeles', 'America/Anchorage', 'Pacific/Honolulu', 'America/Detroit', 'America/Boise', 'America/Indiana/Indianapolis', 'America/Kentucky/Louisville', 'America/Juneau', 'America/Puerto_Rico'] },
-  { code: 'CA', name: 'Canada', dial: '1', currency: 'CAD', zones: ['America/Toronto', 'America/Vancouver', 'America/Edmonton', 'America/Winnipeg', 'America/Halifax', 'America/Regina', 'America/St_Johns'] },
-  { code: 'GB', name: 'United Kingdom', dial: '44', currency: 'GBP', zones: ['Europe/London'] },
-  { code: 'BS', name: 'Bahamas', dial: '1', area: '242', currency: 'BSD', zones: ['America/Nassau'] },
-  { code: 'BB', name: 'Barbados', dial: '1', area: '246', currency: 'BBD', zones: ['America/Barbados'] },
-  { code: 'BM', name: 'Bermuda', dial: '1', area: '441', currency: 'BMD', zones: ['Atlantic/Bermuda'] },
-  { code: 'KY', name: 'Cayman Islands', dial: '1', area: '345', currency: 'KYD', zones: ['America/Cayman'] },
-  { code: 'GY', name: 'Guyana', dial: '592', currency: 'GYD', zones: ['America/Guyana'] },
-  { code: 'JM', name: 'Jamaica', dial: '1', area: '876', currency: 'JMD', zones: ['America/Jamaica'] },
-  { code: 'TT', name: 'Trinidad and Tobago', dial: '1', area: '868', currency: 'TTD', zones: ['America/Port_of_Spain'] },
+  { code: 'CA', name: 'Canada', dial: '1', currency: 'USD', zones: ['America/Toronto', 'America/Vancouver', 'America/Edmonton', 'America/Winnipeg', 'America/Halifax', 'America/Regina', 'America/St_Johns'] },
+  { code: 'GB', name: 'United Kingdom', dial: '44', currency: 'USD', zones: ['Europe/London'] },
+  { code: 'BS', name: 'Bahamas', dial: '1', area: '242', currency: 'USD', zones: ['America/Nassau'] },
+  { code: 'BB', name: 'Barbados', dial: '1', area: '246', currency: 'USD', zones: ['America/Barbados'] },
+  { code: 'BM', name: 'Bermuda', dial: '1', area: '441', currency: 'USD', zones: ['Atlantic/Bermuda'] },
+  { code: 'KY', name: 'Cayman Islands', dial: '1', area: '345', currency: 'USD', zones: ['America/Cayman'] },
+  { code: 'GY', name: 'Guyana', dial: '592', currency: 'USD', zones: ['America/Guyana'] },
+  { code: 'JM', name: 'Jamaica', dial: '1', area: '876', currency: 'USD', zones: ['America/Jamaica'] },
+  { code: 'TT', name: 'Trinidad and Tobago', dial: '1', area: '868', currency: 'USD', zones: ['America/Port_of_Spain'] },
 ];
 
 export const DEFAULT_COUNTRY = 'US';
 
-export const CURRENCY_SYMBOL = {
-  USD: '$', CAD: 'C$', GBP: '£', EUR: '€', BSD: 'B$', BBD: 'Bds$', BMD: 'BD$', KYD: 'CI$', GYD: 'G$', JMD: 'J$', TTD: 'TT$', XCD: 'EC$',
-};
+// FullChair works in US dollars everywhere, in every country: prices, payments, receipts and the plan.
+export const DEFAULT_CURRENCY = 'USD';
+export const CURRENCY_SYMBOL = { USD: 'US$' };
 
 export function country(code) {
   return COUNTRIES.find((c) => c.code === code) || COUNTRIES.find((c) => c.code === DEFAULT_COUNTRY);

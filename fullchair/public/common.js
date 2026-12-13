@@ -54,11 +54,12 @@ export async function api(method, path, body) {
 
 // ---------- money ----------
 import { CURRENCY_SYMBOL as SYMBOL } from './countries.js';
-export function money(cents, currency = 'USD', { exact = false } = {}) {
+/** Money is always shown in US dollars (US$), whatever the shop's country. */
+export function money(cents, _currency = 'USD', { exact = false } = {}) {
   const v = (cents || 0) / 100;
   const whole = Number.isInteger(v) && !exact;
   const n = v.toLocaleString('en-US', { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2 });
-  return `${SYMBOL[currency] || currency + ' '}${n}`;
+  return `${SYMBOL.USD}${n}`;
 }
 export function toCents(text) {
   const v = Number(String(text || '').replace(/[^0-9.]/g, ''));

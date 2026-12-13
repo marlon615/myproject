@@ -9,7 +9,7 @@ async function scene() {
   const env = makeEnv();
   const { client, worker } = await signup(env);
   setWorker(env, worker.id, { paid_until: '2027-12-31' });
-  const [cut] = await services(env, client); // Haircut J$2,000
+  const [cut] = await services(env, client); // Haircut US$2,000
   const add = async (date, start_min, name, phone) => (await call(env, 'POST', '/api/appointments', { client, body: { client_name: name, client_phone: phone, service_ids: [cut.id], date, start_min } })).data.appointment;
   return { env, client, worker, cut, add };
 }

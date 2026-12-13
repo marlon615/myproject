@@ -11,7 +11,7 @@ const $view = document.getElementById('view');
 const $tabs = document.getElementById('tabs');
 const $fab = document.getElementById('fab');
 
-const S = { me: null, bookingUrl: '', notices: [], today: null, timer: null, route: '' };
+const S = { me: null, bookingUrl: '', notices: [], today: null, timer: null, route: '', unseen: 0, stamp: null, viewStamp: null, pulseAt: 0 };
 const cur = () => S.me?.currency || 'USD';
 const m = (c) => money(c, cur());
 
@@ -27,7 +27,8 @@ const TABS = [['today', 'Today', 'today'], ['schedule', 'Calendar', 'calendar'],
 function renderTabs(active) {
   $tabs.classList.remove('hidden');
   mount($tabs, h('nav', TABS.map(([r, label, ic]) => {
-    const badge = r === 'more' && S.notices.length ? h('span.badge', S.notices.length) : null;
+    const badge = r === 'more' && S.notices.length ? h('span.badge', S.notices.length)
+      : r === 'today' && S.unseen ? h('span.badge', S.unseen) : null;
     return h('a', { href: `#/${r}`, class: active === r ? 'on' : '', 'aria-label': label }, icon(ic), label, badge);
   })));
 }
@@ -79,9 +80,55 @@ async function boot() {
   }
   $fab.addEventListener('click', () => go('new'));
   window.addEventListener('hashchange', route);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && (S.route === 'today' || S.route === '')) route(); });
+  // New bookings reach the barber right away: a quick check every 15 seconds while the app is open,
+  // and the moment they come back to it.
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pulseCheck(); });
+  window.addEventListener('focus', () => pulseCheck());
+  window.addEventListener('online', () => pulseCheck());
+  setInterval(() => { if (!document.hidden) pulseCheck(); }, PULSE_MS);
   route();
   registerSW();
+}
+
+// ---------- live updates ----------
+const PULSE_MS = 15000;
+const LIVE_ROUTES = ['', 'today', 'schedule'];
+
+async function pulseCheck() {
+  if (!S.me?.access?.usable || Date.now() - S.pulseAt < 3000) return;
+  S.pulseAt = Date.now();
+  let p;
+  try { p = await api('GET', '/api/pulse'); } catch { return; }
+  const more = p.unseen > S.unseen;
+  setUnseen(p.unseen);
+  S.stamp = p.stamp;
+  if (more) {
+    toast(p.unseen === 1 ? 'New booking from a client' : `${p.unseen} new bookings from clients`);
+    if (navigator.vibrate) { try { navigator.vibrate(200); } catch { /* not allowed */ } }
+  }
+  const stale = S.viewStamp && p.stamp !== S.viewStamp;
+  const todayOld = (S.route === '' || S.route === 'today') && S.todayAt && Date.now() - S.todayAt > 120000;
+  if ((stale || todayOld) && LIVE_ROUTES.includes(S.route) && !busyScreen()) route({ soft: true });
+}
+
+/** Do not redraw under the barber's thumb: an open sheet or a box they are typing in waits for the next check. */
+function busyScreen() {
+  const el = document.activeElement;
+  return !!document.querySelector('.sheet') || (el && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
+}
+
+function setUnseen(n) {
+  const changed = n !== S.unseen;
+  S.unseen = n;
+  if (changed) renderTabs(TAB_OF[S.route] || 'more');
+  try {
+    if (n && navigator.setAppBadge) navigator.setAppBadge(n);
+    else if (!n && navigator.clearAppBadge) navigator.clearAppBadge();
+  } catch { /* the home screen badge is a bonus */ }
+}
+
+async function markSeen(body) {
+  try { await api('POST', '/api/appointments/seen', body); } catch { /* tried again next time */ }
 }
 
 // ---------- router ----------
@@ -91,9 +138,10 @@ const ROUTES = {
 };
 const TAB_OF = { '': 'today', today: 'today', welcome: 'today', schedule: 'schedule', new: 'schedule', clients: 'clients', client: 'clients', money: 'money' };
 
-async function route() {
+async function route(opts) {
+  const soft = !!opts?.soft;
   clearInterval(S.timer);
-  closeSheet();
+  if (!soft) closeSheet();
   const raw = location.hash.replace(/^#\/?/, '');
   const [path, qs] = raw.split('?');
   const parts = path.split('/').filter(Boolean);
@@ -106,9 +154,10 @@ async function route() {
   const locked = !S.me.access.usable;
   renderTabs(TAB_OF[name] || 'more');
   $fab.classList.toggle('hidden', locked || !['', 'today', 'schedule', 'clients'].includes(name));
-  window.scrollTo(0, 0);
+  if (!soft) window.scrollTo(0, 0);
   if (locked && !['billing', 'settings', 'notices'].includes(name)) return lockedView();
-  mount($view, ...skeleton());
+  S.viewStamp = null;
+  if (!soft) mount($view, ...skeleton());
   try {
     await fn(params);
   } catch (e) {
@@ -154,6 +203,10 @@ async function today() {
   const d = await api('GET', '/api/today');
   S.today = d;
   const loadedAt = Date.now();
+  S.todayAt = loadedAt;
+  S.viewStamp = d.stamp;
+  S.stamp = d.stamp;
+  setUnseen(d.new_bookings.length);
   top('Today', { sub: fmtDate(d.date, { long: true }) });
 
   const nowMin = () => d.now_min + Math.floor((Date.now() - loadedAt) / 60000);
@@ -163,7 +216,7 @@ async function today() {
   const count = h('div.count');
   const tick = () => { if (next) count.textContent = fmtUntil(next.start_min - nowMin()); };
   tick();
-  S.timer = setInterval(() => { tick(); if (Date.now() - loadedAt > 120000 && !document.hidden && S.route.match(/^(today)?$/)) route(); }, 15000);
+  S.timer = setInterval(tick, 15000);
 
   let heroCard;
   if (inChair) {
@@ -220,11 +273,33 @@ async function today() {
     accessBanner(),
     S.me.accepting_bookings ? null : h('a.banner.warn', { href: '#/link' }, '⏸️', h('div.grow', 'Your booking link is paused. Tap to switch it back on.')),
     priceBanner(),
+    newBookingsCard(d.new_bookings),
     heroCard, stats,
     extras.length ? h('div.stack', extras) : null,
     h('div.section-label', `Today's list`),
     list,
-    d.tomorrow.length ? h('p.small.muted.center', { style: { marginTop: '16px' } }, `${d.tomorrow.length} booked for tomorrow`) : null));
+    h('div.section-label', `Coming up`),
+    d.upcoming.length
+      ? h('div', d.upcoming.map((a) => apptCard(a, { showDate: true, actions: false })))
+      : h('p.small.muted', `Nothing booked in the next ${d.upcoming_days} days yet.`),
+    h('a.btn.ghost.block', { href: '#/schedule', style: { marginTop: '10px' } }, 'Open the calendar')));
+}
+
+/** Bookings and cancellations clients made that the barber has not seen yet, on any day. */
+function newBookingsCard(list) {
+  if (!list.length) return null;
+  const when = (a) => `${fmtDate(a.date)} · ${fmtTime(a.start_min)}`;
+  return h('div.card.gold.new-bookings.stack-sm',
+    h('div.row.between',
+      h('h3', list.length === 1 ? '🔔 New booking' : `🔔 ${list.length} new bookings`),
+      h('button.btn.xs', { onclick: (e) => busy(e.currentTarget, async () => { await markSeen({ ids: list.map((a) => a.id) }); route({ soft: true }); }) }, 'Got it')),
+    ...list.map((a) => h('button.nb-row', {
+      onclick: async () => { await markSeen({ ids: [a.id] }); apptSheet(a.id); },
+    },
+      h('div.grow',
+        h('div.who.ellipsis', a.client_name),
+        h('div.small.muted', `${when(a)} · ${serviceText(a)}`)),
+      a.status === 'cancelled' ? h('span.chip.bad', 'Cancelled by client') : h('span.chip.good', 'New'))));
 }
 
 function priceBanner() {
@@ -237,10 +312,10 @@ function stat(v, l, cls = '') { return h('div.stat', h('div.v' + (cls ? '.' + cl
 
 function serviceText(a) { return (a.services || []).map((s) => s.name).join(' + ') || 'Appointment'; }
 
-function apptCard(a, { next = false, showDate = false } = {}) {
+function apptCard(a, { next = false, showDate = false, actions = true } = {}) {
   const [label, tone] = STATUS[a.status] || [a.status, ''];
   const acts = [];
-  if (a.status === 'booked') {
+  if (!actions) { /* a later day: tap the card for everything */ } else if (a.status === 'booked') {
     acts.push(h('button.btn.xs.good', { onclick: (e) => { e.stopPropagation(); setStatus(e.currentTarget, a, 'arrived'); } }, 'Arrived'));
     if (a.can_finish) {
       acts.push(h('button.btn.xs', { onclick: (e) => { e.stopPropagation(); setStatus(e.currentTarget, a, 'done'); } }, 'Done'));
@@ -249,10 +324,10 @@ function apptCard(a, { next = false, showDate = false } = {}) {
   } else if (a.status === 'arrived' && a.can_finish) {
     acts.push(h('button.btn.xs.good', { onclick: (e) => { e.stopPropagation(); setStatus(e.currentTarget, a, 'done'); } }, '✓ Done'));
   }
-  if (a.owed_cents > 0 && a.status !== 'cancelled' && a.status !== 'no_show') {
+  if (actions && a.owed_cents > 0 && a.status !== 'cancelled' && a.status !== 'no_show') {
     acts.push(h('button.btn.xs.warn', { onclick: (e) => { e.stopPropagation(); paySheet(a, a.status !== 'done'); } }, `Mark paid ${m(a.owed_cents)}`));
   }
-  if (a.receipt_ready) {
+  if (actions && a.receipt_ready) {
     acts.push(h('button.btn.xs' + (a.receipt_sent_at ? '' : '.wa'), { onclick: (e) => { e.stopPropagation(); receiptSheet(a.id); } }, a.receipt_sent_at ? '🧾 Receipt sent' : '🧾 Send receipt'));
   }
   const paid = a.total_cents > 0 && a.paid_cents >= a.total_cents && a.status !== 'cancelled';
@@ -324,6 +399,7 @@ function paySheet(a, markDone) {
 
 async function apptSheet(id) {
   const { appointment: a, payments } = await api('GET', `/api/appointments/${id}`);
+  if (a.seen_at == null && a.source !== 'manual') markSeen({ ids: [a.id] }).then(() => pulseCheck());
   const [label, tone] = STATUS[a.status] || [a.status, ''];
   sheet((close) => {
     const note = h('textarea.input', { placeholder: 'Add a note for this visit', maxlength: 300 }, a.note || '');
@@ -446,7 +522,11 @@ async function schedule(params) {
   const days = Array.from({ length: 21 }, (_, i) => addDays(first, i));
   const sel = params.date || start;
   top('Calendar', { sub: fmtDate(sel, { long: true }) });
-  const r = await api('GET', `/api/appointments?from=${first}&to=${days[days.length - 1]}`);
+  const [r, p] = await Promise.all([
+    api('GET', `/api/appointments?from=${first}&to=${days[days.length - 1]}`),
+    api('GET', '/api/pulse').catch(() => null),
+  ]);
+  if (p) { S.viewStamp = p.stamp; S.stamp = p.stamp; setUnseen(p.unseen); }
   const byDay = new Map(days.map((d) => [d, []]));
   for (const a of r.appointments) if (byDay.has(a.date) && a.status !== 'cancelled') byDay.get(a.date).push(a);
   const strip = h('div.pick', days.map((d) => {
@@ -932,7 +1012,7 @@ function serviceSheet(s) {
     let active = s ? !!s.active : true;
     return h('div.stack',
       h('h2', s ? 'Edit service' : 'New service'),
-      field('Name', name), h('div.grid2', field('How long it takes', len), field(`Price (${CURRENCY_SYMBOL[cur()] || cur()})`, price)),
+      field('Name', name), h('div.grid2', field('How long it takes', len), field(`Price (${CURRENCY_SYMBOL.USD})`, price)),
       field('Rebook nudge after', rebook, 'For regulars: when to suggest their next visit.'),
       field('Description', desc),
       s ? h('div.row.between.card.tight', h('span', 'Show on my booking link'), toggle(active, (v) => { active = v; })) : null,
@@ -1301,7 +1381,7 @@ async function settings() {
     h('div.card.row', preview, h('div.grow.stack-sm', h('h3', 'Photo or logo'), h('p.small.muted', 'Shown at the top of your app and on your booking page.'), h('div.btns', photoBtn, removeBtn)), fileIn),
     h('div.section-label', 'Your business'),
     field('Business name', f.business_name),
-    field('Country', f.country, 'Sets your phone code, money and time zone.'),
+    field('Country', f.country, 'Sets your phone code and time zone. Prices are always in US dollars.'),
     field('WhatsApp number', f.phone, 'You log in with this number.'),
     field('Shop address', f.location, 'Shown on your booking page, booking confirmations and receipts.'),
     field('Email', f.email, 'Optional. You can also log in with it.'),

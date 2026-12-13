@@ -175,7 +175,7 @@ function paidSheet(w, plan) {
     months.addEventListener('change', () => { amount.value = centsToInput((plan?.price_cents || 0) * Number(months.value)); });
     return h('div.stack',
       h('h2', `Mark ${w.business_name} paid`),
-      h('div.grid2', field('Months', months), field(`Amount (${plan?.currency || 'USD'})`, amount)),
+      h('div.grid2', field('Months', months), field('Amount (US$)', amount)),
       field('Paid by', method), field('Note', note),
       h('button.btn.primary.block', {
         onclick: (e) => busy(e.currentTarget, async () => {
@@ -223,7 +223,7 @@ function planSheet(p) {
   sheet((close) => {
     const name = input({ value: p.name, maxlength: 40 });
     const price = input({ inputmode: 'decimal', value: centsToInput(p.price_cents) });
-    return h('div.stack', h('h2', 'Edit plan'), field('Name', name), field(`Monthly price (${p.currency})`, price, 'New prices apply from the next payment you mark.'),
+    return h('div.stack', h('h2', 'Edit plan'), field('Name', name), field('Monthly price (US$)', price, 'New prices apply from the next payment you mark.'),
       h('button.btn.primary.block', { onclick: (e) => busy(e.currentTarget, async () => { await api('PATCH', `/api/owner/plans/${p.id}`, { name: name.value, price_cents: toCents(price.value) }); toast('Plan saved'); close(); load(); }) }, 'Save'));
   });
 }

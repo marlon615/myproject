@@ -150,9 +150,10 @@ export function slugify(s) {
     .slice(0, 40);
 }
 
-export function formatMoney(cents, currency = 'USD') {
+/** Money is always US dollars (US$), in every country. */
+export function formatMoney(cents, _currency = 'USD') {
   const v = (cents || 0) / 100;
-  const symbol = CURRENCY_SYMBOL[currency] || currency + ' ';
+  const symbol = CURRENCY_SYMBOL.USD;
   return symbol + v.toLocaleString('en-US', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 });
 }
 
@@ -162,9 +163,7 @@ export function escapeHtml(s) {
 
 /** The FullChair plan price, always written with US$ so it is clear in every country. */
 export function planPrice(cents, currency = 'USD') {
-  const v = (cents || 0) / 100;
-  const n = v.toLocaleString('en-US', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 });
-  return currency === 'USD' ? `US$${n}` : formatMoney(cents, currency);
+  return formatMoney(cents, currency);
 }
 
 /** A text-message link that opens the phone's own Messages app with the text ready (works on iPhone and Android). */

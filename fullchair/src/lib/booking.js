@@ -117,12 +117,12 @@ export async function createBooking(env, worker, { clientId, serviceIds, date, s
   const startAt = zonedToUtc(worker.timezone, date, start_min);
   const buffer = worker.buffer_min;
   const stmts = [
-    env.DB.prepare(`INSERT INTO appointments (id, worker_id, client_id, date, start_min, end_min, start_at, total_cents, status, source, note, manage_token, created_at, updated_at)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'booked', ?, ?, ?, ?, ?
+    env.DB.prepare(`INSERT INTO appointments (id, worker_id, client_id, date, start_min, end_min, start_at, total_cents, status, source, note, manage_token, created_at, updated_at, seen_at)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'booked', ?, ?, ?, ?, ?, ?
       WHERE NOT EXISTS (
         SELECT 1 FROM appointments WHERE worker_id = ? AND date = ? AND status IN ('booked','arrived','done')
         AND start_min < ? AND end_min > ?
-      )`).bind(id, worker.id, clientId, date, start_min, end_min, startAt, price, source, note || '', randomToken(16), now, now,
+      )`).bind(id, worker.id, clientId, date, start_min, end_min, startAt, price, source, note || '', randomToken(16), now, now, source === 'manual' ? now : null,
       worker.id, date, end_min + buffer, start_min - buffer),
     ...services.map((s, i) => env.DB.prepare(`INSERT INTO appointment_services (appointment_id, service_id, name, duration_min, price_cents, rebook_weeks, position)
       SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM appointments WHERE id = ?)`)

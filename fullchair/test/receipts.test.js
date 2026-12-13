@@ -45,10 +45,10 @@ test('receipt wording comes straight from the booking', () => {
     'Client: Tia Brown',
     'Date: Monday, December 14 at 10:00 AM',
     '',
-    'Haircut: J$2,000',
-    'Beard trim: J$1,000',
-    'Total: J$3,000',
-    'Paid: J$3,000 by cash and card',
+    'Haircut: US$2,000',
+    'Beard trim: US$1,000',
+    'Total: US$3,000',
+    'Paid: US$3,000 by cash and card',
     '',
     'Thank you for coming! Book your next visit: https://x.test/b/sharp-cuts',
   ].join('\n'));
@@ -79,7 +79,7 @@ test('Send receipt shows only once the visit is Done and Paid, and opens in the 
   assert.equal(r.ready, true);
   assert.match(r.text, /^Receipt from Sharp Cuts Studio\n/);
   assert.match(r.text, /Client: Tia Brown/);
-  assert.match(r.text, /Haircut: J\$2,000\nBeard trim: J\$1,000\nTotal: J\$3,000\nPaid: J\$3,000 by card/);
+  assert.match(r.text, /Haircut: US\$2,000\nBeard trim: US\$1,000\nTotal: US\$3,000\nPaid: US\$3,000 by card/);
   assert.match(r.text, /Date: Monday, December 14 at 10:00 AM/);
   assert.match(r.text, /Address: Shop 4, Main Road/);
   assert.ok(r.whatsapp_link.startsWith('https://wa.me/18765550401?text='));
@@ -112,7 +112,7 @@ test('paying in parts: the receipt waits for the last payment and lists every wa
   await call(env, 'POST', `/api/appointments/${a.id}/pay`, { client, body: { method: 'transfer' } });
   r = (await call(env, 'GET', `/api/appointments/${a.id}/receipt`, { client })).data.receipt;
   assert.equal(r.ready, true);
-  assert.match(r.text, /Paid: J\$2,000 by cash and transfer/);
+  assert.match(r.text, /Paid: US\$2,000 by cash and transfer/);
 });
 
 test('with WhatsApp connected: the receipt goes by itself the moment the visit is Done and Paid, once', async () => {
@@ -127,7 +127,7 @@ test('with WhatsApp connected: the receipt goes by itself the moment the visit i
   assert.equal(body.to, '18765550403');
   assert.equal(body.template.name, 'visit_receipt');
   assert.deepEqual(body.template.components[0].parameters.map((p) => p.text),
-    ['Val', worker.business_name, 'Haircut', 'Monday, December 14 at 10:00 AM', 'J$2,000', 'J$2,000 by cash']);
+    ['Val', worker.business_name, 'Haircut', 'Monday, December 14 at 10:00 AM', 'US$2,000', 'US$2,000 by cash']);
   const r = (await call(env, 'GET', `/api/appointments/${a.id}/receipt`, { client })).data.receipt;
   assert.equal(r.sent_via, 'whatsapp_api');
   assert.equal(r.auto, true);

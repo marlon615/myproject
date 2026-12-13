@@ -42,7 +42,7 @@ function show(mode) {
       location: input({ autocomplete: 'street-address', placeholder: 'e.g. 120 Main Street, Brooklyn, NY', required: true, maxlength: 120 }),
       password: input({ type: 'password', autocomplete: 'new-password', placeholder: 'At least 8 characters', minlength: 8, required: true }),
     };
-    const symbolFor = (code) => CURRENCY_SYMBOL[country(code).currency] || '$';
+    const symbolFor = () => CURRENCY_SYMBOL.USD;
     const rows = h('div.svc-list', ...STARTERS.map(([n, d]) => serviceRow(n, d, symbolFor(start))));
     const addBtn = h('button.btn.ghost.sm', { type: 'button', onclick: () => { const r = serviceRow('', 30, symbolFor(f.country.value)); rows.append(r); r.querySelector('input').focus(); } }, '+ Add a service');
     f.country.addEventListener('change', () => {

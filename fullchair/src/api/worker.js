@@ -16,7 +16,7 @@ import {
 import { billingProvider, startCheckout } from '../lib/checkout.js';
 import { rebookWeeksFor } from '../lib/defaults.js';
 import { aiReady, PLACEHOLDER_EMAIL_DOMAIN, isPlaceholderEmail } from '../lib/features.js';
-import { CURRENCY_SYMBOL, DEFAULT_COUNTRY, country, isCountry, zoneFor } from '../../public/countries.js';
+import { DEFAULT_COUNTRY, isCountry, zoneFor } from '../../public/countries.js';
 
 const RESERVED = new Set(['app', 'api', 'owner', 'admin', 'b', 'c', 'connect', 'webhooks', 'login', 'signup', 'help', 'fullchair', 'static', 'icons']);
 const TRADES = ['barber', 'hair', 'makeup', 'hair_makeup', 'nails', 'lashes', 'other'];
@@ -86,7 +86,7 @@ export async function signup(ctx) {
   let email = null;
   if (b.email !== undefined && b.email !== null && String(b.email).trim() !== '') email = emailParam(b.email);
   const timezone = zoneFor(countryCode, isValidTimeZone(b.timezone) ? b.timezone : null);
-  const currency = country(countryCode).currency;
+  const currency = 'USD';
   if (await env.DB.prepare('SELECT 1 FROM workers WHERE phone = ?').bind(phone).first()) {
     throw new HttpError(409, 'An account with this WhatsApp number already exists. Log in instead.', 'phone_taken');
   }
@@ -168,7 +168,6 @@ export async function updateMe(ctx) {
   if ('country' in b) {
     if (!isCountry(b.country)) throw bad('Unknown country');
     sets.country = b.country;
-    if (!('currency' in b)) sets.currency = country(b.country).currency;
     if (!('timezone' in b)) sets.timezone = zoneFor(b.country, isValidTimeZone(b.detected_timezone) ? b.detected_timezone : null);
   }
   if ('business_name' in b) sets.business_name = str(b.business_name, { field: 'Business name', required: true, min: 2, max: 60 });
@@ -192,7 +191,8 @@ export async function updateMe(ctx) {
   if ('instagram' in b) sets.instagram = (str(b.instagram, { field: 'Instagram', max: 60 }) || '').replace(/^@/, '');
   if ('trade' in b) { if (!TRADES.includes(b.trade)) throw bad('Unknown trade'); sets.trade = b.trade; }
   if ('timezone' in b) { if (!isValidTimeZone(b.timezone)) throw bad('Unknown time zone'); sets.timezone = b.timezone; }
-  if ('currency' in b) { if (!CURRENCY_SYMBOL[b.currency]) throw bad('Unknown currency'); sets.currency = b.currency; }
+  // Money is always US dollars. An old app that still sends a currency is told so.
+  if ('currency' in b && b.currency !== 'USD') throw bad('FullChair works in US dollars only');
   if ('buffer_min' in b) sets.buffer_min = int(b.buffer_min, { field: 'Breathing space', min: 0, max: 120, required: true });
   if ('slot_step_min' in b) { const v = int(b.slot_step_min, { field: 'Time steps', required: true }); if (![5, 10, 15, 20, 30, 60].includes(v)) throw bad('Time steps must be 5, 10, 15, 20, 30 or 60 minutes'); sets.slot_step_min = v; }
   if ('min_notice_min' in b) sets.min_notice_min = int(b.min_notice_min, { field: 'Notice', min: 0, max: 7 * 1440, required: true });
@@ -406,16 +406,60 @@ function decorate(ctx, a) {
   };
 }
 
+const UPCOMING_DAYS = 14;
+
+/** Bookings and cancellations made by clients (online or by AI) that the barber has not seen yet. */
+async function newBookings(env, worker, today) {
+  const { results } = await env.DB.prepare(`SELECT a.*, c.name AS client_name, c.phone AS client_phone, c.instagram_handle AS client_instagram
+    FROM appointments a JOIN clients c ON c.id = a.client_id
+    WHERE a.worker_id = ? AND a.seen_at IS NULL AND a.source != 'manual' AND a.status IN ('booked', 'cancelled') AND a.date >= ?
+    ORDER BY a.updated_at DESC LIMIT 20`).bind(worker.id, today).all();
+  return withServices(env, results);
+}
+
+/** Changes whenever any booking of this barber is added or changed, so the app knows when to refresh. */
+async function changeStamp(env, workerId) {
+  const r = await env.DB.prepare('SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), 0) AS t FROM appointments WHERE worker_id = ?').bind(workerId).first();
+  return `${r.n}.${r.t}`;
+}
+
+/** A tiny check the app makes every few seconds: has anything changed, and how many new bookings are unseen. */
+export async function pulse(ctx) {
+  const { env, worker } = ctx;
+  const today = localNow(worker.timezone, nowMs(env)).date;
+  const [stamp, unseen] = await Promise.all([
+    changeStamp(env, worker.id),
+    env.DB.prepare(`SELECT COUNT(*) AS n FROM appointments WHERE worker_id = ? AND seen_at IS NULL AND source != 'manual' AND status IN ('booked', 'cancelled') AND date >= ?`).bind(worker.id, today).first(),
+  ]);
+  return json({ stamp, unseen: unseen.n }, 200, { 'cache-control': 'no-store' });
+}
+
+/** The barber has seen these new bookings (or all of them). */
+export async function markSeen(ctx) {
+  const { env, worker, request } = ctx;
+  const b = await readJson(request);
+  const now = nowMs(env);
+  if (b.all === true) {
+    await env.DB.prepare('UPDATE appointments SET seen_at = ? WHERE worker_id = ? AND seen_at IS NULL').bind(now, worker.id).run();
+  } else {
+    const ids = Array.isArray(b.ids) ? b.ids.map(String).slice(0, 50) : [];
+    if (!ids.length) throw bad('Nothing to mark as seen');
+    await env.DB.prepare(`UPDATE appointments SET seen_at = ? WHERE worker_id = ? AND seen_at IS NULL AND id IN (${ids.map(() => '?').join(',')})`).bind(now, worker.id, ...ids).run();
+  }
+  return json({ ok: true });
+}
+
 export async function todayView(ctx) {
   const { env, worker } = ctx;
   const now = nowMs(env);
   const local = localNow(worker.timezone, now);
   const tomorrow = addDays(local.date, 1);
-  const [list, money, owed, nudges] = await Promise.all([
-    listAppointments(env, worker.id, local.date, tomorrow),
+  const [list, money, owed, nudges, fresh] = await Promise.all([
+    listAppointments(env, worker.id, local.date, addDays(local.date, UPCOMING_DAYS)),
     env.DB.prepare('SELECT COALESCE(SUM(amount_cents),0) AS total FROM payments WHERE worker_id = ? AND paid_date = ?').bind(worker.id, local.date).first(),
     owing(env, worker.id),
     rebookNudges(env, worker, ctx.baseUrl),
+    newBookings(env, worker, local.date),
   ]);
   const todays = list.filter((a) => a.date === local.date && a.status !== 'cancelled').map((a) => decorate(ctx, a));
   const tomorrows = list.filter((a) => a.date === tomorrow && a.status === 'booked').map((a) => decorate(ctx, a));
@@ -432,6 +476,12 @@ export async function todayView(ctx) {
       no_shows: todays.filter((a) => a.status === 'no_show').length,
       paid_today_cents: money.total, expected_today_cents: expected, owed_cents: owed.total_cents,
     },
+    // Bookings and cancellations clients made that the barber has not seen yet, on any day, newest first.
+    new_bookings: fresh.map((a) => decorate(ctx, a)),
+    // Everything booked after today, so a booking for next week shows on the first screen too.
+    upcoming: list.filter((a) => a.date > local.date && a.status === 'booked').slice(0, 20).map((a) => decorate(ctx, a)),
+    upcoming_days: UPCOMING_DAYS,
+    stamp: await changeStamp(env, worker.id),
     reminders_to_send: tomorrows.filter((a) => !a.reminder_sent_at).length,
     rebook_count: nudges.length,
   });
@@ -523,13 +573,14 @@ export async function setStatus(ctx) {
       : 'This visit has not started yet, so it cannot be marked a no-show.', 'too_early');
   }
   const reviving = ['cancelled', 'no_show'].includes(a.status);
-  const stamp = status === 'arrived' ? ', arrived_at = ?' : status === 'done' ? ', done_at = ?' : status === 'cancelled' ? ', cancelled_at = ?' : '';
+  // Any change the barber makes also means they have seen the booking.
+  const stamp = ', seen_at = COALESCE(seen_at, ?)' + (status === 'arrived' ? ', arrived_at = ?' : status === 'done' ? ', done_at = ?' : status === 'cancelled' ? ', cancelled_at = ?' : '');
   const sql = reviving
     // Putting a cancelled or no-show booking back must not land on top of someone else.
     ? `UPDATE appointments SET status = ?, updated_at = ?${stamp} WHERE id = ? AND worker_id = ? AND NOT EXISTS (
         SELECT 1 FROM appointments o WHERE o.worker_id = ? AND o.date = ? AND o.id != ? AND o.status IN ('booked','arrived','done') AND o.start_min < ? AND o.end_min > ?)`
     : `UPDATE appointments SET status = ?, updated_at = ?${stamp} WHERE id = ? AND worker_id = ?`;
-  const binds = [status, now, ...(stamp ? [now] : []), a.id, worker.id];
+  const binds = [status, now, now, ...(stamp.includes('_at = ?') ? [now] : []), a.id, worker.id];
   if (reviving) binds.push(worker.id, a.date, a.id, a.end_min + worker.buffer_min, a.start_min - worker.buffer_min);
   const r = await env.DB.prepare(sql).bind(...binds).run();
   if (!r.meta.changes) throw new HttpError(409, 'Another client is booked in that time now, so this booking cannot be put back.', 'slot_taken');

@@ -385,3 +385,9 @@ details.advanced summary { cursor: pointer; font-weight: 700; }
 }
 .price-card .price span { font-size: 18px; font-weight: 600; color: var(--muted); letter-spacing: 0; }
 .site section[id] { scroll-margin-top: 70px; }
+
+/* New bookings from clients, at the top of Today */
+.new-bookings h3 { margin: 0; }
+.nb-row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 10px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); color: inherit; font: inherit; cursor: pointer; }
+.nb-row .who { font-weight: 650; }
+.nb-row + .nb-row { margin-top: 8px; }
