@@ -237,3 +237,23 @@ details.more summary::-webkit-details-marker { display: none; }
   .stat .v { font-size: 22px; }
   .kv { grid-template-columns: 98px 1fr; }
 }
+
+/* Country search box on sign-up: type and pick (typing "J" shows Jamaica). */
+.f.combo { position: relative; margin-bottom: 12px; }
+.f.combo label > span { display: block; font-size: 13px; font-weight: 650; color: var(--soft); margin-bottom: 5px; }
+.combo-list { position: absolute; z-index: 20; left: 0; right: 0; top: 100%; margin: 4px 0 0; padding: 4px; list-style: none; background: var(--card2); border: 1px solid var(--line); border-radius: 11px; max-height: 280px; overflow-y: auto; box-shadow: 0 12px 30px rgba(0, 0, 0, .45); }
+.combo-list li { padding: 12px; border-radius: 8px; cursor: pointer; font-size: 16px; }
+.combo-list li.on, .combo-list li:hover { background: var(--line); }
+.combo-list li[aria-selected="true"] { color: var(--accent); font-weight: 650; }
+.combo-list li.none { color: var(--soft); cursor: default; }
+#s-taken { margin: 4px 0 12px; }
+
+/* First load of the app page: if the app has not started after 10 seconds (the app file itself did not download),
+   the "Loading" text gives way to a Try again link. Pure CSS, so it works even when no script has arrived. */
+.boot { display: grid; }
+.boot > * { grid-area: 1 / 1; }
+.boot .spin { animation: boot-out 0s linear 10s forwards; }
+.boot .boot-slow { text-align: center; padding: 40px 20px; opacity: 0; pointer-events: none; animation: boot-in 0s linear 10s forwards; }
+.boot .boot-slow h2 { margin: 8px 0; }
+@keyframes boot-out { to { opacity: 0; } }
+@keyframes boot-in { to { opacity: 1; pointer-events: auto; } }

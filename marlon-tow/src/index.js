@@ -166,6 +166,10 @@ async function page(request, env, url, file) {
   const res = await env.ASSETS.fetch(new Request(new URL(file, url.origin), { method: 'GET' }));
   if (!res.ok) return res;
   let html = await res.text();
+  // Deployed: each page loads its one bundled, minified script instead of the script and its imports.
+  for (const [src, bundled] of Object.entries(env.ASSETS.bundles || {})) {
+    html = html.replace(`<script type="module" src="${src}"></script>`, `<script type="module" src="${bundled}"></script>`);
+  }
   html = html.replaceAll('__APP_NAME__', APP_NAME).replaceAll('__COMPANY__', COMPANY)
     .replaceAll('__YEAR__', String(new Date(nowMs(env)).getUTCFullYear()));
   const privatePage = /^\/(owner|pound|join|v)\b/.test(url.pathname);

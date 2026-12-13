@@ -6,46 +6,100 @@ import { computeBill, vehicleName, jobNo, JOB_TYPES } from './shared/core.js';
 
 const DB_NAME = 'marlon-tow';
 const STORES = ['outbox', 'jobs', 'photos', 'kv', 'failed'];
+const KEYS = { outbox: 'op_id', jobs: 'id', photos: 'id', kv: 'k', failed: 'op_id' };
+export const DB_OPEN_TIMEOUT_MS = 3000;
 let dbPromise;
 
-function openDb() {
-  if (!dbPromise) {
-    dbPromise = new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, 1);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        db.createObjectStore('outbox', { keyPath: 'op_id' });
-        db.createObjectStore('jobs', { keyPath: 'id' });
-        db.createObjectStore('photos', { keyPath: 'id' });
-        db.createObjectStore('kv', { keyPath: 'k' });
-        db.createObjectStore('failed', { keyPath: 'op_id' });
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-  }
-  return dbPromise;
+/**
+ * Storage on this page only, used when the phone's database cannot be opened (iPhone Safari private mode, a storage
+ * bug, or another tab holding an old version open): the app still opens and works; changes stay until the page closes.
+ */
+function memoryBackend() {
+  const maps = Object.fromEntries(STORES.map((s) => [s, new Map()]));
+  const copy = (v) => (v === undefined ? v : (typeof structuredClone === 'function' ? structuredClone(v) : JSON.parse(JSON.stringify(v))));
+  return {
+    persistent: false,
+    get: async (store, key) => copy(maps[store].get(key)),
+    all: async (store) => [...maps[store].values()].map(copy),
+    put: async (store, value) => { maps[store].set(value[KEYS[store]], value); },
+    del: async (store, key) => { maps[store].delete(key); },
+    clear: async (store) => { maps[store].clear(); },
+  };
 }
 
-function tx(store, mode, fn) {
-  return openDb().then((db) => new Promise((resolve, reject) => {
-    const t = db.transaction(store, mode);
+function idbBackend(idb) {
+  const tx = (store, mode, fn) => new Promise((resolve, reject) => {
+    const t = idb.transaction(store, mode);
     const s = t.objectStore(store);
     let out;
     Promise.resolve(fn(s)).then((v) => { out = v; });
     t.oncomplete = () => resolve(out);
     t.onerror = () => reject(t.error);
     t.onabort = () => reject(t.error);
-  }));
+  });
+  const req2p = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  return {
+    persistent: true,
+    get: (store, key) => tx(store, 'readonly', (s) => req2p(s.get(key))),
+    all: (store) => tx(store, 'readonly', (s) => req2p(s.getAll())),
+    put: (store, value) => tx(store, 'readwrite', (s) => { s.put(value); }),
+    del: (store, key) => tx(store, 'readwrite', (s) => { s.delete(key); }),
+    clear: (store) => tx(store, 'readwrite', (s) => { s.clear(); }),
+  };
 }
-const req2p = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+
+/** Opens the phone's database, or falls back to memory if it fails, is blocked, or takes more than 3 seconds. */
+function openDb() {
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve) => {
+      let done = false;
+      const finish = (backend, why) => {
+        if (done) return false;
+        done = true;
+        clearTimeout(timer);
+        if (!backend.persistent) console.warn('Marlon Tow: saving on this page only:', why);
+        resolve(backend);
+        return true;
+      };
+      const timer = setTimeout(() => finish(memoryBackend(), 'the phone database did not open in time'), DB_OPEN_TIMEOUT_MS);
+      let req;
+      try {
+        if (typeof indexedDB === 'undefined' || !indexedDB) { finish(memoryBackend(), 'no phone database'); return; }
+        req = indexedDB.open(DB_NAME, 1);
+      } catch (e) { finish(memoryBackend(), e?.message || 'the phone database failed'); return; }
+      req.onupgradeneeded = () => {
+        const idb = req.result;
+        for (const s of STORES) if (!idb.objectStoreNames.contains(s)) idb.createObjectStore(s, { keyPath: KEYS[s] });
+      };
+      req.onsuccess = () => {
+        const idb = req.result;
+        // Opened too late: memory is already in use for this page, so let this copy go.
+        if (!finish(idbBackend(idb), '')) { try { idb.close(); } catch { /* fine */ } return; }
+        idb.onversionchange = () => { try { idb.close(); } catch { /* fine */ } };
+      };
+      req.onerror = () => finish(memoryBackend(), req.error?.message || 'the phone database failed');
+      req.onblocked = () => finish(memoryBackend(), 'the phone database is held open by another tab');
+    });
+  }
+  return dbPromise;
+}
+
+/** Whether changes are kept on the phone (false in private mode: kept only while this page is open). */
+export async function storageIsPersistent() {
+  return (await openDb()).persistent;
+}
+
+const via = (fn) => async (...args) => {
+  const b = await openDb();
+  return fn(b, ...args);
+};
 
 export const db = {
-  get: (store, key) => tx(store, 'readonly', (s) => req2p(s.get(key))),
-  all: (store) => tx(store, 'readonly', (s) => req2p(s.getAll())),
-  put: (store, value) => tx(store, 'readwrite', (s) => { s.put(value); }),
-  del: (store, key) => tx(store, 'readwrite', (s) => { s.delete(key); }),
-  clear: async () => { for (const s of STORES) await tx(s, 'readwrite', (st) => { st.clear(); }); },
+  get: via((b, store, key) => b.get(store, key)),
+  all: via((b, store) => b.all(store)),
+  put: via((b, store, value) => b.put(store, value)),
+  del: via((b, store, key) => b.del(store, key)),
+  clear: via(async (b) => { for (const s of STORES) await b.clear(s); }),
 };
 
 let seq = 0;
@@ -183,7 +237,7 @@ export class Offline {
         if (!ops.length) break;
         let res;
         try {
-          res = await api('POST', '/api/sync', { ops: ops.map((o) => ({ op_id: o.op_id, kind: o.kind, data: o.data })) });
+          res = await api('POST', '/api/sync', { ops: ops.map((o) => ({ op_id: o.op_id, kind: o.kind, data: o.data })) }, { timeoutMs: 25000 }); // each change has its own id, so a resend after a timeout is never done twice
         } catch (e) {
           this.lastError = e.status === 0 ? null : e.message;
           if (e.status === 401) this.onAuth?.();

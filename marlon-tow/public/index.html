@@ -34,7 +34,11 @@
     <form id="signup" novalidate>
       <label class="f"><span>Company name</span><input name="company_name" autocomplete="organization" required></label>
       <label class="f"><span>Your name</span><input name="name" autocomplete="name" required></label>
-      <label class="f"><span>Country</span><select name="country" id="country"><option value="US">United States</option></select></label>
+      <div class="f combo"><label for="country-q"><span>Country</span></label>
+        <input id="country-q" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="country-list" autocomplete="off" autocapitalize="words" spellcheck="false" placeholder="Type your country" value="United States">
+        <ul id="country-list" class="combo-list hidden" role="listbox" aria-label="Countries"></ul>
+        <input type="hidden" name="country" id="country" value="US">
+      </div>
       <div class="two">
         <label class="f"><span>Currency</span><select name="currency" id="currency"><option>USD</option></select></label>
         <label class="f"><span>Distance</span><select name="unit" id="unit"><option value="mi">Miles</option><option value="km">Kilometres</option></select></label>
@@ -43,6 +47,7 @@
       <label class="f"><span>Email</span><input name="email" type="email" autocomplete="email" required></label>
       <label class="f"><span>Password (8 or more characters)</span><input name="password" type="password" autocomplete="new-password" required minlength="8"></label>
       <p class="err" id="s-err"></p>
+      <div class="hidden" id="s-taken"><button class="btn block" type="button" id="s-login">Log in</button></div>
       <button class="btn primary block" type="submit">Start my free trial</button>
     </form>
     <form id="login" class="hidden" novalidate>

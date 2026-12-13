@@ -87,6 +87,10 @@ export class Phone {
     const phone = this;
     w.fetch = async (input, init = {}) => {
       if (phone.offline) { await tick(1); throw new w.TypeError('Failed to fetch'); }
+      // Very weak signal: the request never answers (until the page gives up and aborts it).
+      if (phone.hang) {
+        return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new w.DOMException('The operation was aborted.', 'AbortError'))));
+      }
       phone.inflight++;
       try {
         const url = new URL(typeof input === 'string' ? input : input.url, w.location.href);

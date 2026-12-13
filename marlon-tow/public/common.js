@@ -8,23 +8,39 @@ export class ApiError extends Error {
   constructor(status, message, code) { super(message); this.status = status; this.code = code; }
 }
 
-/** Call the server. Throws ApiError with the server's plain-words message, or status 0 when offline. */
-export async function api(method, path, body) {
-  let res;
+export const API_TIMEOUT_MS = 8000;
+
+/**
+ * Call the server. Throws ApiError with the server's plain-words message, or status 0 when offline or when the
+ * answer does not come within 8 seconds (weak signal), so no screen ever waits for ever.
+ */
+export async function api(method, path, body, { timeoutMs = API_TIMEOUT_MS } = {}) {
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ctl?.abort(); }, timeoutMs);
+  const late = () => new ApiError(0, 'Weak signal. Try again.', 'timeout');
   try {
-    res = await fetch(path, {
-      method,
-      headers: body !== undefined ? { 'content-type': 'application/json' } : {},
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      credentials: 'same-origin',
-    });
-  } catch {
-    throw new ApiError(0, 'No connection. Check your signal and try again.', 'offline');
+    let res;
+    try {
+      res = await fetch(path, {
+        method,
+        headers: body !== undefined ? { 'content-type': 'application/json' } : {},
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        credentials: 'same-origin',
+        signal: ctl?.signal,
+      });
+    } catch {
+      if (timedOut) throw late();
+      throw new ApiError(0, 'No connection. Check your signal and try again.', 'offline');
+    }
+    const type = res.headers.get('content-type') || '';
+    const data = type.includes('json') ? await res.json().catch(() => ({})) : {};
+    if (timedOut) throw late();
+    if (!res.ok) throw new ApiError(res.status, data.error || `Something went wrong (${res.status})`, data.code);
+    return data;
+  } finally {
+    clearTimeout(timer);
   }
-  const type = res.headers.get('content-type') || '';
-  const data = type.includes('json') ? await res.json().catch(() => ({})) : {};
-  if (!res.ok) throw new ApiError(res.status, data.error || `Something went wrong (${res.status})`, data.code);
-  return data;
 }
 
 export const $ = (sel, root = document) => root.querySelector(sel);

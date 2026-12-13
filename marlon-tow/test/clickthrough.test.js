@@ -13,7 +13,7 @@ const phones = [];
 const phone = (name) => { const p = new Phone(env, name); phones.push(p); return p; };
 const log = [];
 const shot = (p, label) => log.push(`--- ${p.name}: ${label} (${p.w.location.pathname}${p.w.location.hash})\n${p.text()}\n`);
-const noErrors = (p) => assert.deepEqual(p.errors, [], `${p.name} had page errors`);
+const noErrors = (p) => assert.deepEqual(p.errors, [], `${p.name} had page errors: ${JSON.stringify(p.errors).slice(0, 600)}`);
 const S = {}; // what later steps need: links, ids
 
 after(() => {
@@ -35,15 +35,36 @@ test('Front page: country picker (US first, local currency) and sign-up', async 
   await boss.tap('#cta');
   assert.ok(!boss.$('#auth').classList.contains('hidden'));
   assert.equal(boss.$('#country').value, 'US');
+  assert.equal(boss.$('#country-q').value, 'United States');
   assert.equal(boss.$('#currency').value, 'USD');
   assert.equal(boss.$('#unit').value, 'mi');
-  assert.ok(boss.$$('#country option').length > 150, 'every country is in the list');
-  await boss.fill('#country', 'JM');
+  assert.equal(boss.$$('#country option').length, 0, 'no long country dropdown');
+  // Type-to-search: typing "J" shows Jamaica straight away.
+  await boss.fill('#country-q', 'J');
+  const jNames = boss.$$('#country-list li').map((li) => li.textContent);
+  assert.ok(jNames.includes('Jamaica'), `typing J shows Jamaica: ${jNames.join(', ')}`);
+  const firstOther = jNames.findIndex((n) => !/^J/.test(n));
+  assert.ok(firstOther === -1 || jNames.slice(firstOther).every((n) => !/^J/.test(n)), `names starting with J come first: ${jNames.join(', ')}`);
+  assert.ok(jNames.indexOf('Jamaica') < 4);
+  assert.ok(!boss.$('#country-list').classList.contains('hidden'));
+  await boss.tap('#country-list li[data-code="JM"]');
+  assert.equal(boss.$('#country').value, 'JM');
+  assert.equal(boss.$('#country-q').value, 'Jamaica');
   assert.equal(boss.$('#currency').value, 'JMD');
   assert.equal(boss.$('#unit').value, 'km');
-  await boss.fill('#country', 'GB');
+  assert.ok(boss.$('#country-list').classList.contains('hidden'), 'the list closes after picking');
+  // Part of a name anywhere, and common short names, work too.
+  await boss.fill('#country-q', 'kingdom');
+  assert.ok(boss.$$('#country-list li').some((li) => li.textContent === 'United Kingdom'));
+  await boss.fill('#country-q', 'uk');
+  await boss.tap('#country-list li[data-code="GB"]');
   assert.equal(boss.$('#currency').value, 'GBP');
-  await boss.fill('#country', 'US');
+  await boss.fill('#country-q', 'zzzz');
+  assert.match(boss.text('#country-list'), /No country matches/);
+  await boss.fill('#country-q', 'united st');
+  await boss.tap('#country-list li[data-code="US"]');
+  assert.equal(boss.$('#country').value, 'US');
+  assert.equal(boss.$('#currency').value, 'USD');
   // Missing fields are caught on the phone.
   await boss.submit('#signup');
   assert.match(boss.text('#s-err'), /company name/);
@@ -60,6 +81,24 @@ test('Front page: country picker (US first, local currency) and sign-up', async 
   assert.equal(boss.text('#s-err'), '');
   assert.deepEqual(boss.navs, ['/app#/settings/prices']);
   noErrors(boss);
+});
+
+test('Front page: signing up with an email that already has an account offers Log in instead', async () => {
+  await stranger.open('/#signup');
+  const f = stranger.$('#signup');
+  await stranger.fill(f.elements.company_name, 'Copy Cat Towing');
+  await stranger.fill(f.elements.name, 'Cat');
+  await stranger.fill(f.elements.email, 'marla@example.com');
+  await stranger.fill(f.elements.password, 'another-pass-99');
+  await stranger.submit(f);
+  assert.equal(stranger.text('#s-err'), 'This email already has an account. Log in instead');
+  assert.ok(!stranger.$('#s-taken').classList.contains('hidden'));
+  await stranger.tap('#s-login');
+  assert.ok(stranger.$('#signup').classList.contains('hidden'));
+  assert.ok(!stranger.$('#login').classList.contains('hidden'));
+  assert.equal(stranger.$('#login').elements.email.value, 'marla@example.com');
+  assert.deepEqual(stranger.navs, []);
+  noErrors(stranger);
 });
 
 test('Boss: first screen is prices; set them and save', async () => {

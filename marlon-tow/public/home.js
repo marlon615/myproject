@@ -1,5 +1,6 @@
-// The front page: what Marlon Tow does, sign up (country picker, US first) and log in.
+// The front page: what Marlon Tow does, sign up (country search box, US first) and log in.
 import { api, $, toast, registerSw } from './common.js';
+import { countriesForPicker, CURRENCIES, DEFAULT_COUNTRY } from './shared/countries.js';
 
 const params = new URLSearchParams(location.search);
 const next = (() => { const n = params.get('next') || '/app'; return n.startsWith('/app') ? n : '/app'; })();
@@ -13,22 +14,86 @@ function show(tab) {
   setTimeout(() => $(`#${tab} input`)?.focus(), 250);
 }
 
-let countries = [];
-async function loadCountries() {
-  try {
-    const d = await api('GET', '/api/countries');
-    countries = d.countries;
-    $('#country').innerHTML = d.countries.map((c) => `<option value="${c.code}">${c.name}</option>`).join('');
-    $('#country').value = d.default;
-    $('#currency').innerHTML = d.currencies.map((c) => `<option>${c}</option>`).join('');
-    pickCountry();
-  } catch { /* the US default stays */ }
+// ---------- country: a type-to-search box (typing "J" shows Jamaica) ----------
+const countries = countriesForPicker();
+const fold = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+const ALIASES = { uk: 'GB', 'great britain': 'GB', england: 'GB', usa: 'US', america: 'US', 'united states of america': 'US', uae: 'AE' };
+let picked = countries.find((c) => c.code === DEFAULT_COUNTRY) || countries[0];
+let active = -1;
+let shown = [];
+
+/** Countries matching what was typed: names starting with it first, then a word starting with it, then anywhere. */
+export function matchCountries(q, list = countries, limit = 8) {
+  const f = fold(q);
+  if (!f) return list.slice(0, limit);
+  const alias = ALIASES[f];
+  const scored = [];
+  for (const c of list) {
+    const n = fold(c.name);
+    let score = -1;
+    if (alias === c.code || f === c.code.toLowerCase()) score = 0;
+    else if (n.startsWith(f)) score = 1;
+    else if (n.split(/[\s,()-]+/).some((w) => w.startsWith(f))) score = 2;
+    else if (n.includes(f)) score = 3;
+    if (score >= 0) scored.push([score, c]);
+  }
+  return scored.sort((x, y) => x[0] - y[0] || x[1].name.localeCompare(y[1].name)).slice(0, limit).map((x) => x[1]);
 }
-function pickCountry() {
-  const c = countries.find((x) => x.code === $('#country').value);
+
+function drawList(open) {
+  const list = $('#country-list');
+  const q = $('#country-q');
+  if (!open) { list.classList.add('hidden'); q.setAttribute('aria-expanded', 'false'); q.removeAttribute('aria-activedescendant'); return; }
+  shown = matchCountries(q.value === picked.name ? '' : q.value);
+  list.innerHTML = shown.length
+    ? shown.map((c, i) => `<li role="option" id="cty-${c.code}" data-code="${c.code}" class="${i === active ? 'on' : ''}" aria-selected="${c.code === picked.code}">${c.name}</li>`).join('')
+    : '<li class="none" role="option" aria-disabled="true">No country matches</li>';
+  list.classList.remove('hidden');
+  q.setAttribute('aria-expanded', 'true');
+  if (shown[active]) q.setAttribute('aria-activedescendant', `cty-${shown[active].code}`);
+}
+
+function choose(c) {
   if (!c) return;
+  picked = c;
+  $('#country').value = c.code;
+  $('#country-q').value = c.name;
   $('#currency').value = c.currency;
   $('#unit').value = c.unit;
+  active = -1;
+  drawList(false);
+}
+
+function setupCountry() {
+  $('#currency').innerHTML = CURRENCIES.map((c) => `<option>${c}</option>`).join('');
+  const q = $('#country-q');
+  choose(picked);
+  q.addEventListener('focus', () => { q.select(); active = -1; drawList(true); });
+  q.addEventListener('input', () => { active = 0; drawList(true); });
+  q.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if ($('#country-list').classList.contains('hidden')) drawList(true);
+      active = Math.max(0, Math.min(shown.length - 1, active + (e.key === 'ArrowDown' ? 1 : -1)));
+      drawList(true);
+    } else if (e.key === 'Enter' && !$('#country-list').classList.contains('hidden')) {
+      e.preventDefault();
+      choose(shown[Math.max(0, active)]);
+    } else if (e.key === 'Escape') { q.value = picked.name; drawList(false); }
+  });
+  // Leaving the box: an exact name (or the only match) is picked; anything else goes back to the last country picked.
+  q.addEventListener('blur', () => setTimeout(() => {
+    if ($('#country-list').classList.contains('hidden')) return;
+    const typed = fold(q.value);
+    const m = matchCountries(q.value);
+    choose(countries.find((c) => fold(c.name) === typed) || (m.length === 1 ? m[0] : picked));
+  }, 150));
+  const list = $('#country-list');
+  list.addEventListener('mousedown', (e) => e.preventDefault()); // keep the box focused while tapping a country
+  list.addEventListener('click', (e) => {
+    const li = e.target.closest('li[data-code]');
+    if (li) choose(countries.find((c) => c.code === li.dataset.code));
+  });
 }
 
 async function signup(e) {
@@ -36,6 +101,7 @@ async function signup(e) {
   const f = e.target;
   const err = $('#s-err');
   err.textContent = '';
+  $('#s-taken').classList.add('hidden');
   const v = (n) => f.elements[n].value.trim();
   if (!v('company_name') || !v('name')) { err.textContent = 'Fill in your company name and your name.'; return; }
   if (!v('email').includes('@')) { err.textContent = 'Enter your email.'; return; }
@@ -50,7 +116,15 @@ async function signup(e) {
     });
     location.href = '/app#/settings/prices';
   } catch (ex) {
-    err.textContent = ex.message;
+    if (ex.code === 'email_taken' || ex.status === 409) {
+      err.textContent = 'This email already has an account. Log in instead';
+      $('#s-taken').classList.remove('hidden');
+      $('#s-login').onclick = () => {
+        show('login');
+        $('#login').elements.email.value = v('email');
+        setTimeout(() => $('#login').elements.password.focus(), 260);
+      };
+    } else err.textContent = ex.message;
     btn.disabled = false;
   }
 }
@@ -75,11 +149,10 @@ async function start() {
   registerSw();
   $('#signup').onsubmit = signup;
   $('#login').onsubmit = login;
-  $('#country').onchange = pickCountry;
+  setupCountry();
   for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => show(b.dataset.tab);
   $('#cta').onclick = (e) => { e.preventDefault(); show('signup'); };
   $('#top-login').onclick = (e) => { e.preventDefault(); show('login'); };
-  loadCountries();
   if (params.get('login') || location.hash === '#login') show('login');
   else if (location.hash === '#signup') show('signup');
   // Already signed in on this phone? Offer the app.

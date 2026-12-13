@@ -4,7 +4,7 @@
  * not_found_handling "none": an exact path or a 404.
  */
 import app from './index.js';
-import { FILES } from './assets.generated.js';
+import { FILES, BUNDLES } from './assets.generated.js';
 
 const bytes = (b64) => {
   const s = atob(b64);
@@ -26,10 +26,12 @@ export const ASSETS = {
     try { path = decodeURIComponent(new URL(req.url).pathname); } catch { path = ''; }
     const f = Object.prototype.hasOwnProperty.call(FILES, path) ? FILES[path] : null;
     if (!f) return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
-    const headers = { 'content-type': f.type, etag: f.etag, 'cache-control': 'public, max-age=0, must-revalidate' };
+    // Bundles have their content hash in the name, so the phone can keep them for good.
+    const headers = { 'content-type': f.type, etag: f.etag, 'cache-control': f.immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=0, must-revalidate' };
     if (req.headers.get('if-none-match') === f.etag) return new Response(null, { status: 304, headers });
     return new Response(req.method === 'HEAD' ? null : body(path, f), { headers });
   },
+  bundles: BUNDLES,
 };
 const withAssets = (env) => Object.create(env, { ASSETS: { value: ASSETS } });
 
