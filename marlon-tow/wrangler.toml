@@ -1,0 +1,45 @@
+# Marlon Tow (M. D. Williams Enterprise) on Cloudflare Workers + D1 + R2.
+# Live at https://marlon-tow.marlon615.workers.dev (own worker and database).
+name = "marlon-tow"
+main = "src/packed.js"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+preview_urls = false
+
+# Web files are packed into the Worker (npm run pack), like FullChair, so there is no [assets] block.
+
+[[d1_databases]]
+binding = "DB"
+database_name = "marlon_tow_db"
+# Created with `npx wrangler d1 create marlon_tow_db`.
+database_id = "fb66ad49-4c3a-4919-9571-4178915048f1"
+migrations_dir = "migrations"
+
+# Damage photos are kept in the database while R2 is off on the account. To use R2 later, enable it in the
+# Cloudflare dashboard, create the bucket and add:
+# [[r2_buckets]]
+# binding = "PHOTOS"
+# bucket_name = "marlon-tow-photos"
+
+[triggers]
+# Once a day at 08:00 UTC: tidy expired sign-ins and old counters.
+crons = ["0 8 * * *"]
+
+[observability]
+enabled = true
+
+[vars]
+# The live address.
+APP_URL = "https://marlon-tow.marlon615.workers.dev"
+TRIAL_DAYS = "14"
+GRACE_DAYS = "3"
+OWNER_TIMEZONE = "America/Jamaica"
+# Your PayPal payment link (paypal.me or a PayPal button link). Empty = companies are told to message you.
+PAYPAL_LINK = ""
+# Optional: your WhatsApp number with country code (digits only) and support email, shown on the plan page.
+SUPPORT_WHATSAPP = ""
+SUPPORT_EMAIL = ""
+
+# Secret, set with `npx wrangler secret put OWNER_KEY` (16+ characters). Never put it in this file.
+#   OWNER_KEY  - your private key for the owner dashboard at /owner

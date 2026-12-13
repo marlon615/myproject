@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0E1116">
+<title>__APP_NAME__: tow jobs, bills and pound checks on your phone</title>
+<meta name="description" content="For tow truck and wrecker companies anywhere in the world. Police impounds and crash recovery, automatic bills, receipts with QR codes the pound can check, yard storage that adds up by itself, and a driver app that works with no signal.">
+<link rel="manifest" href="/manifest.webmanifest?app=app">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="/ui.css">
+<script type="module" src="/home.js"></script>
+</head>
+<body class="no-nav">
+<header class="top"><div class="in"><span class="brand"><span class="dot">T</span>__APP_NAME__</span><span style="flex:1"></span><a class="btn small" href="#login" id="top-login">Log in</a></div></header>
+<main class="wrap">
+  <section class="hero" id="hero">
+    <h1>Every tow, billed and <em>paid</em>, from your phone.</h1>
+    <p>For tow truck and wrecker companies. Police impounds and crash recovery, automatic bills, receipts the pound can check with a QR code, and a driver app that works with no signal.</p>
+    <a class="btn primary block" href="#signup" id="cta">Start free for 14 days</a>
+    <p class="soft center mt">No card needed. Any country, your own currency.</p>
+  </section>
+  <section class="feats" id="feats">
+    <div class="feat"><span class="ic">🚓</span><div><b>Police impound or crash recovery</b><br><small>Pick the job type and fill only what you have. Plate, pickup and job type are all that's needed.</small></div></div>
+    <div class="feat"><span class="ic">🧾</span><div><b>Bills by themselves</b><br><small>Distance, winching, no key, after hours and storage days, at your prices.</small></div></div>
+    <div class="feat"><span class="ic">🔳</span><div><b>Receipts with a QR code</b><br><small>The owner pays you first. The pound scans the receipt, sees it's paid, and releases the car.</small></div></div>
+    <div class="feat"><span class="ic">⌂</span><div><b>Yard list that counts</b><br><small>Every vehicle held, days held and storage adding up. Release and pay in one tap, receipt by PDF or WhatsApp.</small></div></div>
+    <div class="feat"><span class="ic">📶</span><div><b>Works with no signal</b><br><small>Drivers keep working. Everything sends when the phone is back online.</small></div></div>
+  </section>
+
+  <section class="card hidden" id="auth">
+    <div class="tabs"><button type="button" data-tab="signup">Start free</button><button type="button" data-tab="login">Log in</button></div>
+    <form id="signup" novalidate>
+      <label class="f"><span>Company name</span><input name="company_name" autocomplete="organization" required></label>
+      <label class="f"><span>Your name</span><input name="name" autocomplete="name" required></label>
+      <label class="f"><span>Country</span><select name="country" id="country"><option value="US">United States</option></select></label>
+      <div class="two">
+        <label class="f"><span>Currency</span><select name="currency" id="currency"><option>USD</option></select></label>
+        <label class="f"><span>Distance</span><select name="unit" id="unit"><option value="mi">Miles</option><option value="km">Kilometres</option></select></label>
+      </div>
+      <label class="f"><span>Phone</span><input name="phone" type="tel" autocomplete="tel"></label>
+      <label class="f"><span>Email</span><input name="email" type="email" autocomplete="email" required></label>
+      <label class="f"><span>Password (8 or more characters)</span><input name="password" type="password" autocomplete="new-password" required minlength="8"></label>
+      <p class="err" id="s-err"></p>
+      <button class="btn primary block" type="submit">Start my free trial</button>
+    </form>
+    <form id="login" class="hidden" novalidate>
+      <label class="f"><span>Email</span><input name="email" type="email" autocomplete="email" required></label>
+      <label class="f"><span>Password</span><input name="password" type="password" autocomplete="current-password" required></label>
+      <p class="err" id="l-err"></p>
+      <button class="btn primary block" type="submit">Log in</button>
+      <p class="soft mt">Drivers: open the sign-in link your boss sent you. Forgot your password? Message Marlon Tow and we'll reset it.</p>
+    </form>
+  </section>
+  <p class="foot">__APP_NAME__ by __COMPANY__ · © __YEAR__</p>
+</main>
+</body>
+</html>
