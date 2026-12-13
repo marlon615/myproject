@@ -716,7 +716,7 @@ function editClientSheet(c) {
 // ---------- MONEY ----------
 async function moneyView() {
   const d = await api('GET', '/api/money');
-  top('Money', { sub: 'Cash, transfer and card, paid straight to you' });
+  top('Money', { sub: 'Every payment, straight to you' });
   const max = Math.max(1, ...d.week.days.map((x) => x.total_cents));
   mount($view, h('div.stack',
     h('div.card.gold.stack-sm', h('div.card-title', 'Made today'), h('div.bigmoney', m(d.today.total_cents)), h('p.small.muted', `${d.today.count} payment${d.today.count === 1 ? '' : 's'}`)),

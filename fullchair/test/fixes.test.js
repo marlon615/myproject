@@ -137,12 +137,12 @@ test('AI booking replies are "Coming soon" until the keys are set, and cannot be
   assert.match(home.data, /Coming soon/);
 });
 
-test('front page shows US$25 a month, a demo video spot, and Terms and Privacy pages', async () => {
+test('front page shows US$25 a month, the built-in demo video, and Terms and Privacy pages', async () => {
   const env = makeEnv();
   const home = (await call(env, 'GET', '/')).data;
   assert.match(home, /US\$25/);
   assert.match(home, /a month/);
-  assert.match(home, /Demo video coming soon/);
+  assert.match(home, /<video src="\/media\/fullchair-demo\.mp4" poster="\/media\/fullchair-demo-poster\.jpg"[^>]*playsinline/);
   assert.match(home, /href="\/terms"/);
   assert.match(home, /href="\/privacy"/);
   assert.doesNotMatch(home, /__[A-Z_]+__/);

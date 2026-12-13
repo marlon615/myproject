@@ -13,7 +13,7 @@ import * as O from './api/owner.js';
 import * as C from './api/connect.js';
 import * as H from './api/webhooks.js';
 import { billingWebhook } from './lib/checkout.js';
-import { aiFeatureHtml, demoVideoHtml, planPriceText } from './lib/landing.js';
+import { aiFeatureHtml, demoVideoHtml, onTheWayHtml, planPriceText } from './lib/landing.js';
 
 const api = new Router();
 /** The route table, exported so tests can check that every call the pages make has a route. */
@@ -180,6 +180,7 @@ async function page(request, env, url, file) {
   if (html.includes('__PLAN_PRICE__')) html = html.replaceAll('__PLAN_PRICE__', escapeHtml(await planPriceText(env)));
   if (html.includes('__DEMO_VIDEO__')) html = html.replaceAll('__DEMO_VIDEO__', demoVideoHtml(env.DEMO_VIDEO_URL));
   if (html.includes('__AI_FEATURE__')) html = html.replaceAll('__AI_FEATURE__', aiFeatureHtml(env));
+  if (html.includes('__ON_THE_WAY__')) html = html.replaceAll('__ON_THE_WAY__', onTheWayHtml(env));
   html = html.replaceAll('__APP_NAME__', APP_NAME).replaceAll('__COMPANY__', COMPANY)
     .replaceAll('__PAGE_TITLE__', escapeHtml(title)).replaceAll('__PAGE_DESC__', escapeHtml(desc))
     .replaceAll('__YEAR__', String(new Date(nowMs(env)).getUTCFullYear()));

@@ -3,8 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>__APP_NAME__: bookings, clients and money for barbers and stylists</title>
-<meta name="description" content="__APP_NAME__ is the booking app for barbers and stylists. Your own booking link, a Today screen, money tracking, receipts and reminders. __PLAN_PRICE__ a month after a 14-day free trial.">
+<title>__APP_NAME__: the booking app for barbers and stylists</title>
+<meta name="description" content="__APP_NAME__ is the booking app for barbers, stylists and anyone who works by appointment. Your own booking link and QR code, a Today screen, walk-ins, clients, money, receipts, reminders and rebooking. __PLAN_PRICE__ a month after a 14-day free trial.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="__APP_NAME__: keep your chair full">
+<meta property="og:description" content="Clients book themselves from your link. You see who is next, mark them paid and send the receipt in one tap. __PLAN_PRICE__ a month, first 14 days free.">
+<meta property="og:site_name" content="__APP_NAME__">
 <meta name="theme-color" content="#0B0B0D">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icons/icon-192.png">
@@ -16,44 +20,257 @@
 <script type="module" src="/home.js"></script>
 </head>
 <body>
-<div class="landing">
-  <header>
-    <div class="logo brand">Full<b>Chair</b></div>
+<div class="landing site">
+  <header class="site-head">
+    <a class="logo brand" href="/" aria-label="__APP_NAME__ home">Full<b>Chair</b></a>
+    <nav class="site-nav" aria-label="Sections">
+      <a href="#features">Features</a>
+      <a href="#how">How it works</a>
+      <a href="#pricing">Pricing</a>
+      <a href="#faq">FAQ</a>
+    </nav>
     <a class="btn sm" href="#login" data-auth="login">Log in</a>
   </header>
-  <section class="hero-l">
-    <h1>Keep your chair <em>full.</em><br>Your whole day in one app.</h1>
-    <p>__APP_NAME__ is the booking app for barbers and stylists. Clients book themselves, you see who's next, and you always know who paid.</p>
-    <div class="btns" style="max-width:420px;margin-top:24px">
-      <a class="btn primary" href="#signup" data-auth="signup">Start free for 14 days</a>
-      <a class="btn" href="#login" data-auth="login">Log in</a>
+
+  <section class="hero-l hero-site">
+    <div class="hero-copy">
+      <p class="eyebrow">For barbers, stylists and anyone who works by appointment</p>
+      <h1>Keep your chair <em>full.</em><br>Your whole day in one app.</h1>
+      <p>__APP_NAME__ gives you your own booking link, so clients book themselves into your real free times. You see who is in the chair and who is next, mark visits paid, send receipts and bring your regulars back, all from your phone.</p>
+      <div class="btns hero-btns">
+        <a class="btn primary" href="#signup" data-auth="signup">Start free for 14 days</a>
+        <a class="btn" href="#demo">Watch the demo</a>
+      </div>
+      <ul class="ticks small">
+        <li>First 14 days free, no card needed</li>
+        <li>Then __PLAN_PRICE__ a month, everything included</li>
+        <li>Works on any phone, nothing to download</li>
+      </ul>
     </div>
-    <p class="small faint" style="margin-top:12px">No card needed to start. Works on any phone. Add it to your home screen like an app.</p>
+    <div class="hero-demo demo" id="demo">
+      __DEMO_VIDEO__
+      <p class="small faint center">A shop on __APP_NAME__: a client books, then the barber's day, payment, receipt, money and QR code.</p>
+    </div>
   </section>
-  <section class="demo" id="demo">
-    <h2>See it in action</h2>
-    __DEMO_VIDEO__
+
+  <section class="band" aria-label="What you get">
+    <div><b>Booking link</b><span>and QR code</span></div>
+    <div><b>Today screen</b><span>who is next</span></div>
+    <div><b>Money</b><span>who paid, who owes</span></div>
+    <div><b>Receipts</b><span>in one tap</span></div>
   </section>
-  <section class="features">
-    <div class="feature"><div class="ico">🔗</div><h3>Your own booking link</h3><p>Put it in your Instagram bio and WhatsApp status, or show your QR code to walk-ins. Clients only ever see times that are truly free.</p></div>
-    <div class="feature"><div class="ico">⏱️</div><h3>Today, at a glance</h3><p>Who's next, the time until they arrive, and one tap for Arrived, Done, No-show and Paid.</p></div>
-    <div class="feature"><div class="ico">💵</div><h3>Money you can see</h3><p>Cash, card, Cash App, Zelle or transfer, straight to you. Send a receipt by WhatsApp or text in one tap. See who owes, and what you made today and this week.</p></div>
-    <div class="feature"><div class="ico">🔔</div><h3>Reminders and rebooking</h3><p>Reminders before each visit by WhatsApp or text, and a one-tap "time for your next cut" message for your regulars.</p></div>
-    <div class="feature"><div class="ico">📈</div><h3>Your dashboard</h3><p>Bookings, money, clients, no-shows and your busiest days, all in one place.</p></div>
-    <div class="feature">__AI_FEATURE__</div>
+
+  <section class="sec" id="how">
+    <h2>How it works</h2>
+    <p class="lead">Set up in a few minutes, on your phone.</p>
+    <ol class="steps">
+      <li>
+        <span class="num">1</span>
+        <h3>Sign up on one screen</h3>
+        <p>Enter your business name, WhatsApp number, shop address, your services with their prices, and a password. Your booking page is made for you straight away.</p>
+      </li>
+      <li>
+        <span class="num">2</span>
+        <h3>Share your link</h3>
+        <p>Put it in your Instagram bio and WhatsApp status, send it to clients, and print your QR code for the mirror or the counter. Clients only ever see times you are really free.</p>
+      </li>
+      <li>
+        <span class="num">3</span>
+        <h3>Run your day from Today</h3>
+        <p>Bookings land in your calendar. Open Today to see who is in the chair and who is next, mark the visit done and paid, and send the receipt.</p>
+      </li>
+    </ol>
   </section>
-  <section class="pricing" id="pricing">
+
+  <section class="sec" id="features">
+    <h2>Everything you need behind the chair</h2>
+    <p class="lead">Every part below is in the app today.</p>
+    <div class="features feats">
+      <article class="feature">
+        <div class="ico">🔗</div>
+        <h3>Your own booking link and QR code</h3>
+        <ul>
+          <li>A booking page with your name, photo or logo, address and prices.</li>
+          <li>Clients pick one or more services and see the price before they book.</li>
+          <li>Only real free times show, based on your hours, breaks, time off and the notice you need.</li>
+          <li>Print or share your QR code so walk-ins can book from their own phone.</li>
+          <li>Pause your link any time you need a break.</li>
+        </ul>
+      </article>
+      <article class="feature">
+        <div class="ico">⏱️</div>
+        <h3>Today, at a glance</h3>
+        <ul>
+          <li>Who is in the chair, who is next, and the time until they arrive.</li>
+          <li>One tap for Arrived, Done, No-show and Mark paid.</li>
+          <li>Done opens once the visit has started, so nothing is marked early by mistake.</li>
+          <li>Counts for booked, done, paid today and owed to you.</li>
+          <li>Tomorrow's reminders and regulars who are due back, ready to send.</li>
+        </ul>
+      </article>
+      <article class="feature">
+        <div class="ico">🗓️</div>
+        <h3>Calendar, walk-ins and phone bookings</h3>
+        <ul>
+          <li>Move through the days and see every booking.</li>
+          <li>Add walk-ins and phone bookings yourself in a few taps.</li>
+          <li>Block time off for a lunch, an errand or a whole day.</li>
+          <li>Set your open hours and breaks for each day of the week.</li>
+        </ul>
+      </article>
+      <article class="feature">
+        <div class="ico">💵</div>
+        <h3>Money you can see</h3>
+        <ul>
+          <li>Record payments by cash, card, Cash App, Zelle or transfer.</li>
+          <li>Part payments and tips: change the amount when you mark it paid.</li>
+          <li>What you made today, this week and this month, with a weekly chart and a total for each way of paying.</li>
+          <li>See who owes you, with a Remind button and a Paid button.</li>
+        </ul>
+      </article>
+      <article class="feature">
+        <div class="ico">🧾</div>
+        <h3>Receipts in one tap</h3>
+        <ul>
+          <li>Once a visit is paid, the receipt is written for you.</li>
+          <li>It shows your shop, address, the services, the total and how they paid.</li>
+          <li>Send it on WhatsApp or by text, or copy it.</li>
+          <li>It ends with your booking link, so they can book the next visit.</li>
+        </ul>
+      </article>
+      <article class="feature">
+        <div class="ico">🔔</div>
+        <h3>Reminders and rebooking</h3>
+        <ul>
+          <li>Reminders for tomorrow's clients open in your WhatsApp or text messages, already written. You just press send.</li>
+          <li>Set how many weeks until each service is due again.</li>
+          <li>See which regulars are due back, and send a "time for your next cut" message in one tap.</li>
+        </ul>
+      </article>
+      <article class="feature">
+        <div class="ico">👥</div>
+        <h3>Your clients</h3>
+        <ul>
+          <li>A card for every client: their visits, what they paid in total, what they owe, no-shows and your notes.</li>
+          <li>WhatsApp them or book them in from their card.</li>
+          <li>Mark partners, friends and family so they never get rebooking messages, or block someone.</li>
+        </ul>
+      </article>
+      <article class="feature">
+        <div class="ico">📈</div>
+        <h3>Your dashboard</h3>
+        <ul>
+          <li>The last 7, 30 or 90 days: bookings, money made, clients and how many are new, and no-shows.</li>
+          <li>Your average visit, top services, busiest hour and busiest days.</li>
+          <li>Where your bookings came from.</li>
+        </ul>
+      </article>
+      <article class="feature">
+        <div class="ico">⚙️</div>
+        <h3>Your shop, your rules</h3>
+        <ul>
+          <li>Your own cancel rule, shown to clients before they confirm.</li>
+          <li>How much notice you need, how far ahead clients can book, and a gap between bookings if you want one.</li>
+          <li>Your country, currency and time zone: the US, Canada, the UK and more.</li>
+          <li>Add your photo or logo to the app and your booking page.</li>
+        </ul>
+      </article>
+      __AI_FEATURE__
+    </div>
+  </section>
+
+  <section class="sec" id="clients">
+    <h2>What your clients see</h2>
+    <p class="lead">No app to download and no account to make. They open your link and book in about a minute.</p>
+    <ol class="client-steps">
+      <li><b>Pick services.</b> Your services with your prices. They can pick more than one, booked together as one visit.</li>
+      <li><b>Pick a time.</b> Only times you are really free, day by day.</li>
+      <li><b>Add their details.</b> Name and mobile number, plus a note if they like. Your address and cancel rule show before they confirm.</li>
+      <li><b>Booked.</b> They see the time, price, your address with a map link and the time they can cancel by, with buttons to add it to their calendar, message your shop, cancel online or book again.</li>
+    </ol>
+  </section>
+
+  __ON_THE_WAY__
+
+  <section class="sec">
+    <div class="note-card">
+      <h3>Clients pay you, not us</h3>
+      <p>__APP_NAME__ does not take card payments or hold any money. Clients pay you directly by cash, your own card machine, Cash App, Zelle or transfer, and __APP_NAME__ keeps the record so you always know who paid.</p>
+    </div>
+  </section>
+
+  <section class="pricing sec" id="pricing">
     <h2>One simple price</h2>
     <div class="price-card">
       <div class="price"><b>__PLAN_PRICE__</b><span> a month</span></div>
-      <p>Free for the first 14 days. Everything included: booking link, Today screen, money, receipts, clients, reminders and rebooking.</p>
-      <a class="btn primary" href="#signup" data-auth="signup">Start free for 14 days</a>
-      <p class="small faint">No card needed to start. Cancel any time.</p>
+      <p>First 14 days free. No card needed to start.</p>
+      <ul class="ticks left">
+        <li>Your booking link, booking page and QR code</li>
+        <li>Today screen and calendar, walk-ins and time off</li>
+        <li>Clients, notes and visit history</li>
+        <li>Money, who owes you and receipts</li>
+        <li>Reminders and rebooking messages</li>
+        <li>Your dashboard</li>
+        <li>New features as they arrive</li>
+      </ul>
+      <a class="btn primary block" href="#signup" data-auth="signup">Start free for 14 days</a>
+      <p class="small faint">Stop any time. Your booking link pauses while the plan is unpaid.</p>
     </div>
   </section>
+
+  <section class="sec faq" id="faq">
+    <h2>Questions</h2>
+    <details>
+      <summary>Do my clients need to download an app?</summary>
+      <p>No. They open your booking link or scan your QR code and book in their phone's browser. They only give their name and mobile number.</p>
+    </details>
+    <details>
+      <summary>Do I need a computer?</summary>
+      <p>No. __APP_NAME__ is built for your phone. Open it in your browser and add it to your home screen, and it opens like an app.</p>
+    </details>
+    <details>
+      <summary>Does __APP_NAME__ take payments for me?</summary>
+      <p>No. Clients pay you directly, any way you agree. You record how they paid, so your totals, receipts and "who owes you" list stay right.</p>
+    </details>
+    <details>
+      <summary>How do reminders and receipts get sent?</summary>
+      <p>Each one opens in your own WhatsApp or text messages with the words already written, and you press send. Messages come from your number, which your clients already know.</p>
+    </details>
+    <details>
+      <summary>Can clients cancel?</summary>
+      <p>Yes, online, up to the cutoff in your cancel rule. You choose it, from any time before the visit up to 2 days before. They see it before they confirm and again on their booking.</p>
+    </details>
+    <details>
+      <summary>Can I add walk-ins and phone bookings?</summary>
+      <p>Yes. Add them from Today or the calendar in a few taps. Walk-ins can also scan your QR code and book themselves.</p>
+    </details>
+    <details>
+      <summary>What happens after the free 14 days?</summary>
+      <p>The plan is __PLAN_PRICE__ a month. The My plan page in the app shows your trial end date and how to pay. If the plan isn't paid, your account pauses and your booking link stops taking bookings. Your bookings and clients stay safe.</p>
+    </details>
+    <details>
+      <summary>Which countries does it work in?</summary>
+      <p>The US, Canada, the UK and more. You choose your country when you sign up, and prices, phone numbers and times follow it.</p>
+    </details>
+    <details>
+      <summary>Who can see my clients' details?</summary>
+      <p>Only you, and us when we need to fix a problem. We never sell your information or use it for ads. The <a href="/privacy">Privacy page</a> has the details.</p>
+    </details>
+  </section>
+
+  <section class="sec final-cta">
+    <h2>Ready to fill your chair?</h2>
+    <p class="lead">Set up in a few minutes. Your first 14 days are free.</p>
+    <div class="btns hero-btns center-btns">
+      <a class="btn primary" href="#signup" data-auth="signup">Start free for 14 days</a>
+      <a class="btn" href="#login" data-auth="login">Log in</a>
+    </div>
+  </section>
+
   <section id="auth" class="authbox hidden"></section>
+
   <footer class="foot">
-    <nav class="foot-links"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></nav>
+    <nav class="foot-links"><a href="#features">Features</a> · <a href="#pricing">Pricing</a> · <a href="#faq">FAQ</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></nav>
     <div>© __YEAR__ __APP_NAME__ · __COMPANY__</div>
   </footer>
 </div>

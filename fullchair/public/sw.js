@@ -1,7 +1,7 @@
 // FullChair service worker: makes the app open fast and install on the home screen.
 // Pages load from the network first (so they are always current) and fall back to the cache when offline.
 // Data from /api is never cached.
-const VERSION = 'fullchair-v3';
+const VERSION = 'fullchair-v4';
 const SHELL = ['/ui.css', '/common.js', '/countries.js', '/app.js', '/home.js', '/book.js', '/owner.js', '/qr.js', '/vendor/qrcode.js', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -18,6 +18,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/webhooks/') || url.pathname.startsWith('/connect/')) return;
+  // The demo video is asked for in pieces; let the browser fetch it directly, never from this cache.
+  if (url.pathname.startsWith('/media/')) return;
   if (req.mode === 'navigate') {
     event.respondWith(fetch(req).then((res) => {
       if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req, copy)); }
