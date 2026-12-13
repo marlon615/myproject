@@ -31,7 +31,7 @@ function addressLine(location, mapUrl) {
 }
 
 function fail(msg) {
-  mount($view, h('div.empty', h('div.big', '✂️'), h('p', msg)));
+  mount($view, h('div.empty', h('div.big', '🗓️'), h('p', msg)));
 }
 
 // ---------- booking flow ----------

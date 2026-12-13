@@ -37,7 +37,7 @@ export async function profile(ctx) {
   const open = isOpen(env, w);
   const c = country(w.country);
   const base = {
-    slug: w.slug, business_name: w.business_name, trade: w.trade, bio: w.bio, location: w.location, instagram: w.instagram,
+    slug: w.slug, business_name: w.business_name, trade: w.trade, trade_label: w.trade_label, bio: w.bio, location: w.location, instagram: w.instagram,
     map_url: mapsLink(w.location), photo_url: photoUrl(w.slug, w.photo_version),
     country: c.code, phone_example: phoneExample(c.code),
     currency: w.currency, timezone: w.timezone, open, contact_whatsapp: w.phone ? `https://wa.me/${w.phone}` : null,

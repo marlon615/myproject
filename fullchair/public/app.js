@@ -17,7 +17,7 @@ const cur = () => S.me?.currency || 'USD';
 const m = (c) => money(c, cur());
 
 const STATUS = {
-  booked: ['Booked', 'info'], arrived: ['In the chair', 'good'], done: ['Done', ''], no_show: ['No-show', 'bad'], cancelled: ['Cancelled', 'bad'],
+  booked: ['Booked', 'info'], arrived: ['Here now', 'good'], done: ['Done', ''], no_show: ['No-show', 'bad'], cancelled: ['Cancelled', 'bad'],
 };
 const SOURCE = { link: 'Booking link', manual: 'Added by you', ai_whatsapp: 'AI on WhatsApp', ai_instagram: 'AI on Instagram' };
 const RELATIONS = [['client', 'Client'], ['partner', 'Partner'], ['friend', 'Friend'], ['family', 'Family'], ['blocked', 'Blocked']];
@@ -34,7 +34,7 @@ function renderTabs(active) {
   })));
 }
 
-/** The barber's photo or logo, or their initials until they add one. */
+/** The business's photo or logo, or their initials until they add one. */
 function meAvatar(cls = 'div.me-avatar') {
   const w = S.me || {};
   return w.photo_url
@@ -81,7 +81,7 @@ async function boot() {
   }
   $fab.addEventListener('click', () => go('new'));
   window.addEventListener('hashchange', route);
-  // New bookings reach the barber right away: a quick check every 15 seconds while the app is open,
+  // New bookings reach the business right away: a quick check every 15 seconds while the app is open,
   // and the moment they come back to it.
   document.addEventListener('visibilitychange', () => { if (!document.hidden) pulseCheck(); });
   window.addEventListener('focus', () => pulseCheck());
@@ -112,7 +112,7 @@ async function pulseCheck() {
   if ((stale || todayOld) && LIVE_ROUTES.includes(S.route) && !busyScreen()) route({ soft: true });
 }
 
-/** Do not redraw under the barber's thumb: an open sheet or a box they are typing in waits for the next check. */
+/** Do not redraw under the owner's thumb: an open sheet or a box they are typing in waits for the next check. */
 function busyScreen() {
   const el = document.activeElement;
   return !!document.querySelector('.sheet') || (el && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
@@ -222,7 +222,7 @@ async function today() {
   let heroCard;
   if (inChair) {
     heroCard = h('div.card.gold.hero.stack-sm',
-      h('div.when', 'In the chair'),
+      h('div.when', 'With you now'),
       h('div.name', inChair.client_name),
       h('p.muted', serviceText(inChair), ' · ', `since ${fmtTime(inChair.start_min)}`),
       h('div.btns', { style: { marginTop: '12px' } },
@@ -245,7 +245,7 @@ async function today() {
     heroCard = h('div.card.hero.stack-sm',
       h('div.when', left ? 'Up next' : 'All clear'),
       h('div.name', d.appointments.length ? (left ? 'Waiting on your next client' : 'No more clients today') : 'No bookings today yet'),
-      h('p.muted', 'Share your booking link to fill the chair.'),
+      h('p.muted', 'Share your booking link to fill your schedule.'),
       h('div.btns', { style: { marginTop: '10px' } },
         h('button.btn.primary', { onclick: () => shareLink() }, 'Share my booking link'),
         h('a.btn', { href: '#/qr' }, 'Show my QR')));
@@ -258,7 +258,7 @@ async function today() {
 
   const list = d.appointments.length
     ? h('div', d.appointments.map((a) => apptCard(a, { next: next && a.id === next.id })))
-    : emptyState('✂️', 'No bookings today.', h('button.btn', { onclick: () => go('new') }, 'Add a booking'));
+    : emptyState('🗓️', 'No bookings today.', h('button.btn', { onclick: () => go('new') }, 'Add a booking'));
 
   const extras = [];
   if (d.reminders_to_send > 0) {
@@ -267,7 +267,7 @@ async function today() {
   }
   if (d.rebook_count > 0) {
     extras.push(h('a.card.link.row', { href: '#/rebook' },
-      h('div.avatar', '↻'), h('div.grow', h('h3', `${d.rebook_count} regular${d.rebook_count === 1 ? ' is' : 's are'} due back`), h('p.small.muted', '"Time for your next cut" ready to send')), h('span.chev', '›')));
+      h('div.avatar', '↻'), h('div.grow', h('h3', `${d.rebook_count} regular${d.rebook_count === 1 ? ' is' : 's are'} due back`), h('p.small.muted', '"Time for your next visit" ready to send')), h('span.chev', '›')));
   }
 
   mount($view, h('div.stack',
@@ -286,7 +286,7 @@ async function today() {
     h('a.btn.ghost.block', { href: '#/schedule', style: { marginTop: '10px' } }, 'Open the calendar')));
 }
 
-/** Bookings and cancellations clients made that the barber has not seen yet, on any day. */
+/** Bookings and cancellations clients made that the business has not seen yet, on any day. */
 function newBookingsCard(list) {
   if (!list.length) return null;
   const when = (a) => `${fmtDate(a.date)} · ${fmtTime(a.start_min)}`;
@@ -347,7 +347,7 @@ function apptCard(a, { next = false, showDate = false, actions = true } = {}) {
 async function setStatus(btn, a, status) {
   await busy(btn, async () => {
     const res = await api('POST', `/api/appointments/${a.id}/status`, { status });
-    const msg = { arrived: `${a.client_name} is in the chair`, done: 'Marked done', no_show: 'Marked no-show', booked: 'Booking put back', cancelled: 'Booking cancelled' }[status];
+    const msg = { arrived: `${a.client_name} is here`, done: 'Marked done', no_show: 'Marked no-show', booked: 'Booking put back', cancelled: 'Booking cancelled' }[status];
     if (!(status === 'done' && (a.owed_cents > 0 || res.appointment?.receipt_ready))) toast(msg);
     closeSheet();
     if (status === 'done' && a.owed_cents > 0) {
@@ -837,11 +837,11 @@ async function more() {
       item('🔗', 'My booking link', '#/link', S.bookingUrl.replace(/^https?:\/\//, '')),
       item('▦', 'My QR code', '#/qr', 'Walk-ins scan it to book. Print it for the mirror or counter.'),
       item('💬', 'AI booking replies', '#/ai', S.ai_ready ? (S.me.ai_enabled ? 'On' : 'Off') : 'Coming soon'),
-      item('↻', 'Rebook regulars', '#/rebook', '"Time for your next cut" messages')),
+      item('↻', 'Rebook regulars', '#/rebook', '"Time for your next visit" messages')),
     h('div.list',
-      item('✂️', 'Services and prices', '#/services', S.unpriced ? `${S.unpriced} without a price` : 'What clients see and pay'),
+      item('🏷️', 'Services and prices', '#/services', S.unpriced ? `${S.unpriced} without a price` : 'What clients see and pay'),
       item('🕘', 'Hours, breaks and time off', '#/hours'),
-      item('⚙️', 'Settings', '#/settings', 'Photo or logo, shop address, country, booking rules, password'),
+      item('⚙️', 'Settings', '#/settings', 'Photo or logo, business address, country, booking rules, password'),
       item('🔔', 'Notices', '#/notices', S.notices.length ? `${S.notices.length} new` : null),
       item('📲', 'Add to home screen', '#/install'),
       item('🧾', 'My plan', '#/billing', planText)),
@@ -997,14 +997,14 @@ async function services() {
         h('div.small.muted', [fmtLen(s.duration_min), s.price_cents > 0 ? m(s.price_cents) : 'No price', s.rebook_weeks ? `rebook after ${s.rebook_weeks} weeks` : null].filter(Boolean).join(' · '))),
       h('div.row', { style: { gap: '4px' } },
         h('button.btn.xs.ghost', { 'aria-label': 'Move up', disabled: i === 0, onclick: () => move(i, -1) }, '↑'),
-        h('button.btn.xs.ghost', { 'aria-label': 'Move down', disabled: i === list.length - 1, onclick: () => move(i, 1) }, '↓'))))) : emptyState('✂️', 'Add your first service.'),
+        h('button.btn.xs.ghost', { 'aria-label': 'Move down', disabled: i === list.length - 1, onclick: () => move(i, 1) }, '↓'))))) : emptyState('🏷️', 'Add your first service.'),
     h('button.btn.primary.block', { onclick: () => serviceSheet(null) }, '+ Add a service')));
 }
 
 const LENGTHS = [10, 15, 20, 30, 40, 45, 50, 60, 75, 90, 105, 120, 150, 180, 210, 240, 300, 360, 420, 480];
 function serviceSheet(s) {
   sheet((close) => {
-    const name = input({ value: s?.name || '', placeholder: 'e.g. Haircut', maxlength: 60 });
+    const name = input({ value: s?.name || '', placeholder: 'Service name', maxlength: 60 });
     const lens = LENGTHS.includes(s?.duration_min) || !s ? LENGTHS : [...LENGTHS, s.duration_min].sort((a, b) => a - b);
     const len = select(lens.map((n) => [n, fmtLen(n)]), s?.duration_min || 45);
     const price = input({ inputmode: 'decimal', value: centsToInput(s?.price_cents), placeholder: 'Your price', required: true });
@@ -1434,7 +1434,7 @@ async function settings() {
 
   const saveBtn = h('button.btn.primary.block', {
     onclick: (e) => busy(e.currentTarget, async () => {
-      if (!f.location.value.trim()) throw new Error('Enter your shop address');
+      if (!f.location.value.trim()) throw new Error('Enter your business address');
       const body = {
         business_name: f.business_name.value, country: f.country.value, phone: f.phone.value, location: f.location.value, email: f.email.value,
         instagram: f.instagram.value, bio: f.bio.value, timezone: f.timezone.value, auto_reminders: auto, auto_receipts: autoReceipts,
@@ -1453,7 +1453,7 @@ async function settings() {
     field('Business name', f.business_name),
     field('Country', f.country, 'Sets your phone code and time zone. Prices are always in US dollars.'),
     field('WhatsApp number', f.phone, 'You log in with this number.'),
-    field('Shop address', f.location, 'Shown on your booking page, booking confirmations and receipts.'),
+    field('Business address', f.location, 'Shown on your booking page, booking confirmations and receipts.'),
     field('Email', f.email, 'Optional. You can also log in with it.'),
     field('Instagram', f.instagram), field('About you', f.bio),
     field('Clients can cancel online', f.cancel_notice_hours, 'Clients see this rule before they book.'),

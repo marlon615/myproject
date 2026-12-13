@@ -1,4 +1,4 @@
-// FullChair: booking app for barbers, hairdressers and hair and makeup artists.
+// FullChair: booking app for anyone who works by appointment.
 // M. D. Williams Enterprise. Cloudflare Worker + D1 + static assets.
 import { Router } from './router.js';
 import { accessState } from './lib/access.js';

@@ -4,7 +4,7 @@ import { aiReady } from './features.js';
 
 /** The demo video built into the site (public/media), used when DEMO_VIDEO_URL is not set. */
 export const BUILT_IN_DEMO = '<div class="video-frame video-phone"><video src="/media/fullchair-demo.mp4" poster="/media/fullchair-demo-poster.jpg" '
-  + 'controls playsinline muted preload="none" width="540" height="1318" aria-label="FullChair demo: a client books, then the barber\'s day, payment, receipt, money and QR code"></video></div>';
+  + 'controls playsinline muted preload="none" width="540" height="1318" aria-label="FullChair demo: a client books, then the business\'s day, payment, receipt, money and QR code"></video></div>';
 
 /** The demo video from DEMO_VIDEO_URL: a YouTube or Vimeo link, or a direct .mp4/.webm file. Otherwise the built-in demo. */
 export function demoVideoHtml(url) {

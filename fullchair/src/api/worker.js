@@ -1,4 +1,4 @@
-// Worker (barber / stylist) API. Every route here needs a signed-in worker.
+// Worker (business account) API. Every route here needs a signed-in worker.
 import { accessState, trialDays } from '../lib/access.js';
 import { createSession, destroySession, hashPassword, rateLimit, clientIp, validatePassword, verifyPassword } from '../lib/auth.js';
 import { createBooking, getAppointment, listAppointments, loadDay, loadServices, findOrCreateClient, removeIfUnused, withServices, freeSlots } from '../lib/booking.js';
@@ -17,11 +17,11 @@ import { billingProvider, startCheckout } from '../lib/checkout.js';
 import { approvedFromButtons, buttonsSetup, cancelSubscription, freeDaysLeft, syncSubscription } from '../lib/paypal.js';
 import { ownerToday } from '../lib/billing.js';
 import { rebookWeeksFor } from '../lib/defaults.js';
+import { TRADE_KEYS, OLD_TRADE_KEYS } from '../../public/trades.js';
 import { aiReady, PLACEHOLDER_EMAIL_DOMAIN, isPlaceholderEmail } from '../lib/features.js';
 import { DEFAULT_COUNTRY, isCountry, zoneFor } from '../../public/countries.js';
 
 const RESERVED = new Set(['app', 'api', 'owner', 'admin', 'b', 'c', 'connect', 'webhooks', 'login', 'signup', 'help', 'fullchair', 'static', 'icons']);
-const TRADES = ['barber', 'hair', 'makeup', 'hair_makeup', 'nails', 'lashes', 'other'];
 
 export function publicWorker(w, env, today) {
   const { password_hash, ...rest } = w;
@@ -52,7 +52,18 @@ async function uniqueSlug(env, base, excludeId = null) {
 const MAX_PRICE_CENTS = 100000000;
 
 /** Services typed on the sign-up screen. Rows without a price are skipped; at least one must have a real price. */
-function signupServices(list) {
+/** The kind of work: one of the listed keys, or "other" with the business's own words. */
+function tradeParam(b, { required = false } = {}) {
+  const key = b.trade === undefined || b.trade === null || b.trade === '' ? null : String(b.trade);
+  if (!key) { if (required) throw bad('Pick the kind of work you do'); return null; }
+  if (!TRADE_KEYS.includes(key) && !OLD_TRADE_KEYS.includes(key)) throw bad('Pick the kind of work you do');
+  if (key !== 'other') return { trade: key, trade_label: null };
+  const label = str(b.trade_label, { field: 'Kind of work', max: 40 });
+  if (!label || label.length < 2) throw bad('Type the kind of work you do');
+  return { trade: 'other', trade_label: label };
+}
+
+function signupServices(list, trade) {
   if (!Array.isArray(list)) throw bad('Add at least one service with its price');
   const out = [];
   for (const s of list.slice(0, 30)) {
@@ -65,14 +76,14 @@ function signupServices(list) {
     if (price === null) continue; // left blank: not offered yet
     if (!Number.isInteger(price) || price < 1 || price > MAX_PRICE_CENTS) throw bad(`Enter a price for ${name}`);
     const duration_min = int(s.duration_min ?? 30, { field: `Length of ${name}`, min: 5, max: 720, required: true });
-    out.push({ name, duration_min, price_cents: price, rebook_weeks: rebookWeeksFor(name) });
+    out.push({ name, duration_min, price_cents: price, rebook_weeks: rebookWeeksFor(name, trade) });
   }
   if (!out.length) throw bad('Add at least one service with its price');
   return out;
 }
 
 function locationParam(v) {
-  return str(v, { field: 'Shop address', required: true, min: 3, max: 120 });
+  return str(v, { field: 'Business address', required: true, min: 3, max: 120 });
 }
 
 export async function signup(ctx) {
@@ -83,7 +94,9 @@ export async function signup(ctx) {
   const countryCode = isCountry(b.country) ? b.country : DEFAULT_COUNTRY;
   const phone = phoneParam(b.phone, 'WhatsApp', countryCode);
   const location = locationParam(b.location);
-  const services = signupServices(b.services);
+  // The sign-up page always asks; an older cached page that doesn't is saved as "Other".
+  const { trade, trade_label } = tradeParam(b) || { trade: 'other', trade_label: null };
+  const services = signupServices(b.services, trade);
   const password = validatePassword(b.password);
   let email = null;
   if (b.email !== undefined && b.email !== null && String(b.email).trim() !== '') email = emailParam(b.email);
@@ -101,11 +114,11 @@ export async function signup(ctx) {
   const t = localNow(timezone, now).date;
   const trialEnd = trialDays(env) > 0 ? addDays(t, trialDays(env) - 1) : null;
   const stmts = [
-    env.DB.prepare(`INSERT INTO workers (id, slug, business_name, email, phone, password_hash, trade, location, country, timezone, currency, trial_ends, created_at, last_active_at)
-      VALUES (?, ?, ?, ?, ?, ?, 'barber', ?, ?, ?, ?, ?, ?, ?)`)
-      .bind(id, slug, business_name, email || `${id}@${PLACEHOLDER_EMAIL_DOMAIN}`, phone, await hashPassword(password), location, countryCode, timezone, currency, trialEnd, now, now),
+    env.DB.prepare(`INSERT INTO workers (id, slug, business_name, email, phone, password_hash, trade, trade_label, location, country, timezone, currency, trial_ends, created_at, last_active_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(id, slug, business_name, email || `${id}@${PLACEHOLDER_EMAIL_DOMAIN}`, phone, await hashPassword(password), trade, trade_label, location, countryCode, timezone, currency, trialEnd, now, now),
   ];
-  // Sensible starting week: Monday to Saturday, 9 AM to 6 PM. The barber changes it in Hours.
+  // Sensible starting week: Monday to Saturday, 9 AM to 6 PM. The business changes it in Hours.
   for (let wd = 1; wd <= 6; wd++) stmts.push(env.DB.prepare('INSERT INTO work_hours (worker_id, weekday, start_min, end_min) VALUES (?, ?, 540, 1080)').bind(id, wd));
   services.forEach((s, i) => stmts.push(env.DB.prepare('INSERT INTO services (id, worker_id, name, duration_min, price_cents, rebook_weeks, sort, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(randomId(), id, s.name, s.duration_min, s.price_cents, s.rebook_weeks, i, now)));
@@ -191,7 +204,7 @@ export async function updateMe(ctx) {
   if ('bio' in b) sets.bio = str(b.bio, { field: 'Bio', max: 400 }) || '';
   if ('location' in b) sets.location = locationParam(b.location);
   if ('instagram' in b) sets.instagram = (str(b.instagram, { field: 'Instagram', max: 60 }) || '').replace(/^@/, '');
-  if ('trade' in b) { if (!TRADES.includes(b.trade)) throw bad('Unknown trade'); sets.trade = b.trade; }
+  if ('trade' in b) { const t = tradeParam(b, { required: true }); sets.trade = t.trade; sets.trade_label = t.trade_label; }
   if ('timezone' in b) { if (!isValidTimeZone(b.timezone)) throw bad('Unknown time zone'); sets.timezone = b.timezone; }
   // Money is always US dollars. An old app that still sends a currency is told so.
   if ('currency' in b && b.currency !== 'USD') throw bad('FullChair works in US dollars only');

@@ -148,7 +148,7 @@ export async function ensureSetup(env, cfg, baseUrl) {
   if (!productId) {
     const r = await pp(env, cfg, 'POST', '/v1/catalogs/products', {
       name: 'FullChair plan', type: 'SERVICE', category: 'SOFTWARE',
-      description: 'FullChair booking app for barbers and stylists, by M. D. Williams Enterprise.',
+      description: 'FullChair booking app for anyone who works by appointment, by M. D. Williams Enterprise.',
     }, { idem: `fc-product-${cfg.clientId.slice(0, 12)}-${randomId(8)}` });
     productId = r.data.id;
     if (!productId) throw new HttpError(502, 'PayPal did not make the product. Please try again.', 'paypal_error');

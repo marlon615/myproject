@@ -7,6 +7,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { addDays, weekdayOf, DAYS_LONG, isValidTimeZone } from '../lib/time.js';
 import { isDate } from '../lib/util.js';
 import { COUNTRIES } from '../../public/countries.js';
+import { tradeName } from '../../public/trades.js';
 
 export const INTENTS = ['book', 'availability', 'cancel', 'choice', 'yes', 'no', 'not_booking'];
 export const PARTS = ['morning', 'afternoon', 'evening'];
@@ -37,6 +38,13 @@ const SYNONYMS = {
   lashes: ['lashes', 'lash'],
   wig: ['wig', 'install', 'unit', 'frontal', 'closure'],
   press: ['press', 'silk press', 'relax', 'relaxer', 'perm'],
+  massage: ['massage', 'rubdown', 'deep tissue', 'hot stone'],
+  tattoo: ['tattoo', 'tat', 'ink', 'piece'],
+  lesson: ['lesson', 'lessons', 'class', 'tutoring', 'tutor', 'homework'],
+  training: ['training', 'workout', 'pt', 'gym'],
+  clean: ['clean', 'cleaning', 'deep clean'],
+  checkup: ['checkup', 'check-up', 'check up', 'physical', 'cleaning'],
+  consultation: ['consultation', 'consult', 'consulting'],
 };
 
 function words(s) {
@@ -239,7 +247,7 @@ export function buildPrompt({ worker, services, today, state, channel }) {
   const step = state.step
     ? `The client is in the middle of booking. Last thing the business asked: ${state.step === 'pick_service' ? 'which service (numbered list)' : state.step === 'pick_slot' ? `which time (numbered list of ${state.offers?.length || 0} options)` : state.step === 'need_name' ? 'what name to book under' : state.step === 'confirm_cancel' ? 'confirm cancelling (yes or no)' : state.step}.`
     : 'No booking conversation is in progress.';
-  return `You read one message sent by a client to a ${worker.trade || 'hair and beauty'} business on ${channel === 'instagram' ? 'Instagram' : 'WhatsApp'} and extract booking details as JSON. You never write replies.
+  return `You read one message sent by a client to a ${tradeName(worker.trade, worker.trade_label) || 'appointment-based'} business on ${channel === 'instagram' ? 'Instagram' : 'WhatsApp'} and extract booking details as JSON. You never write replies.
 
 Today is ${wd} ${today} in the business's time zone (${worker.timezone}).
 Services offered:

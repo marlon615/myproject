@@ -1,6 +1,6 @@
 # FullChair
 
-The booking app for barbers, hairdressers and hair and makeup artists who work by appointment.
+The booking app for anyone who works by appointment: barbers, hairstylists, braiders, nail techs, lash and makeup artists, tattoo artists, massage therapists, personal trainers, tutors, cleaners, doctors, dentists, therapists and more.
 Made by M. D. Williams Enterprise.
 
 FullChair runs on Cloudflare Workers with a D1 database. It installs on the phone's home screen (PWA).

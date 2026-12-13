@@ -42,7 +42,7 @@ export async function ownerOverview(env) {
   const ms = monthStart(today);
   const from30 = addDays(today, -29);
   const [workers, plans, monthPays, bookings30, clients, active30, channels, lastPays] = await Promise.all([
-    env.DB.prepare('SELECT id, slug, business_name, email, phone, trade, plan, status, trial_ends, paid_until, created_at, last_active_at, ai_enabled, currency, paypal_status, paypal_next_billing FROM workers ORDER BY created_at DESC').all(),
+    env.DB.prepare('SELECT id, slug, business_name, email, phone, trade, trade_label, plan, status, trial_ends, paid_until, created_at, last_active_at, ai_enabled, currency, paypal_status, paypal_next_billing FROM workers ORDER BY created_at DESC').all(),
     env.DB.prepare('SELECT * FROM plans').all(),
     env.DB.prepare('SELECT worker_id, SUM(amount_cents) AS total, COUNT(*) AS n FROM subscription_payments WHERE created_at >= ? GROUP BY worker_id').bind(zonedToUtc(env.OWNER_TIMEZONE || 'America/New_York', ms, 0)).all(),
     // Bookings made in the last 30 days (whatever day they are for).

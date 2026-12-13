@@ -134,14 +134,14 @@ export async function connectWhatsAppEmbedded(env, { code, phone_number_id, waba
 export function createReminderTemplate(env, token, waba_id) {
   return submitTemplate(env, token, waba_id, env.WA_REMINDER_TEMPLATE || 'appointment_reminder',
     'Hi {{1}}, this is a reminder of your appointment with {{2}} for {{3}} on {{4}}. Reply here if you need to change it.',
-    ['Kim', 'Sharp Cuts', 'Haircut', 'Friday, December 11 at 3:00 PM']);
+    ['Kim', 'Bright Studio', 'Consultation', 'Friday, December 11 at 3:00 PM']);
 }
 
 /** The receipt template's 6 numbered fields match receipt.js: first name, business, services, day and time, total, amount paid and how. */
 export function createReceiptTemplate(env, token, waba_id) {
   return submitTemplate(env, token, waba_id, env.WA_RECEIPT_TEMPLATE || 'visit_receipt',
     'Hi {{1}}, thank you for visiting {{2}}. Here is your receipt for {{3}} on {{4}}. Total: {{5}}. Paid: {{6}}.',
-    ['Kim', 'Sharp Cuts', 'Haircut', 'Friday, December 11 at 3:00 PM', '$35', '$35 by cash']);
+    ['Kim', 'Bright Studio', 'Consultation', 'Friday, December 11 at 3:00 PM', '$35', '$35 by cash']);
 }
 
 async function submitTemplate(env, token, waba_id, name, text, example) {

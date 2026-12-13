@@ -296,10 +296,10 @@ details.advanced summary { cursor: pointer; font-weight: 700; }
 .cancel-rule.warn { border-color: rgba(242, 184, 75, 0.5); background: rgba(242, 184, 75, 0.08); }
 /* Sign-up: services with prices */
 .svc-list { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
-.svc-row { display: grid; grid-template-columns: 1fr 120px auto; gap: 8px; align-items: center; }
+.svc-row { display: grid; grid-template-columns: 1fr 128px auto; gap: 8px; align-items: center; }
 .price-in { position: relative; }
 .price-in .price-sym { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; font-size: 15px; }
-.price-in .input { padding-left: 34px; }
+.price-in .input { padding-left: 46px; }
 /* Front page */
 .demo { margin: 26px 0; }
 .video-frame { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--radius); overflow: hidden; background: #000; border: 1px solid var(--line); }

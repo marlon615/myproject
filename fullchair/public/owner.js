@@ -3,6 +3,7 @@ import {
   h, mount, api, money, fmtDate, ago, initials, phonePretty, toast, sheet, confirmSheet, busy, field, input, select, copyText, toCents, centsToInput, registerSW,
 } from '/common.js';
 import { cardEligible } from '/paypal-buttons.js';
+import { tradeName } from '/trades.js';
 
 const $top = document.getElementById('top');
 const $view = document.getElementById('view');
@@ -11,7 +12,6 @@ const S = { data: null, q: '', filter: 'all' };
 const ACCESS = {
   active: ['Paid', 'good'], trial: ['Trial', 'gold'], grace: ['Due', 'warn'], unpaid: ['Unpaid · off', 'bad'], off: ['Switched off', 'bad'],
 };
-const TRADE = { barber: 'Barber', hair: 'Hair', makeup: 'Makeup', hair_makeup: 'Hair and makeup', nails: 'Nails', lashes: 'Lashes and brows', other: 'Other' };
 
 function topbar(sub) {
   mount($top, h('div.row.between',
@@ -57,7 +57,7 @@ function cur(c) { return c || S.data.summary.currency || 'USD'; }
 function draw() {
   const d = S.data;
   const s = d.summary;
-  topbar(`${s.workers} worker${s.workers === 1 ? '' : 's'} signed up`);
+  topbar(`${s.workers} business${s.workers === 1 ? '' : 'es'} signed up`);
   const q = input({ type: 'search', placeholder: 'Search name, email, phone or link', value: S.q });
   const listBox = h('div');
   const drawList = () => {
@@ -70,7 +70,7 @@ function draw() {
       if (!term) return true;
       return [w.business_name, w.email, w.phone, w.slug].some((x) => String(x || '').toLowerCase().includes(term));
     });
-    mount(listBox, rows.length ? h('div.list', rows.map(workerRow)) : h('div.empty', h('p', 'No workers match.')));
+    mount(listBox, rows.length ? h('div.list', rows.map(workerRow)) : h('div.empty', h('p', 'No businesses match.')));
   };
   q.addEventListener('input', () => { S.q = q.value; drawList(); });
   const filters = [['all', 'All'], ['unpaid', 'Not paid this month'], ['due', 'Due or unpaid'], ['trial', 'Trial'], ['off', 'Off']];
@@ -83,14 +83,14 @@ function draw() {
   mount($view, h('div.stack',
     plan ? h('div.card.gold.stack-sm',
       h('div.row.between', h('h3', 'FullChair plan'), h('b', `${money(plan.price_cents, plan.currency)} a month`)),
-      h('p.small.muted', `Each barber starts with a ${bill.trial_days || 14}-day free trial, then pays ${money(plan.price_cents, plan.currency)} a month on their My plan page.`),
+      h('p.small.muted', `Each business starts with a ${bill.trial_days || 14}-day free trial, then pays ${money(plan.price_cents, plan.currency)} a month on their My plan page.`),
       h('p.small', bill.online_ready ? h('span.good', `✓ Online payments connected (${bill.provider === 'paypal' ? 'PayPal' : bill.provider})`) : h('span.warn', 'Online payments are not connected yet. Mark payments by hand for now.'))) : null,
     paypalCard(bill.paypal, bill.grace_days),
     h('div.stats.three',
       stat(s.workers, 'Signed up'), stat(s.paying, 'Paying', 'good'), stat(s.trial, 'On trial'),
       stat(s.due, 'Due or unpaid', s.due ? 'warn' : ''), stat(s.off, 'Switched off', s.off ? 'bad' : ''),
       stat(money(s.collected_this_month_cents, cur()), 'Collected this month', 'good')),
-    h('p.small.muted', `Monthly value of paying workers: ${money(s.monthly_value_cents, cur())}`),
+    h('p.small.muted', `Monthly value of paying businesses: ${money(s.monthly_value_cents, cur())}`),
     q, chips, listBox,
     h('div.section-label', 'Latest fee payments'),
     (d.recent_payments || []).length ? h('div.list', d.recent_payments.slice(0, 15).map((p) => h('button.item', { onclick: () => workerSheet(p.worker_id) },
@@ -112,19 +112,19 @@ function paypalCard(pp, graceDays = 3) {
   if (pp.connected) {
     return h('div.card.stack-sm',
       h('div.row.between', h('h3', 'PayPal'), h('span.chip.good', pp.mode === 'sandbox' ? 'Connected · test mode' : 'Connected')),
-      h('p.small.muted', `Barbers tap Pay with PayPal on My plan. Their free days come first, then PayPal takes the monthly fee by itself and it shows below. If payments stop, their booking link pauses after ${graceDays} grace day${graceDays === 1 ? '' : 's'}.`),
+      h('p.small.muted', `Businesses tap Pay with PayPal on My plan. Their free days come first, then PayPal takes the monthly fee by itself and it shows below. If payments stop, their booking link pauses after ${graceDays} grace day${graceDays === 1 ? '' : 's'}.`),
       h('p.tiny.faint', `PayPal app ${pp.client_id_hint || ''}${pp.connected_at ? ` · connected ${fmtDate(new Date(pp.connected_at).toISOString().slice(0, 10), { year: true })}` : ''}`),
       cardCheck(),
       pp.from === 'dashboard' ? h('div.btns',
         h('button.btn.ghost', { onclick: () => paypalSheet(pp) }, 'Change keys'),
         h('button.btn.ghost.bad', { onclick: (e) => busy(e.currentTarget, async () => {
-          if (!(await confirmSheet('Disconnect PayPal?', 'Barbers can no longer start PayPal payments. Payments already set up keep running in PayPal, but FullChair stops hearing about them until you connect again.', 'Disconnect', 'bad'))) return;
+          if (!(await confirmSheet('Disconnect PayPal?', 'Businesses can no longer start PayPal payments. Payments already set up keep running in PayPal, but FullChair stops hearing about them until you connect again.', 'Disconnect', 'bad'))) return;
           await api('DELETE', '/api/owner/paypal'); toast('PayPal disconnected'); load();
         }) }, 'Disconnect')) : null);
   }
   return h('div.card.stack-sm',
     h('div.row.between', h('h3', 'PayPal'), h('span.chip.warn', pp.needs_keys_again ? 'Enter keys again' : 'Not connected')),
-    h('p.small.muted', 'Connect your PayPal so barbers pay the monthly fee by themselves. You need the Client ID and Secret from your PayPal app.'),
+    h('p.small.muted', 'Connect your PayPal so businesses pay the monthly fee by themselves. You need the Client ID and Secret from your PayPal app.'),
     h('button.btn.paypal.block', { onclick: () => paypalSheet(pp) }, h('span', 'Connect ', h('b', 'PayPal'))));
 }
 
@@ -133,15 +133,15 @@ function paypalCard(pp, graceDays = 3) {
  * PayPal decides by the account, the country and its own checks, so this is the real answer, checked from this phone.
  */
 function cardCheck() {
-  const out = h('p.small', h('span.faint', 'Checking with PayPal whether barbers can pay by card…'));
+  const out = h('p.small', h('span.faint', 'Checking with PayPal whether businesses can pay by card…'));
   (async () => {
     try {
       const r = await api('GET', '/api/owner/paypal');
       if (!r.client_id) { out.replaceChildren(h('span.faint', 'Card check: connect PayPal first.')); return; }
       const e = await cardEligible(r.client_id, 'USD');
       out.replaceChildren(e.card
-        ? h('span.good', '✓ PayPal offers the Debit or Credit Card button on your account. Barbers can pay by card without a PayPal account.')
-        : h('span.warn', 'PayPal does not offer the Debit or Credit Card button for monthly payments on your account, checked from here. Barbers can only pay with a PayPal account.'));
+        ? h('span.good', '✓ PayPal offers the Debit or Credit Card button on your account. Businesses can pay by card without a PayPal account.')
+        : h('span.warn', 'PayPal does not offer the Debit or Credit Card button for monthly payments on your account, checked from here. Businesses can only pay with a PayPal account.'));
     } catch {
       out.replaceChildren(h('span.faint', 'Card check: PayPal could not be reached right now.'));
     }
@@ -182,7 +182,7 @@ function workerRow(w) {
     h('div.avatar', initials(w.business_name)),
     h('div.grow',
       h('div.ellipsis', w.business_name),
-      h('div.small.muted.ellipsis', [TRADE[w.trade] || w.trade, w.plan_name, `joined ${fmtDate(new Date(w.created_at).toISOString().slice(0, 10), { year: true })}`].filter(Boolean).join(' · ')),
+      h('div.small.muted.ellipsis', [tradeName(w.trade, w.trade_label), w.plan_name, `joined ${fmtDate(new Date(w.created_at).toISOString().slice(0, 10), { year: true })}`].filter(Boolean).join(' · ')),
       h('div.tiny.faint', `${w.usage.bookings_30d} bookings · ${w.usage.clients} clients · active ${w.usage.active_days_30d} of 30 days${w.last_active_at ? ` · seen ${ago(w.last_active_at)}` : ''}`)),
     h('div.stack-sm.right',
       h('span.chip.' + tone, label),
@@ -199,7 +199,7 @@ async function workerSheet(id) {
   sheet((close) => {
     const st = r.stats;
     return h('div.stack',
-      h('div.row', h('div.avatar', initials(w.business_name)), h('div.grow', h('h2.ellipsis', w.business_name), h('div.small.muted', TRADE[w.trade] || w.trade)), h('span.chip.' + tone, label)),
+      h('div.row', h('div.avatar', initials(w.business_name)), h('div.grow', h('h2.ellipsis', w.business_name), h('div.small.muted', tradeName(w.trade, w.trade_label))), h('span.chip.' + tone, label)),
       h('div.list',
         rowKV('Email', /@users\.fullchair\.invalid$/.test(w.email || '') ? 'Not given' : w.email), rowKV('WhatsApp', phonePretty(w.phone) || 'Not given'),
         rowKV('Booking link', h('a', { href: r.booking_url, target: '_blank', rel: 'noopener' }, r.booking_url.replace(/^https?:\/\//, ''))),
@@ -301,7 +301,7 @@ function planSheet(p) {
   sheet((close) => {
     const name = input({ value: p.name, maxlength: 40 });
     const price = input({ inputmode: 'decimal', value: centsToInput(p.price_cents) });
-    return h('div.stack', h('h2', 'Edit plan'), field('Name', name), field('Monthly price (US$)', price, 'New prices apply from the next payment you mark, and to new PayPal sign-ups. Barbers already paying by PayPal keep their price.'),
+    return h('div.stack', h('h2', 'Edit plan'), field('Name', name), field('Monthly price (US$)', price, 'New prices apply from the next payment you mark, and to new PayPal sign-ups. Businesses already paying by PayPal keep their price.'),
       h('button.btn.primary.block', { onclick: (e) => busy(e.currentTarget, async () => { await api('PATCH', `/api/owner/plans/${p.id}`, { name: name.value, price_cents: toCents(price.value) }); toast('Plan saved'); close(); load(); }) }, 'Save'));
   });
 }
