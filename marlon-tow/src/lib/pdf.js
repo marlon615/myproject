@@ -86,29 +86,109 @@ class Page {
   }
 }
 
-function buildPdf(page, width, height, title) {
+function buildPdf(page, width, height, title, image = null) {
   const content = page.ops.join('\n');
+  const xobj = image ? ' /XObject << /Im1 8 0 R >>' : '';
   const objs = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 4 0 R >>`,
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 5 0 R /F2 6 0 R >>${xobj} >> /Contents 4 0 R >>`,
     `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>',
     `<< /Title ${hex(title)} /Producer ${hex(`${APP_NAME} - ${COMPANY}`)} >>`,
   ];
-  let out = '%PDF-1.4\n%\xe2\xe3\xcf\xd3\n';
+  // The signature picture: grey, squeezed (Flate), its bytes written as they are.
+  if (image) objs.push({ head: `<< /Type /XObject /Subtype /Image /Width ${image.w} /Height ${image.h} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length ${image.data.length} >>\nstream\n`, data: image.data, tail: '\nendstream' });
+  const out = '%PDF-1.4\n%\xe2\xe3\xcf\xd3\n';
   const offsets = [];
-  // Everything in the file is plain ASCII except the binary marker line, which is 4 bytes as written below.
-  const bytes = [];
-  const push = (s) => { for (let i = 0; i < s.length; i++) bytes.push(s.charCodeAt(i) & 0xff); };
+  // Everything in the file is plain ASCII except the binary marker line (4 bytes as written below) and the picture.
+  const parts = [];
+  let size = 0;
+  const push = (s) => { const b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) & 0xff; parts.push(b); size += b.length; };
+  const pushBytes = (b) => { parts.push(b); size += b.length; };
   push(out);
-  objs.forEach((o, i) => { offsets.push(bytes.length); push(`${i + 1} 0 obj\n${o}\nendobj\n`); });
-  const xref = bytes.length;
+  objs.forEach((o, i) => {
+    offsets.push(size);
+    if (typeof o === 'string') { push(`${i + 1} 0 obj\n${o}\nendobj\n`); return; }
+    push(`${i + 1} 0 obj\n${o.head}`); pushBytes(o.data); push(`${o.tail}\nendobj\n`);
+  });
+  const xref = size;
   push(`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`);
   for (const off of offsets) push(`${String(off).padStart(10, '0')} 00000 n \n`);
-  push(`trailer\n<< /Size ${objs.length + 1} /Root 1 0 R /Info ${objs.length} 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
-  return new Uint8Array(bytes);
+  push(`trailer\n<< /Size ${objs.length + 1} /Root 1 0 R /Info 7 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const b of parts) { bytes.set(b, at); at += b.length; }
+  return bytes;
+}
+
+async function streamAll(bytes, stream) {
+  const out = new Response(new Blob([bytes]).stream().pipeThrough(stream));
+  return new Uint8Array(await out.arrayBuffer());
+}
+
+/**
+ * A signature picture (PNG data URL from the phone's signature pad) made ready for the PDF:
+ * read the PNG, lay it on white paper, turn it grey and squeeze it. Null if it can't be read.
+ */
+export async function signatureImage(dataUrl) {
+  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl || '');
+  if (!m) return null;
+  const png = Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0));
+  const sig = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (png.length < 33 || sig.some((v, i) => png[i] !== v)) return null;
+  const dv = new DataView(png.buffer);
+  let pos = 8;
+  let w = 0; let h = 0; let depth = 0; let ctype = 0; let interlace = 0;
+  const idat = [];
+  while (pos + 8 <= png.length) {
+    const len = dv.getUint32(pos);
+    const type = String.fromCharCode(...png.subarray(pos + 4, pos + 8));
+    const data = png.subarray(pos + 8, pos + 8 + len);
+    if (type === 'IHDR') { w = dv.getUint32(pos + 8); h = dv.getUint32(pos + 12); depth = png[pos + 16]; ctype = png[pos + 17]; interlace = png[pos + 20]; }
+    else if (type === 'IDAT') idat.push(data);
+    else if (type === 'IEND') break;
+    pos += 12 + len;
+  }
+  const channels = { 0: 1, 2: 3, 4: 2, 6: 4 }[ctype];
+  if (!w || !h || depth !== 8 || !channels || interlace || w > 4000 || h > 4000 || !idat.length) return null;
+  const joined = new Uint8Array(idat.reduce((n, d) => n + d.length, 0));
+  let o = 0;
+  for (const d of idat) { joined.set(d, o); o += d.length; }
+  const raw = await streamAll(joined, new DecompressionStream('deflate'));
+  const stride = w * channels;
+  if (raw.length < h * (stride + 1)) return null;
+  const px = new Uint8Array(h * stride);
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)];
+    const line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    const cur = px.subarray(y * stride, (y + 1) * stride);
+    const prev = y ? px.subarray((y - 1) * stride, y * stride) : new Uint8Array(stride);
+    for (let i = 0; i < stride; i++) {
+      const a = i >= channels ? cur[i - channels] : 0;
+      const b = prev[i];
+      const c = i >= channels ? prev[i - channels] : 0;
+      let v = line[i];
+      if (f === 1) v += a;
+      else if (f === 2) v += b;
+      else if (f === 3) v += (a + b) >> 1;
+      else if (f === 4) { const p = a + b - c; const pa = Math.abs(p - a); const pb = Math.abs(p - b); const pc = Math.abs(p - c); v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
+      cur[i] = v & 0xff;
+    }
+  }
+  const grey = new Uint8Array(w * h);
+  let ink = 0;
+  for (let i = 0; i < w * h; i++) {
+    const q = i * channels;
+    const lum = channels >= 3 ? (px[q] * 299 + px[q + 1] * 587 + px[q + 2] * 114) / 1000 : px[q];
+    const alpha = channels === 4 ? px[q + 3] : channels === 2 ? px[q + 1] : 255;
+    const v = Math.round((lum * alpha + 255 * (255 - alpha)) / 255);
+    grey[i] = v;
+    if (v < 160) ink++;
+  }
+  if (!ink) return null; // a blank pad: nothing to print
+  return { w, h, data: await streamAll(grey, new CompressionStream('deflate')) };
 }
 
 function when(ms, tz) {
@@ -121,7 +201,7 @@ const LETTER = new Set(['US', 'CA', 'MX', 'PH', 'CL', 'CO', 'VE', 'PR', 'GT', 'C
 /**
  * The receipt PDF. bill is the bill as it stood when this payment was made.
  */
-export function receiptPdf({ company, job, payment, bill, verifyUrl }) {
+export function receiptPdf({ company, job, payment, bill, verifyUrl, signature = null }) {
   const letter = LETTER.has(company.country);
   const W = letter ? 612 : 595;
   const H = letter ? 792 : 842;
@@ -211,8 +291,23 @@ export function receiptPdf({ company, job, payment, bill, verifyUrl }) {
   y = qy - 20;
   if (company.receipt_note) { p.text(M, y, company.receipt_note, { size: 9.5, color: ink, maxW: W - 2 * M }); y -= 14; }
 
+  // The customer's signature, kept inside the page above the footer.
+  if (signature) {
+    let sw = 190;
+    let sh = (signature.h / signature.w) * sw;
+    const room = y - 18 - 74; // leave space for the name and the footer line
+    if (sh > 80) { sw *= 80 / sh; sh = 80; }
+    if (sh > room) { sw *= Math.max(room, 20) / sh; sh = Math.max(room, 20); }
+    y -= 8;
+    p.text(M, y, 'Customer signature', { size: 9.5, bold: true, color: ink });
+    const top = y - 6;
+    p.ops.push(`q ${sw.toFixed(2)} 0 0 ${sh.toFixed(2)} ${M.toFixed(2)} ${(top - sh).toFixed(2)} cm /Im1 Do Q`);
+    p.line(M, top - sh - 2, M + 220, top - sh - 2, { color: [0.55, 0.55, 0.6] });
+    if (signature.by) p.text(M, top - sh - 14, signature.by, { size: 9, color: soft, maxW: 220 });
+  }
+
   p.line(M, 52, W - M, 52);
   p.text(M, 38, `${APP_NAME} by ${COMPANY}`, { size: 8.5, color: soft });
   p.text(W - M, 38, `Receipt ${receiptNo(payment.receipt_no)}`, { size: 8.5, color: soft, align: 'right' });
-  return buildPdf(p, W, H, `Receipt ${receiptNo(payment.receipt_no)} - ${company.name}`);
+  return buildPdf(p, W, H, `Receipt ${receiptNo(payment.receipt_no)} - ${company.name}`, signature);
 }

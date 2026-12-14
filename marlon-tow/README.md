@@ -46,3 +46,17 @@ FullChair. Damage photos are kept in the database while R2 is off on the account
 
 Live address: https://marlon-tow.marlon615.workers.dev, owner dashboard at /owner.
 PayPal is off until `PAYPAL_LINK` is set.
+
+### Update of 14 Dec 2026 (13 fixes)
+
+Deploy only after Marlon says go:
+
+1. `npm test` (93 tests) and `npm run check`.
+2. `npm run db:migrate:remote` (adds migration 0003: first-time setup guide flag, signature on receipts).
+   Companies that already exist are marked as set up, so they never see the guide.
+3. `npm run deploy`.
+4. Clean up the 1234HJ test duplicates (keeps J-00016 with R-00001):
+   `npx wrangler d1 execute marlon_tow_db --remote --file ops/2026-12-14-delete-1234HJ-duplicates.sql`
+5. Optional, for the car photo read-out: `npx wrangler secret put ANTHROPIC_API_KEY`. About 1 US cent a
+   photo, at most 120 photos per company per hour. Without it the photo is still saved and the driver types
+   the details. The model is `claude-opus-5-5` unless the `AI_MODEL` variable says otherwise.

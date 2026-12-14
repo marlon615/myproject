@@ -13,7 +13,7 @@ const phones = [];
 const phone = (name) => { const p = new Phone(env, name); phones.push(p); return p; };
 const log = [];
 const shot = (p, label) => log.push(`--- ${p.name}: ${label} (${p.w.location.pathname}${p.w.location.hash})\n${p.text()}\n`);
-const noErrors = (p) => assert.deepEqual(p.errors, [], `${p.name} had page errors`);
+const noErrors = (p) => assert.deepEqual(p.errors, [], `${p.name} had page errors: ${JSON.stringify(p.errors).slice(0, 600)}`);
 const S = {}; // what later steps need: links, ids
 
 after(() => {
@@ -35,15 +35,36 @@ test('Front page: country picker (US first, local currency) and sign-up', async 
   await boss.tap('#cta');
   assert.ok(!boss.$('#auth').classList.contains('hidden'));
   assert.equal(boss.$('#country').value, 'US');
+  assert.equal(boss.$('#country-q').value, 'United States');
   assert.equal(boss.$('#currency').value, 'USD');
   assert.equal(boss.$('#unit').value, 'mi');
-  assert.ok(boss.$$('#country option').length > 150, 'every country is in the list');
-  await boss.fill('#country', 'JM');
+  assert.equal(boss.$$('#country option').length, 0, 'no long country dropdown');
+  // Type-to-search: typing "J" shows Jamaica straight away.
+  await boss.fill('#country-q', 'J');
+  const jNames = boss.$$('#country-list li').map((li) => li.textContent);
+  assert.ok(jNames.includes('Jamaica'), `typing J shows Jamaica: ${jNames.join(', ')}`);
+  const firstOther = jNames.findIndex((n) => !/^J/.test(n));
+  assert.ok(firstOther === -1 || jNames.slice(firstOther).every((n) => !/^J/.test(n)), `names starting with J come first: ${jNames.join(', ')}`);
+  assert.ok(jNames.indexOf('Jamaica') < 4);
+  assert.ok(!boss.$('#country-list').classList.contains('hidden'));
+  await boss.tap('#country-list li[data-code="JM"]');
+  assert.equal(boss.$('#country').value, 'JM');
+  assert.equal(boss.$('#country-q').value, 'Jamaica');
   assert.equal(boss.$('#currency').value, 'JMD');
   assert.equal(boss.$('#unit').value, 'km');
-  await boss.fill('#country', 'GB');
+  assert.ok(boss.$('#country-list').classList.contains('hidden'), 'the list closes after picking');
+  // Part of a name anywhere, and common short names, work too.
+  await boss.fill('#country-q', 'kingdom');
+  assert.ok(boss.$$('#country-list li').some((li) => li.textContent === 'United Kingdom'));
+  await boss.fill('#country-q', 'uk');
+  await boss.tap('#country-list li[data-code="GB"]');
   assert.equal(boss.$('#currency').value, 'GBP');
-  await boss.fill('#country', 'US');
+  await boss.fill('#country-q', 'zzzz');
+  assert.match(boss.text('#country-list'), /No country matches/);
+  await boss.fill('#country-q', 'united st');
+  await boss.tap('#country-list li[data-code="US"]');
+  assert.equal(boss.$('#country').value, 'US');
+  assert.equal(boss.$('#currency').value, 'USD');
   // Missing fields are caught on the phone.
   await boss.submit('#signup');
   assert.match(boss.text('#s-err'), /company name/);
@@ -58,14 +79,47 @@ test('Front page: country picker (US first, local currency) and sign-up', async 
   await boss.fill(f.elements.password, 'tow-trucks-2026');
   await boss.submit(f);
   assert.equal(boss.text('#s-err'), '');
-  assert.deepEqual(boss.navs, ['/app#/settings/prices']);
+  assert.deepEqual(boss.navs, ['/app#/setup'], 'a new boss goes to the setup guide');
   noErrors(boss);
 });
 
-test('Boss: first screen is prices; set them and save', async () => {
-  await boss.open('/app#/settings/prices');
-  shot(boss, 'prices (first time)');
+test('Front page: signing up with an email that already has an account offers Log in instead', async () => {
+  await stranger.open('/#signup');
+  const f = stranger.$('#signup');
+  await stranger.fill(f.elements.company_name, 'Copy Cat Towing');
+  await stranger.fill(f.elements.name, 'Cat');
+  await stranger.fill(f.elements.email, 'marla@example.com');
+  await stranger.fill(f.elements.password, 'another-pass-99');
+  await stranger.submit(f);
+  assert.equal(stranger.text('#s-err'), 'This email already has an account. Log in instead');
+  assert.ok(!stranger.$('#s-taken').classList.contains('hidden'));
+  await stranger.tap('#s-login');
+  assert.ok(stranger.$('#signup').classList.contains('hidden'));
+  assert.ok(!stranger.$('#login').classList.contains('hidden'));
+  assert.equal(stranger.$('#login').elements.email.value, 'marla@example.com');
+  assert.deepEqual(stranger.navs, []);
+  noErrors(stranger);
+});
+
+test('Boss: first-time setup guide talks them through prices, drivers and trucks, with a mute button', async () => {
+  await boss.open('/app#/');
+  assert.equal(boss.w.location.hash, '#/setup', 'a boss who has not set up yet starts in the guide');
+  shot(boss, 'setup welcome');
+  assert.match(boss.text(), /Welcome to Marlon Tow/);
+  assert.deepEqual(boss.spoken, [], 'the voice waits for a tap (phones need one)');
+  assert.ok(boss.$('#mute'), 'mute button on the welcome screen');
+  await boss.tap('#start');
+  assert.equal(boss.w.location.hash, '#/setup/prices');
+  assert.equal(boss.spoken.at(-2), "Hi, welcome to Marlon Tow, I'm your assistant to guide you through the setup.");
+  assert.match(boss.spoken.at(-1), /^Step 1 of 3, your prices\..*price per mile/);
+  shot(boss, 'setup 1: prices');
+  assert.match(boss.text('.guide'), /Setup 1 of 3/);
   assert.match(boss.text(), /typical US starting prices/);
+  // Mute stops the voice at once, and nothing more is said until it is turned back on.
+  await boss.tap('#mute');
+  assert.equal(boss.spoken.at(-1), '(stopped)');
+  assert.equal(boss.w.localStorage.getItem('mt-mute'), '1');
+  assert.match(boss.text('#mute'), /Voice off/);
   const f = boss.$('#f');
   await boss.fill(f.elements.impound, '160');
   await boss.fill(f.elements.crash, '210.50');
@@ -77,10 +131,45 @@ test('Boss: first screen is prices; set them and save', async () => {
   const labels = boss.$$('[data-l]');
   await boss.fill(labels[labels.length - 1], 'Dolly');
   await boss.fill(boss.$$('[data-a]').at(-1), '45');
+  const before = boss.spoken.length;
   await boss.submit(f);
+  assert.equal(boss.w.location.hash, '#/setup/team', 'saving prices goes on to drivers');
+  assert.equal(boss.spoken.length, before, 'muted: nothing said');
+  shot(boss, 'setup 2: drivers');
+  assert.match(boss.text('.guide'), /Setup 2 of 3.*drivers/);
+  assert.match(boss.text(), /unlimited drivers/);
+  // Voice back on: it says the step again.
+  await boss.tap('#mute');
+  assert.match(boss.spoken.at(-1), /^Step 2 of 3, your drivers/);
+  await boss.tap('#next-step');
+  assert.equal(boss.w.location.hash, '#/setup/trucks');
+  assert.match(boss.spoken.at(-1), /^Step 3 of 3, your trucks/);
+  shot(boss, 'setup 3: trucks');
+  await boss.tap('#next-step');
+  assert.equal(boss.w.location.hash, '#/setup/done');
+  assert.equal(boss.spoken.at(-1), "You're all done, enjoy Marlon Tow.");
+  shot(boss, 'setup done');
+  const me = await (await boss.request('/api/me')).json();
+  assert.equal(me.company.setup_done, 1, 'setup is marked done');
+  await boss.tap('#go');
   assert.equal(boss.w.location.hash, '#/');
-  shot(boss, 'dashboard (empty)');
   assert.match(boss.text(), /Kingston Wreckers/);
+  // Opening the app again goes straight to the dashboard, with no voice.
+  const said = boss.spoken.length;
+  await boss.open('/app#/');
+  assert.equal(boss.w.location.hash, '#/');
+  assert.equal(boss.spoken.length, said);
+  boss.w.localStorage.removeItem('mt-mute');
+  noErrors(boss);
+});
+
+test('Plan page: Solo, Fleet and Enterprise in US dollars, with unlimited drivers and unlimited tows', async () => {
+  await boss.go('#/settings/plan');
+  const t = boss.text();
+  assert.match(t, /Solo .*Up to 1 truck · unlimited drivers, unlimited tows.*\$39\.00/);
+  assert.match(t, /Fleet .*Up to 10 trucks · unlimited drivers, unlimited tows.*\$99\.00/);
+  assert.match(t, /Enterprise .*Any number of trucks · unlimited drivers, unlimited tows.*\$249\.00/);
+  assert.match(t, /Every plan has unlimited drivers, unlimited tows/);
   noErrors(boss);
 });
 
@@ -150,19 +239,33 @@ test('Boss: company settings (hours, tax), yard and pound list, pound link, add 
   noErrors(boss);
 });
 
-test('Boss: new police impound job, only the needed boxes plus police details', async () => {
+test('Boss: new police impound job: car step, extras come up by themselves when the keyboard closes, check page, one Save', async () => {
   await boss.go('#/new');
   shot(boss, 'pick job type');
   await boss.tap('a.type.impound');
-  shot(boss, 'impound form');
+  shot(boss, 'impound form step 1 (car)');
   const f = boss.$('#f');
-  // Nothing filled: the phone says what's needed.
-  await boss.submit(f);
-  assert.match(boss.text('#err'), /plate/);
-  await boss.fill(f.elements.pickup_location, 'Half Way Tree Rd');
-  await boss.fill(f.elements.plate, 'pk 4421');
-  await boss.fill(f.elements.make, 'Toyota');
-  await boss.fill(f.elements.colour, 'Silver');
+  const step = () => boss.$$('[data-step]').find((x) => !x.hidden).dataset.step;
+  assert.equal(step(), '1');
+  assert.ok(boss.$('#snap input[type=file]'), 'car photo button');
+  assert.equal(boss.$$('button').filter((b) => /^Next/.test(b.textContent.trim())).length, 0, 'no Next buttons');
+  // Typing: never moves while the keyboard is up, even once everything is filled.
+  await boss.type(f.elements.plate, 'pk 442');
+  await boss.type(f.elements.make, 'Toyota');
+  await boss.type(f.elements.colour, 'Silver');
+  await boss.closeKeyboard();
+  assert.equal(step(), '1', 'owner not filled yet: stays on the car step');
+  await boss.type(f.elements.owner_name, 'Paul Owner');
+  await boss.type(f.elements.owner_phone, '212 555 0142');
+  assert.equal(step(), '1', 'still typing: no jump');
+  await boss.closeKeyboard();
+  assert.equal(step(), '2', 'keyboard closed with the must-haves filled: the extras come up');
+  shot(boss, 'impound form step 2 (extras)');
+  // Extras are big tick boxes, in sight, not behind a link.
+  const tiles = boss.$$('section[data-step="2"] label.tile');
+  assert.ok(tiles.length >= 3, 'extras shown as big tick boxes');
+  assert.ok(['Winching', 'No key', 'After hours'].every((n) => tiles.some((t) => t.textContent.includes(n))), tiles.map((t) => t.textContent).join(' | '));
+  assert.ok(!boss.$('details.more'), 'nothing hidden behind a small link');
   await boss.fill(f.elements.officer_name, 'Sgt Brown');
   await boss.fill(f.elements.badge_no, '3321');
   await boss.fill(f.elements.police_station, 'Central Police');
@@ -170,14 +273,37 @@ test('Boss: new police impound job, only the needed boxes plus police details', 
   assert.equal(f.elements.reason.value, 'No insurance');
   await boss.fill(f.elements.pound_name, 'City Pound');
   await boss.fill(f.elements.driver_id, boss.$$('[name=driver_id] option').find((o) => o.textContent === 'Dan Driver').value);
-  await boss.submit(f);
+  await boss.tap('#to-check');
+  assert.equal(step(), '3');
+  shot(boss, 'impound form step 3 (check)');
+  const ck = (k) => boss.$(`#check [data-k="${k}"]`);
+  assert.equal(ck('plate').value, 'pk 442');
+  assert.equal(ck('officer_name').value, 'Sgt Brown');
+  assert.match(boss.text('#check'), /Police impound \$160\.00/, 'bill so far on the check page');
+  assert.match(boss.text('#check'), /PICKUP|Pickup/);
+  // Fix a mistake right on the check page.
+  await boss.fill(ck('plate'), 'pk 4421');
+  assert.equal(f.elements.plate.value, 'pk 4421');
+  // Two quick taps on Save: one job.
+  const save = boss.$('#save');
+  f.requestSubmit();
+  assert.ok(save.disabled, 'Save is locked while saving');
+  assert.equal(save.textContent, 'Saving…');
+  try { f.requestSubmit(); } catch { /* a locked button can't send */ }
+  save.disabled = false; // even if a tap got through, the form only saves once
+  f.requestSubmit();
+  await boss.settle();
   shot(boss, 'impound job page');
   S.impoundId = /#\/job\/(.+)$/.exec(boss.w.location.hash)[1];
-  assert.match(boss.text('.top .title'), /J-00001 · Police impound/);
+  assert.match(boss.text('.top .title'), /J-00001 · Police impound/, 'the new job opens');
+  const all = (await (await boss.request('/api/jobs?view=all')).json()).jobs;
+  assert.equal(all.filter((j) => j.plate === 'PK 4421').length, 1, 'one tap, one job');
   assert.match(boss.text(), /PK 4421/);
   assert.match(boss.text('.bill'), /Police impound \$160\.00/);
   assert.match(boss.text(), /Sgt Brown, badge 3321/);
   assert.match(boss.text(), /On the road/);
+  // Back goes to the list, not to the form again.
+  assert.ok(!boss.$('#f'));
   noErrors(boss);
 });
 
@@ -206,6 +332,11 @@ test('Boss: drop-off at our yard with distance, then Release and pay with a rece
   await boss.submit(s.querySelector('#rf'));
   assert.match(s.querySelector('#rerr').textContent, /full \$230\.00 is needed/);
   await boss.fill('amount', '230', s);
+  // It asks how they paid: nothing picked yet.
+  assert.equal(s.querySelectorAll('.pm.on').length, 0, 'no payment type picked for them');
+  await boss.submit(s.querySelector('#rf'));
+  assert.match(s.querySelector('#rerr').textContent, /Tap how they paid: cash, bank transfer or card/);
+  assert.ok(['Cash', 'Bank transfer', 'Card'].every((m) => s.textContent.includes(m)));
   await boss.tap(s.querySelector('[data-m="card"]'));
   await boss.fill('payer_name', 'Paul Owner', s);
   await boss.fill('payer_phone', '(212) 555-0142', s);
@@ -216,7 +347,11 @@ test('Boss: drop-off at our yard with distance, then Release and pay with a rece
   assert.match(s.textContent, /Receipt R-00001/);
   assert.match(s.textContent, /\$230\.00/);
   assert.ok(s.querySelector('.qrbox svg'), 'QR code drawn');
-  const wa = s.querySelector('#wa').getAttribute('href');
+  assert.match(s.textContent, /Card/);
+  // This test phone can't share files (like a computer): WhatsApp gets the receipt's check link.
+  await boss.settle();
+  await boss.tap(s.querySelector('#wa'));
+  const wa = boss.opened.at(-1);
   assert.match(wa, /^https:\/\/wa\.me\/12125550142\?text=/);
   assert.match(decodeURIComponent(wa), /Receipt R-00001 from Kingston Wreckers: \$230\.00/);
   const pdfHref = s.querySelector('a[href$="/pdf"]').getAttribute('href');
@@ -224,6 +359,7 @@ test('Boss: drop-off at our yard with distance, then Release and pay with a rece
   const pdf = await stranger.request(new URL(pdfHref).pathname);
   assert.equal(pdf.status, 200);
   assert.equal(pdf.headers.get('content-type'), 'application/pdf');
+
   boss.$$('.veil').forEach((v) => v.remove());
   await boss.settle();
   assert.match(boss.text(), /Released/);
@@ -238,17 +374,22 @@ test('Boss: crash recovery with no plate, extras ticked, discount, part payment'
   await boss.fill(f.elements.vehicle_desc, 'Grey pickup, front smashed');
   await boss.fill(f.elements.pickup_location, 'Hope Rd and Old Hope Rd');
   await boss.fill(f.elements.owner_name, 'Ann Crash');
-  await boss.fill(f.elements.owner_phone, '212 555 0177');
+  await boss.type(f.elements.owner_phone, '212 555 0177');
+  await boss.closeKeyboard();
+  assert.ok(!boss.$('section[data-step="2"]').hidden, 'no plate but a description: the extras come up');
+  await boss.tap(boss.find('Winching', 'label.tile'));
+  assert.ok(f.elements.x_winching.checked, 'tapping the big box ticks it');
   await boss.fill(f.elements.insurance_company, 'Guardian');
   await boss.fill(f.elements.claim_no, 'CL-9');
   await boss.fill(f.elements.taken_to, 'Smith Body Shop');
-  boss.$('details.more').open = true;
-  await boss.fill(f.elements.x_winching, true);
   await boss.fill(f.elements.signed_by, 'Ann Crash');
   const c = boss.$('canvas.sig');
   c.dispatchEvent(new boss.w.Event('pointerdown'));
   c.dispatchEvent(new boss.w.Event('pointermove'));
   c.dispatchEvent(new boss.w.Event('pointerup'));
+  await boss.tap('#to-check');
+  assert.match(boss.text('#check'), /Signed by Ann Crash/);
+  assert.match(boss.text('#check'), /Winching \$75\.00/);
   await boss.submit(f);
   shot(boss, 'crash job page');
   S.crashId = /#\/job\/(.+)$/.exec(boss.w.location.hash)[1];
@@ -281,6 +422,9 @@ test('Boss: crash recovery with no plate, extras ticked, discount, part payment'
   s = boss.sheet();
   await boss.fill('amount', '100', s);
   await boss.submit(s.querySelector('#pf'));
+  assert.match(s.querySelector('#perr').textContent, /Tap how they paid/, 'never records cash without asking');
+  await boss.tap(s.querySelector('[data-m="transfer"]'));
+  await boss.submit(s.querySelector('#pf'));
   s = boss.sheet();
   assert.match(s.textContent, /Receipt R-00002/);
   S.receipt2 = s.querySelector('a[href$="/pdf"]').getAttribute('href').replace(/\/pdf$/, '');
@@ -311,10 +455,16 @@ test('Driver with no signal: new impound job, drop-off at the pound, take paymen
   const f = driver.$('#f');
   await driver.tap('#gps');
   assert.match(f.elements.pickup_location.value, /^GPS 17\.99710, -76\.79360$/);
-  await driver.fill(f.elements.plate, 'off 777');
-  await driver.fill(f.elements.colour, 'Blue');
+  await driver.type(f.elements.plate, 'off 777');
+  await driver.type(f.elements.make, 'Honda');
+  await driver.type(f.elements.colour, 'Blue');
+  await driver.tap(f.elements.no_owner); // abandoned car: nobody to ask
+  await driver.closeKeyboard();
+  assert.ok(!driver.$('section[data-step="2"]').hidden, 'extras page');
   await driver.fill(f.elements.officer_name, 'Cpl Reid');
   await driver.tap(driver.find('Expired licence or registration', '[data-reason]'));
+  await driver.tap('[data-go="3"]');
+  assert.doesNotMatch(driver.text('#check'), /Still needed/);
   await driver.submit(f);
   shot(driver, 'offline job page');
   S.offJobId = /#\/job\/(.+)$/.exec(driver.w.location.hash)[1];
@@ -336,6 +486,7 @@ test('Driver with no signal: new impound job, drop-off at the pound, take paymen
   s = driver.sheet();
   assert.equal(s.querySelector('[name=amount]').value, '160.00');
   await driver.fill('payer_name', 'Rita Owner', s);
+  await driver.tap(s.querySelector('[data-m="cash"]'));
   await driver.submit(s.querySelector('#pf'));
   shot(driver, 'offline payment taken');
   assert.match(driver.text(), /\$160\.00 Cash taken\. The receipt is made when this phone is online/);
@@ -412,7 +563,10 @@ test('Pound: an unpaid vehicle can\'t be released there', async () => {
   await boss.go('#/new/impound');
   const f = boss.$('#f');
   await boss.fill(f.elements.plate, 'NOPAY 1');
+  await boss.fill(f.elements.make, 'Nissan');
+  await boss.fill(f.elements.no_owner, true);
   await boss.fill(f.elements.pickup_location, 'Constant Spring Rd');
+  await boss.tap('[data-go="3"]');
   await boss.submit(f);
   await boss.tap('#drop');
   await boss.submit(boss.sheet().querySelector('#df'));
@@ -515,6 +669,114 @@ test('Owner switches a company off: the boss app shows it paused; back on, it wo
   await owner.request(`/api/owner/companies/${id}/status`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'active' }) });
   await boss.open('/app#/');
   assert.doesNotMatch(boss.text(), /App paused/);
+  noErrors(boss);
+});
+
+test('GPS: when location is blocked, the Here button says how to allow it (Android and iPhone)', async () => {
+  driver.geoDenied = true;
+  await driver.go('#/new/crash');
+  await driver.tap('#gps');
+  await driver.settle();
+  shot(driver, 'GPS blocked (Android)');
+  assert.match(driver.text('#gps-note'), /Location is blocked\. Tap the lock or ⓘ beside the web address › Permissions › Location › Allow, then tap Here again/);
+  assert.ok(driver.$('#gps-note').classList.contains('warn'));
+  driver.iphone = true;
+  await driver.open('/app#/new/crash');
+  await driver.tap('#gps');
+  await driver.settle();
+  shot(driver, 'GPS blocked (iPhone Safari)');
+  assert.match(driver.text('#gps-note'), /Settings › Privacy & Security › Location Services.*Safari Websites.*While Using the App.*aA › Website Settings › Location › Allow/);
+  // Allowed again: Here fills the pickup place.
+  driver.geoDenied = false;
+  await driver.tap('#gps');
+  await driver.settle();
+  assert.match(driver.$('#f').elements.pickup_location.value, /^GPS 17\.99710, -76\.79360$/);
+  assert.match(driver.text('#gps-note'), /GPS saved/);
+  assert.ok(!driver.$('#gps-note').classList.contains('warn'));
+  driver.iphone = false;
+  await driver.open('/app#/');
+  noErrors(driver);
+});
+
+test('Car photo fills plate, make, model and colour and is the first damage photo; the boss deletes a wrong job after "Are you sure?"', async () => {
+  env.__ai = async () => ({ plate: '5544 kl', make: 'honda', model: 'Fit', colour: 'red' });
+  try {
+    await boss.go('#/new/crash');
+    const f = boss.$('#f');
+    const input = boss.$('#snap input[type=file]');
+    const file = new boss.w.File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 9, 9, 9, 0xff, 0xd9])], 'car.jpg', { type: 'image/jpeg' });
+    Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+    input.dispatchEvent(new boss.w.Event('change'));
+    await boss.settle();
+    shot(boss, 'car photo read');
+    assert.equal(f.elements.plate.value, '5544 KL');
+    assert.equal(f.elements.make.value, 'Honda');
+    assert.equal(f.elements.model.value, 'Fit');
+    assert.equal(f.elements.colour.value, 'Red');
+    assert.ok(f.elements.plate.classList.contains('ai'), 'filled boxes are marked so the driver checks them');
+    assert.match(boss.text('#snap-note'), /Filled in from the photo\. Check it and fix anything wrong/);
+    assert.equal(boss.$$('#photos .ph').length, 1, 'the car photo is the first damage photo');
+    // The driver fixes what the photo got wrong; a second photo never overwrites what they typed.
+    await boss.type(f.elements.model, 'Fit Hybrid');
+    Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+    input.dispatchEvent(new boss.w.Event('change'));
+    await boss.settle();
+    assert.equal(f.elements.model.value, 'Fit Hybrid');
+    assert.equal(boss.$$('#photos .ph').length, 1, 'a new car photo replaces the old one');
+    await boss.type(f.elements.pickup_location, 'Mountain View Ave');
+    await boss.type(f.elements.owner_name, 'Wrong Job');
+    await boss.type(f.elements.owner_phone, '212 555 0101');
+    await boss.closeKeyboard();
+    await boss.tap('#to-check');
+    assert.match(boss.text('#check'), /Photo|photo/);
+    assert.equal(boss.$$('#check .photos img').length, 1);
+    await boss.submit(f);
+    const id = /#\/job\/(.+)$/.exec(boss.w.location.hash)[1];
+    assert.match(boss.text(), /5544 KL/);
+    const view = await (await boss.request(`/api/jobs/${id}`)).json();
+    assert.equal(view.photos?.length ?? view.job?.photos?.length, 1, 'photo saved with the job');
+    // Delete it: "Are you sure?" first.
+    await boss.tap('#delete');
+    let s = boss.sheet();
+    shot(boss, 'delete job: are you sure');
+    assert.match(s.textContent, /Are you sure\?/);
+    assert.match(s.textContent, /can't be undone/);
+    await boss.tap(s.querySelector('[data-close]'));
+    assert.equal((await boss.request(`/api/jobs/${id}`)).status, 200, 'Not now keeps the job');
+    await boss.tap('#delete');
+    s = boss.sheet();
+    await boss.tap(s.querySelector('#cs-yes'));
+    await boss.settle();
+    assert.equal(boss.w.location.hash, '#/jobs');
+    assert.equal((await boss.request(`/api/jobs/${id}`)).status, 404, 'job deleted');
+    // A paid job has no Delete button (void the receipt first).
+    await boss.go(`#/job/${S.impoundId}`);
+    assert.ok(!boss.$('#delete'));
+    noErrors(boss);
+  } finally {
+    delete env.__ai;
+  }
+});
+
+test('WhatsApp on a phone: the receipt PDF itself, with its QR code, goes to the share sheet', async () => {
+  boss.canShareFiles = true;
+  await boss.open(`/app#/job/${S.impoundId}`);
+  await boss.tap(boss.find('R-00001', '[data-pay]'));
+  const s = boss.sheet();
+  await boss.settle();
+  const opened = boss.opened.length;
+  await boss.tap(s.querySelector('#wa'));
+  assert.equal(boss.shared.length, 1, 'share sheet opened');
+  const [f] = boss.shared[0].files;
+  assert.equal(f.name, 'receipt-R-00001.pdf');
+  assert.equal(f.type, 'application/pdf');
+  const bytes = Buffer.from(await f.arrayBuffer());
+  assert.equal(bytes.toString('latin1', 0, 5), '%PDF-');
+  assert.ok(bytes.length > 5000, `the whole PDF (${bytes.length} bytes)`);
+  assert.equal(boss.opened.length, opened, 'no text link sent instead');
+  boss.$$('.veil').forEach((v) => v.remove());
+  boss.canShareFiles = false;
+  await boss.open('/app#/');
   noErrors(boss);
 });
 

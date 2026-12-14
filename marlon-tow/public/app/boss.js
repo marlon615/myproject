@@ -23,8 +23,11 @@ function stat(k, v, d = '', cls = '', href = '') {
 export async function dashboard() {
   const main = screen({ title: S.company.name });
   main.innerHTML = '<div class="spin">Loading…</div>';
-  let d;
-  try {
+  let d = S.boot?.dashboard;
+  if (d) {
+    S.boot.dashboard = null; // the numbers that came with the page: used once, the next visit asks again
+    S.off.setKv('dashboard', d).catch(() => {});
+  } else try {
     d = await api('GET', '/api/dashboard');
     await S.off.setKv('dashboard', d);
   } catch (e) {

@@ -1,5 +1,5 @@
 # Marlon Tow (M. D. Williams Enterprise) on Cloudflare Workers + D1 + R2.
-# Nothing here is deployed yet. See README.md for the steps, which wait for Marlon's yes.
+# Live at https://marlon-tow.marlon615.workers.dev (own worker and database).
 name = "marlon-tow"
 main = "src/packed.js"
 compatibility_date = "2026-11-01"
@@ -12,8 +12,8 @@ preview_urls = false
 [[d1_databases]]
 binding = "DB"
 database_name = "marlon_tow_db"
-# Replace with the id that `npx wrangler d1 create marlon_tow_db` prints.
-database_id = "00000000-0000-0000-0000-000000000000"
+# Created with `npx wrangler d1 create marlon_tow_db`.
+database_id = "fb66ad49-4c3a-4919-9571-4178915048f1"
 migrations_dir = "migrations"
 
 # Damage photos are kept in the database while R2 is off on the account. To use R2 later, enable it in the

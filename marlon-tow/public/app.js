@@ -1,10 +1,11 @@
 // The phone app for bosses and drivers. Hash routes (#/new, #/job/<id> ...) so it works offline from one page.
 import { api, ApiError, esc, toast, formatMoney, registerSw } from './common.js';
-import { Offline, db } from './offline.js';
+import { Offline, db, storageIsPersistent } from './offline.js';
 import { S, screen, go } from './app/state.js';
 import * as Jobs from './app/jobs.js';
 import * as Boss from './app/boss.js';
 import * as Cfg from './app/settings.js';
+import * as Setup from './app/setup.js';
 
 S.fmt = (minor) => formatMoney(minor, S.cur);
 
@@ -72,6 +73,9 @@ const ROUTES = [
   [/^#\/money$/, () => Boss.money()],
   [/^#\/more$/, () => Cfg.more()],
   [/^#\/settings\/(company|prices|team|trucks|places|plan|account)$/, (m) => Cfg.page(m[1])],
+  [/^#\/setup$/, () => Setup.welcome()],
+  [/^#\/setup\/(prices|team|trucks)$/, (m) => Cfg.page(m[1], { guide: true })],
+  [/^#\/setup\/done$/, () => Setup.done()],
 ];
 
 let drawing = 0;
@@ -80,6 +84,12 @@ async function reroute() {
   S.route = h;
   markNav();
   if (S.locked && !/^#\/(settings\/(plan|account)|more)$/.test(h)) return lockedScreen();
+  // A new boss's first visit: the setup guide (prices, drivers, trucks) comes first, once each time the app opens.
+  if (Setup.needsSetup()) {
+    sessionStorage.setItem('mt-setup-shown', '1');
+    if (!h.startsWith('#/setup')) return go('#/setup');
+  }
+  if (!h.startsWith('#/setup')) Setup.hush();
   const n = ++drawing;
   for (const [re, fn] of ROUTES) {
     const m = re.exec(h);
@@ -93,9 +103,9 @@ async function reroute() {
 S.reroute = reroute;
 
 function showError(e) {
-  console.error(e);
   if (e instanceof ApiError && e.status === 401) return toLogin();
   if (e instanceof ApiError && e.status === 402) { S.locked = e.message; return lockedScreen(); }
+  if (!(e instanceof ApiError && e.status === 0)) console.error(e);
   const main = screen({ title: 'Something went wrong', back: '#/' });
   main.innerHTML = `<div class="empty"><div class="ic">⚠️</div><p>${esc(e.message || 'Something went wrong')}</p><button class="btn primary" id="retry">Try again</button></div>`;
   main.querySelector('#retry').onclick = reroute;
@@ -133,13 +143,13 @@ async function joinFromLink() {
 async function loadMe() {
   try {
     const me = await api('GET', '/api/me');
-    const old = await S.off.getKv('me');
-    if (old && old.user.id !== me.user.id) await db.clear(); // someone else signed in on this phone
-    await S.off.setKv('me', me);
+    const old = await S.off.getKv('me').catch(() => null);
+    if (old && old.user.id !== me.user.id) await db.clear().catch(() => {}); // someone else signed in on this phone
+    await S.off.setKv('me', me).catch(() => {});
     return me;
   } catch (e) {
     if (e.status === 0) {
-      const me = await S.off.getKv('me');
+      const me = await S.off.getKv('me').catch(() => null);
       if (me) return me;
     }
     throw e;
@@ -150,39 +160,115 @@ S.refreshMe = async () => {
   try { S.me = await loadMe(); S.off.setContext(S.me); } catch { /* keep the old copy */ }
 };
 
+/** Details the server put in the page. Only trusted when fresh: an old copy of the page never carries them. */
+function readBoot() {
+  try {
+    const el = document.getElementById('boot');
+    if (!el) return null;
+    const boot = JSON.parse(el.textContent);
+    el.remove();
+    return boot?.me?.user && Math.abs(Date.now() - boot.at) < 5 * 60000 ? boot : null;
+  } catch {
+    return null;
+  }
+}
+
+/** "No connection / Try again", drawn in place of whatever was loading. */
+function noConnection(message, retry) {
+  const main = screen({ title: 'Marlon Tow', nav: false });
+  main.innerHTML = `<div class="empty"><div class="ic">📶</div><h2>No connection</h2><p>${esc(message || 'Weak signal. Try again.')}</p><p class="soft">Connect once to sign in. After that the app works with no signal.</p><button class="btn primary" id="reload">Try again</button></div>`;
+  main.querySelector('#reload').onclick = retry || (() => location.reload());
+}
+
+/**
+ * Nothing may say "Loading" for more than 10 seconds: any spinner still on screen after 10 seconds is replaced by
+ * "No connection / Try again".
+ */
+export const LOADING_LIMIT_MS = 10000;
+function loadingWatchdog() {
+  const seen = new WeakMap();
+  return setInterval(() => {
+    for (const el of document.querySelectorAll('.spin')) {
+      if (!seen.has(el)) { seen.set(el, Date.now()); continue; }
+      if (Date.now() - seen.get(el) < LOADING_LIMIT_MS - 1000) continue;
+      const shell = el.closest('#main') === null; // the whole app is still loading (first screen)
+      noConnection('Weak signal. Try again.', shell ? () => location.reload() : () => reroute());
+      break;
+    }
+  }, 1000);
+}
+
+/** Draw the app for the signed-in person (from the phone's copy or the server). */
+function begin() {
+  S.off.setContext(S.me);
+  S.locked = S.me.access.usable ? null : (S.me.access.state === 'off' ? 'This account is switched off. Please contact Marlon Tow.' : 'Your Marlon Tow plan payment is overdue, so the app is paused until it is paid.');
+  drawNav();
+}
+
 async function start() {
-  registerSw();
-  S.off = new Offline();
-  S.off.onAuth = toLogin;
-  S.off.onLocked = (msg) => { S.locked = msg; reroute(); };
-  S.off.subscribe((st) => {
-    const sent = lastStatus && lastStatus.pending > 0 && st.pending === 0 && st.online;
-    lastStatus = st;
-    S.paintSync();
-    // Everything just reached the office: redraw a job page or list so it shows the job number and receipt.
-    // Never redraw a form being filled in, or under an open sheet.
-    if (sent && /^#(\/?|\/jobs|\/job\/[A-Za-z0-9_-]+|\/yard)$/.test(location.hash || '#/') && !document.querySelector('.veil')) reroute();
-  });
+  loadingWatchdog();
+  try {
+    registerSw();
+    S.off = new Offline();
+    S.off.onAuth = toLogin;
+    S.off.onLocked = (msg) => { S.locked = msg; reroute(); };
+    S.off.subscribe((st) => {
+      const sent = lastStatus && lastStatus.pending > 0 && st.pending === 0 && st.online;
+      lastStatus = st;
+      S.paintSync();
+      // Everything just reached the office: redraw a job page or list so it shows the job number and receipt.
+      // Never redraw a form being filled in, or under an open sheet.
+      if (sent && /^#(\/?|\/jobs|\/job\/[A-Za-z0-9_-]+|\/yard)$/.test(location.hash || '#/') && !document.querySelector('.veil')) reroute();
+    });
+  } catch (e) {
+    noConnection(e?.message);
+    return;
+  }
   try {
     await joinFromLink();
   } catch { return; }
   if (location.pathname !== '/app') history.replaceState(null, '', '/app' + location.hash);
-  try {
-    S.me = await loadMe();
-  } catch (e) {
-    if (e.status === 401) return toLogin();
-    const main = screen({ title: 'Marlon Tow', nav: false });
-    main.innerHTML = `<div class="empty"><div class="ic">📶</div><h2>No connection</h2><p>${esc(e.message)}</p><p class="soft">Connect once to sign in. After that the app works with no signal.</p><button class="btn primary" id="reload">Try again</button></div>`;
-    main.querySelector('#reload').onclick = () => location.reload();
-    return;
+
+  // The server wrote the signed-in details into the page: draw straight away, no more waiting on weak signal.
+  const boot = readBoot();
+  const saved = await S.off.getKv('me').catch(() => null);
+  if (boot) {
+    if (saved && saved.user.id !== boot.me.user.id) await db.clear().catch(() => {}); // someone else signed in on this phone
+    S.off.setKv('me', boot.me).catch(() => {});
+    S.me = boot.me;
+    S.boot = boot;
+    begin();
+  } else if (saved) {
+    // Opened before on this phone: draw straight away from the phone's copy, then check with the server quietly.
+    S.me = saved;
+    begin();
+    loadMe().then(async (fresh) => {
+      const changed = fresh.user.id !== saved.user.id || fresh.access.usable !== saved.access.usable || fresh.user.role !== saved.user.role;
+      S.me = fresh;
+      begin();
+      if (changed) await reroute();
+    }).catch((e) => {
+      if (e.status === 401) return toLogin();
+      if (e.status === 402) { S.locked = e.message; reroute(); }
+      // No signal: keep working from the phone's copy.
+    });
+  } else {
+    try {
+      S.me = await loadMe();
+    } catch (e) {
+      if (e.status === 401) return toLogin();
+      noConnection(e.message);
+      return;
+    }
+    begin();
   }
-  S.off.setContext(S.me);
-  S.locked = S.me.access.usable ? null : (S.me.access.state === 'off' ? 'This account is switched off. Please contact Marlon Tow.' : 'Your Marlon Tow plan payment is overdue, so the app is paused until it is paid.');
-  drawNav();
   window.addEventListener('hashchange', () => { sessionStorage.setItem('mt-in-app', '1'); reroute(); });
   window.addEventListener('online', () => { S.refreshMe(); });
-  await reroute();
+  try { await reroute(); } catch (e) { showError(e); }
   S.off.flush();
+  storageIsPersistent().then((ok) => {
+    if (!ok) toast('Private browsing: changes stay on this page until you close it. Open Marlon Tow in a normal tab to keep them.', true);
+  }).catch(() => {});
 }
 
 start();

@@ -2,6 +2,7 @@
 import { api, esc, toast, sheet, confirmSheet, fmtWhen, fmtDate, shareLink, copyText, moneyField, parseMoney, moneyInput, minToTime, timeToMin } from '../common.js';
 import { db } from '../offline.js';
 import { S, screen, go } from './state.js';
+import { guideCard } from './setup.js';
 
 const field = (name, label, v, { type = 'text', ph = '', extra = '' } = {}) => `<label class="f"><span>${esc(label)}</span><input name="${name}" type="${type}" value="${esc(v ?? '')}" placeholder="${esc(ph)}" ${extra}></label>`;
 
@@ -24,10 +25,26 @@ export function more() {
     <p class="foot">Marlon Tow by M. D. Williams Enterprise</p>`;
 }
 
-export async function page(name) {
+// True while the first-time setup guide is showing these pages.
+let guided = false;
+
+export async function page(name, { guide = false } = {}) {
   if (!S.boss && name !== 'account') return go('#/more');
+  guided = guide;
   const fn = { company, prices, team, trucks, places, plan, account }[name];
   await fn();
+}
+
+/** In the setup guide: the guide card on top, and a Continue button to the next step. */
+function guideBits(main, step, next) {
+  if (!guided) return;
+  guideCard(main, step);
+  if (!next) return;
+  const b = document.createElement('div');
+  b.className = 'sticky-save';
+  b.innerHTML = '<button type="button" class="btn primary block" id="next-step">Continue</button>';
+  main.append(b);
+  b.querySelector('#next-step').onclick = () => go(next);
 }
 
 function needOnline(main) {
@@ -92,7 +109,7 @@ async function company() {
 
 // ---------- prices ----------
 async function prices() {
-  const main = screen({ title: 'Prices', back: '#/more', nav: false });
+  const main = screen({ title: guided ? 'Setup: prices' : 'Prices', back: guided ? '#/setup' : '#/more', nav: false });
   if (needOnline(main)) return;
   await S.refreshMe();
   const c = S.company;
@@ -122,6 +139,7 @@ async function prices() {
     for (const x of box.querySelectorAll('[data-a]')) x.oninput = () => { extras[x.dataset.a].amount = parseMoney(x.value, c.currency) || 0; };
   };
   draw();
+  guideBits(main, 'prices', null);
   main.querySelector('#add').onclick = () => { extras.push({ label: '', amount: 0 }); draw(); box.querySelector(`[data-l="${extras.length - 1}"]`).focus(); };
   const f = main.querySelector('#f');
   f.onsubmit = async (e) => {
@@ -137,7 +155,7 @@ async function prices() {
         },
       });
       await saved();
-      go(S.boss ? '#/' : '#/more');
+      go(guided ? '#/setup/team' : S.boss ? '#/' : '#/more');
     } catch (err) { main.querySelector('#err').textContent = err.message; }
   };
 }
@@ -153,13 +171,15 @@ function linkSheet(title, link, who) {
 }
 
 async function team() {
-  const main = screen({ title: 'Team', back: '#/more', nav: false });
+  const main = screen({ title: guided ? 'Setup: drivers' : 'Team', back: guided ? '#/setup/prices' : '#/more', nav: false });
   if (needOnline(main)) return;
   const d = await api('GET', '/api/team');
   main.innerHTML = `<button class="btn primary block" id="add">+ Add a driver</button>
+    <p class="soft mt">Every plan has unlimited drivers.</p>
     <div class="section-title">People</div>
     <div class="card tight">${d.users.map((u) => `<button class="row" data-u="${esc(u.id)}"><div class="grow"><div class="t">${esc(u.name)} ${u.role === 'boss' ? '<span class="badge">boss</span>' : ''} ${u.active ? '' : '<span class="badge red">off</span>'}</div>
       <div class="s">${u.id === S.user.id ? 'You' : u.link_pending ? 'Sign-in link sent, not used yet' : u.last_seen_at ? 'Last used ' + esc(fmtWhen(u.last_seen_at, S.tz)) : 'Not signed in yet'}</div></div><span class="chev">›</span></button>`).join('')}</div>`;
+  guideBits(main, 'team', '#/setup/trucks');
   main.querySelector('#add').onclick = () => {
     const s = sheet(`<h2>Add a person</h2><form id="af">${field('name', 'Name', '')}${field('phone', 'Phone', '', { type: 'tel' })}
       <label class="f"><span>Role</span><select name="role"><option value="driver">Driver: their own jobs and payments</option><option value="boss">Boss: everything</option></select></label>
@@ -210,7 +230,7 @@ async function team() {
 
 // ---------- trucks ----------
 async function trucks() {
-  const main = screen({ title: 'Trucks', back: '#/more', nav: false });
+  const main = screen({ title: guided ? 'Setup: trucks' : 'Trucks', back: guided ? '#/setup/team' : '#/more', nav: false });
   if (needOnline(main)) return;
   const d = await api('GET', '/api/team');
   const kinds = { flatbed: 'Flatbed', 'wheel-lift': 'Wheel-lift', heavy: 'Heavy wrecker', other: 'Other' };
@@ -235,6 +255,7 @@ async function trucks() {
       try { await api('PATCH', `/api/trucks/${t.id}`, { active: !t.active }); s.close(); await saved(); trucks(); } catch (err) { s.el.querySelector('#terr').textContent = err.message; }
     });
   };
+  guideBits(main, 'trucks', '#/setup/done');
   main.querySelector('#add').onclick = () => edit(null);
   for (const b of main.querySelectorAll('[data-t]')) b.onclick = () => edit(d.trucks.find((t) => t.id === b.dataset.t));
 }
@@ -300,7 +321,8 @@ async function plan() {
   }[a.state];
   main.innerHTML = `<div class="banner ${a.state === 'paid' || a.state === 'trial' ? 'green' : 'red'}">${esc(stateText)}</div>
     <div class="section-title">Plans (US dollars a month)</div>
-    <div class="card tight">${d.plans.map((p) => `<div class="row"><div class="grow"><div class="t">${esc(p.name)} ${p.id === d.plan_id ? '<span class="badge green">your plan</span>' : ''}</div><div class="s">${p.max_trucks ? `Up to ${p.max_trucks} truck${p.max_trucks === 1 ? '' : 's'}` : 'Any number of trucks'} · every feature</div></div><div class="r"><b>${esc(usd(p.price_usd_cents))}</b></div></div>`).join('')}</div>
+    <p class="soft mb0">Every plan has unlimited drivers, unlimited tows and every feature.</p>
+    <div class="card tight">${d.plans.map((p) => `<div class="row"><div class="grow"><div class="t">${esc(p.name)} ${p.id === d.plan_id ? '<span class="badge green">your plan</span>' : ''}</div><div class="s">${p.max_trucks ? `Up to ${p.max_trucks} truck${p.max_trucks === 1 ? '' : 's'}` : 'Any number of trucks'} · unlimited drivers, unlimited tows · every feature</div></div><div class="r"><b>${esc(usd(p.price_usd_cents))}</b></div></div>`).join('')}</div>
     <p class="soft">You have ${d.trucks} truck${d.trucks === 1 ? '' : 's'} on the road. To change plan, message Marlon Tow.</p>
     ${d.paypal_link ? `<a class="btn primary block" href="${esc(d.paypal_link)}" target="_blank" rel="noopener">Pay with PayPal</a><p class="soft center mt">Put your company name in the PayPal note. Your plan is marked paid once the payment is checked.</p>`
     : '<div class="card soft">Online payment is not switched on yet. Message Marlon Tow to pay.</div>'}

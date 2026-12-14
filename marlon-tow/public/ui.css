@@ -237,3 +237,66 @@ details.more summary::-webkit-details-marker { display: none; }
   .stat .v { font-size: 22px; }
   .kv { grid-template-columns: 98px 1fr; }
 }
+
+/* Country search box on sign-up: type and pick (typing "J" shows Jamaica). */
+.f.combo { position: relative; margin-bottom: 12px; }
+.f.combo label > span { display: block; font-size: 13px; font-weight: 650; color: var(--soft); margin-bottom: 5px; }
+.combo-list { position: absolute; z-index: 20; left: 0; right: 0; top: 100%; margin: 4px 0 0; padding: 4px; list-style: none; background: var(--card2); border: 1px solid var(--line); border-radius: 11px; max-height: 280px; overflow-y: auto; box-shadow: 0 12px 30px rgba(0, 0, 0, .45); }
+.combo-list li { padding: 12px; border-radius: 8px; cursor: pointer; font-size: 16px; }
+.combo-list li.on, .combo-list li:hover { background: var(--line); }
+.combo-list li[aria-selected="true"] { color: var(--accent); font-weight: 650; }
+.combo-list li.none { color: var(--soft); cursor: default; }
+#s-taken { margin: 4px 0 12px; }
+
+/* First load of the app page: if the app has not started after 10 seconds (the app file itself did not download),
+   the "Loading" text gives way to a Try again link. Pure CSS, so it works even when no script has arrived. */
+.boot { display: grid; }
+.boot > * { grid-area: 1 / 1; }
+.boot .spin { animation: boot-out 0s linear 10s forwards; }
+.boot .boot-slow { text-align: center; padding: 40px 20px; opacity: 0; pointer-events: none; animation: boot-in 0s linear 10s forwards; }
+.boot .boot-slow h2 { margin: 8px 0; }
+@keyframes boot-out { to { opacity: 0; } }
+@keyframes boot-in { to { opacity: 1; pointer-events: auto; } }
+
+/* New tow: three steps (car, extras, check) */
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 12px; }
+.steps button { border: 1px solid var(--line); background: var(--card); color: var(--soft); border-radius: 11px; padding: 10px 4px; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.steps button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.snap { display: flex; gap: 14px; align-items: center; padding: 16px; margin-bottom: 8px; border-radius: var(--radius); border: 2px dashed var(--accent); background: var(--card); cursor: pointer; }
+.snap .ic { font-size: 34px; }
+.snap b { display: block; font-size: 17px; }
+.snap small { display: block; margin-top: 2px; }
+.snap.done { border-style: solid; }
+input.ai { border-color: var(--green); }
+#gps-note.warn { color: var(--amber, #f5a524); display: block; line-height: 1.4; margin-top: 6px; }
+.tiles { display: grid; gap: 8px; margin-bottom: 12px; }
+.tile { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 12px 14px; border: 2px solid var(--line); border-radius: var(--radius); background: var(--card); cursor: pointer; }
+.tile input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.tile .tk { width: 28px; height: 28px; flex: none; border-radius: 8px; border: 2px solid var(--soft); display: grid; place-items: center; font-weight: 900; color: var(--accent-ink); }
+.tile b { display: block; font-size: 16.5px; }
+.tile small { display: block; }
+.tile:has(input:checked) { border-color: var(--accent); background: rgba(245, 165, 36, 0.12); }
+.tile:has(input:checked) .tk { background: var(--accent); border-color: var(--accent); }
+.tile:has(input:checked) .tk::after { content: '✓'; }
+.tile:has(input:focus-visible) { outline: 2px solid var(--accent); }
+.ck { padding: 4px 14px; }
+.ckrow { display: grid; grid-template-columns: 112px 1fr; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.ckrow:last-child { border-bottom: 0; }
+.ckrow > span { color: var(--soft); font-size: 14px; }
+.ckrow input, .ckrow select { padding: 9px 10px; background: transparent; border-color: transparent; }
+.ckrow input:focus, .ckrow select:focus { background: var(--bg2); border-color: var(--accent); }
+.ckrow.miss > span { color: var(--red); font-weight: 700; }
+.ckrow.miss input { border-color: var(--red); background: var(--red-bg); }
+.chips.wrap { flex-wrap: wrap; overflow: visible; }
+/* How they paid */
+.pay3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 6px; }
+.pm { border: 2px solid var(--line); background: var(--card); color: var(--text); border-radius: var(--radius); padding: 12px 4px; font: inherit; font-weight: 700; font-size: 14.5px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.pm .ic { font-size: 24px; }
+.pm.on { border-color: var(--accent); background: rgba(245, 165, 36, 0.14); }
+/* First-time setup guide */
+.guide { display: flex; gap: 12px; align-items: flex-start; border: 1px solid var(--accent); background: rgba(245, 165, 36, 0.1); border-radius: var(--radius); padding: 13px 14px; margin-bottom: 12px; }
+.guide .t { flex: 1; font-weight: 600; line-height: 1.4; }
+.guide .t small { display: block; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 2px; }
+.mute { flex: none; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 10px; padding: 7px 10px; font: inherit; font-size: 14px; cursor: pointer; }
+.welcome { text-align: center; padding: 26px 8px; }
+.welcome .ic { font-size: 54px; }

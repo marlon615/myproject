@@ -12,6 +12,7 @@ import * as J from './api/jobs.js';
 import * as P from './api/pound.js';
 import * as V from './api/verify.js';
 import * as O from './api/owner.js';
+import * as Vision from './api/vision.js';
 
 const api = new Router();
 /** The route table, exported so tests can check that every call the pages make has a route. */
@@ -56,6 +57,8 @@ u('get', '/api/photos/:id', J.getPhoto);
 u('post', '/api/jobs/:id/release', J.release, { boss: true });
 u('post', '/api/jobs/:id/approve-release', J.approveRelease, { boss: true });
 u('post', '/api/jobs/:id/cancel', J.cancel, { boss: true });
+u('delete', '/api/jobs/:id', J.remove, { boss: true });
+u('post', '/api/vision/car', Vision.readCar);
 u('post', '/api/payments/:id/void', J.voidPay, { boss: true });
 u('get', '/api/payments/:id/pdf', J.paymentPdf);
 u('get', '/api/dashboard', J.dashboard, { boss: true });
@@ -162,12 +165,50 @@ const PAGES = [
   [/^\/owner\/?$/, '/owner.html'],
 ];
 
-async function page(request, env, url, file) {
+/**
+ * The signed-in person's details (and the boss's dashboard) written into the app page, so a phone on weak signal
+ * draws the app straight away instead of waiting for two more answers from the server. The page is never stored by
+ * the browser (no-store), and the app's offline helper strips this out before keeping a copy.
+ */
+async function bootData(request, env, exec, url) {
+  const get = async (path) => {
+    const u = new URL(path, url.origin);
+    const res = await handleApi(new Request(u, { headers: request.headers }), env, exec, u);
+    return res.ok ? res.json() : null;
+  };
+  try {
+    const me = await get('/api/me');
+    if (!me) return null;
+    const boot = { at: Date.now(), me };
+    if (me.user.role === 'boss' && me.access?.usable) boot.dashboard = await get('/api/dashboard').catch(() => null);
+    return boot;
+  } catch {
+    return null; // not signed in, or anything else: the app asks the server itself
+  }
+}
+
+async function page(request, env, url, file, exec) {
   const res = await env.ASSETS.fetch(new Request(new URL(file, url.origin), { method: 'GET' }));
   if (!res.ok) return res;
   let html = await res.text();
+  // Deployed: each page loads its one bundled, minified script instead of the script and its imports.
+  for (const [src, bundled] of Object.entries(env.ASSETS.bundles || {})) {
+    html = html.replace(`<script type="module" src="${src}"></script>`, `<script type="module" src="${bundled}"></script>`);
+  }
   html = html.replaceAll('__APP_NAME__', APP_NAME).replaceAll('__COMPANY__', COMPANY)
     .replaceAll('__YEAR__', String(new Date(nowMs(env)).getUTCFullYear()));
+  const bundles = env.ASSETS.bundles || {};
+  if (file === '/index.html' && bundles['/app.js']) {
+    // The front page fetches the app file quietly while the person types, so the app opens at once after log-in.
+    html = html.replace('</head>', () => `<meta name="mt-app-bundle" content="${bundles['/app.js']}">\n</head>`);
+  }
+  if (file === '/app.html' && request.method === 'GET' && /^\/app\/?$/.test(url.pathname)) {
+    const boot = await bootData(request, env, exec, url);
+    if (boot) {
+      const data = JSON.stringify(boot).replace(/</g, '\\u003c');
+      html = html.replace('<script type="module"', () => `<script type="application/json" id="boot">${data}</script>\n<script type="module"`);
+    }
+  }
   const privatePage = /^\/(owner|pound|join|v)\b/.test(url.pathname);
   return new Response(html, {
     headers: {
@@ -209,7 +250,7 @@ export async function handleFetch(request, env, exec) {
     const pdf = /^\/v\/([a-f0-9]{24})\/pdf$/.exec(url.pathname);
     if (pdf && request.method === 'GET') return await V.pdf({ request, env, url, params: { token: pdf[1] }, baseUrl: baseUrl(env, url) });
     if (request.method === 'GET' || request.method === 'HEAD') {
-      for (const [re, file] of PAGES) if (re.test(url.pathname)) return await page(request, env, url, file);
+      for (const [re, file] of PAGES) if (re.test(url.pathname)) return await page(request, env, url, file, exec);
       const res = await env.ASSETS.fetch(request);
       if (res.status !== 404) {
         const h = new Headers(res.headers);

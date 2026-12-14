@@ -61,7 +61,7 @@ test('Every API call the pages make has a matching server route', () => {
   for (const f of js) {
     const src = readFileSync(f, 'utf8');
     for (const m of src.matchAll(/api\('([A-Z]+)',\s*([`'])(\/api\/[^`'?]*)/g)) calls.add(`${m[1]} ${m[3]}`);
-    for (const m of src.matchAll(/fetch\(([`'])(\/api\/[^`'?]*)/g)) calls.add(`PUT ${m[2]}`);
+    for (const m of src.matchAll(/fetch\(([`'])(\/api\/[^`'?]*)[`'?][^{]*\{\s*method:\s*'([A-Z]+)'/g)) calls.add(`${m[3]} ${m[2]}`);
   }
   assert.ok(calls.size > 40, `found ${calls.size} calls`);
   for (const c of calls) {

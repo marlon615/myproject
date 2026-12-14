@@ -1,9 +1,9 @@
 // Jobs on the phone: the new-tow form (both job types), job lists, the job page, drop-off, payments and receipts.
 import {
-  api, esc, toast, sheet, confirmSheet, fmtWhen, fmtTime, toLocalInput, fromLocalInput, newId, waUrl, shareFile, copyText, qrSvg, moneyField,
+  api, esc, toast, sheet, confirmSheet, fmtWhen, fmtTime, toLocalInput, fromLocalInput, newId, waUrl, copyText, qrSvg, moneyField,
   parseMoney, moneyInput,
 } from '../common.js';
-import { computeBill, intlPhone, straightDistance, vehicleName, JOB_TYPES, PAY_METHODS } from '../shared/core.js';
+import { computeBill, intlPhone, isAfterHours, straightDistance, vehicleName, JOB_TYPES, PAY_METHODS } from '../shared/core.js';
 import { S, screen, go } from './state.js';
 
 const STATUS = {
@@ -110,11 +110,42 @@ export function pickType() {
     </div>`;
 }
 
-function getPosition(timeout = 12000) {
-  return new Promise((resolve) => {
-    if (!navigator.geolocation) return resolve(null);
-    navigator.geolocation.getCurrentPosition((p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }), () => resolve(null), { enableHighAccuracy: true, timeout, maximumAge: 60000 });
-  });
+// ---------- where the phone is ----------
+let geoBusy = null;
+/**
+ * Where the phone is: { lat, lng, acc }, or { error: 'denied' } (location blocked for this site) or { error: 'off' }.
+ * One request at a time (iPhone Safari drops a second one), precise first, then a quicker rough fix.
+ */
+export function getPosition(timeout = 12000) {
+  if (geoBusy) return geoBusy;
+  geoBusy = (async () => {
+    if (!navigator.geolocation) return { error: 'off' };
+    const once = (opts) => new Promise((resolve) => {
+      const give = setTimeout(() => resolve({ error: 'off' }), opts.timeout + 20000); // a permission prompt left open
+      try {
+        navigator.geolocation.getCurrentPosition(
+          (p) => { clearTimeout(give); resolve({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }); },
+          (e) => { clearTimeout(give); resolve({ error: e && e.code === 1 ? 'denied' : 'off' }); },
+          opts,
+        );
+      } catch { clearTimeout(give); resolve({ error: 'off' }); }
+    });
+    let r = await once({ enableHighAccuracy: true, timeout, maximumAge: 120000 });
+    if (r.error === 'off') r = await once({ enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
+    return r;
+  })().finally(() => { geoBusy = null; });
+  return geoBusy;
+}
+
+const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+/** What to tell the driver when GPS didn't work. */
+export function gpsHelp(error) {
+  if (error === 'denied') {
+    return isIos()
+      ? 'Location is blocked. On the iPhone open Settings › Privacy & Security › Location Services, make sure it is on, tap Safari Websites and pick While Using the App. Then in Safari tap aA › Website Settings › Location › Allow, and tap Here again. Or type the place.'
+      : 'Location is blocked. Tap the lock or ⓘ beside the web address › Permissions › Location › Allow, then tap Here again. Or type the place.';
+  }
+  return 'Could not find you. Check that Location is on, then tap Here again, or type the place.';
 }
 
 const val = (form, name) => (form.elements[name] ? form.elements[name].value.trim() : undefined);
@@ -123,47 +154,51 @@ const field = (name, label, v, { req = false, type = 'text', ph = '', extra = ''
   <input name="${name}" type="${type}" class="${cls}" value="${esc(v ?? '')}" placeholder="${esc(ph)}" ${extra}></label>`;
 const area = (name, label, v, ph = '') => `<label class="f"><span>${esc(label)}</span><textarea name="${name}" placeholder="${esc(ph)}">${esc(v ?? '')}</textarea></label>`;
 
-function extrasBlock(j, prices) {
+/** Extras as big tick boxes, always in sight. */
+function extrasTiles(j, prices) {
   const list = (prices?.extras || []);
-  if (!list.length) return '';
-  return `<div class="section-title">Extras</div><div class="card">${list.map((e) => `<label class="check"><input type="checkbox" name="x_${esc(e.code)}" ${j?.extras?.[e.code] ? 'checked' : ''}>
-    <span class="grow">${esc(e.label)}${e.code === 'after_hours' ? ' <small>(ticked by itself outside your opening hours)</small>' : ''}</span><span class="soft num">${esc(S.fmt(e.amount))}</span></label>`).join('')}</div>`;
+  if (!list.length) return '<p class="soft">No extras in your prices.</p>';
+  return `<div class="tiles">${list.map((e) => `<label class="tile"><input type="checkbox" name="x_${esc(e.code)}" ${j?.extras?.[e.code] ? 'checked' : ''}>
+    <span class="tk" aria-hidden="true"></span><span class="grow"><b>${esc(e.label)}</b>${e.code === 'after_hours' ? '<small>Ticked by itself outside your opening hours</small>' : ''}</span><span class="num">${esc(S.fmt(e.amount))}</span></label>`).join('')}</div>`;
 }
 
-/** The form for a new job or for changing one. */
-export function form(type, job = null) {
-  const editing = !!job;
-  const j = job || { type, picked_up_at: Date.now(), driver_id: S.boss ? '' : S.user.id };
-  const t = j.type;
-  const pounds = S.me.places.filter((p) => p.kind === 'pound');
-  const prices = editing ? job.prices : S.company.prices;
-  const main = screen({ title: editing ? `Change ${job.job_no_text}` : JOB_TYPES[t], back: editing ? `#/job/${job.id}` : '#/new', nav: false });
-  main.innerHTML = `<form id="f" novalidate>
-    <div class="banner ${t === 'impound' ? 'blue' : 'amber'}" style="display:flex;justify-content:space-between;align-items:center">${typeIcon(t)} ${esc(JOB_TYPES[t])}
-      ${editing && !job.paid_minor ? `<button type="button" class="btn small ghost" id="switch">Change to ${t === 'impound' ? 'crash' : 'impound'}</button>` : ''}</div>
-    <p class="soft">Only the <b style="color:var(--accent)">*</b> boxes are needed. Fill the rest now or later.</p>
+function carCard(j, isNew) {
+  return `<div class="card">
+      ${field('plate', 'Plate', j.plate, { req: isNew, cls: 'plate', ph: 'ABC 123', extra: 'autocapitalize="characters" autocomplete="off" enterkeyhint="next"' })}
+      <div class="two">${field('make', 'Make', j.make, { req: isNew, ph: 'Toyota', extra: 'enterkeyhint="next"' })}${field('model', 'Model', j.model, { ph: 'Corolla', extra: 'enterkeyhint="next"' })}</div>
+      ${field('colour', 'Colour', j.colour, { ph: 'Black', extra: 'enterkeyhint="next"' })}
+      ${field('vehicle_desc', 'No plate? Describe it', j.vehicle_desc, { ph: 'Grey pickup, no plates', extra: 'enterkeyhint="next"' })}
+    </div>`;
+}
 
-    <div class="section-title">Vehicle</div>
-    <div class="card">
-      ${field('plate', 'Plate', j.plate, { cls: 'plate', ph: 'ABC 123', extra: 'autocapitalize="characters" autocomplete="off"' })}
-      <div class="two">${field('make', 'Make', j.make, { ph: 'Toyota' })}${field('colour', 'Colour', j.colour, { ph: 'Black' })}</div>
-      ${field('model', 'Model', j.model, { ph: 'Corolla' })}
-      ${field('vehicle_desc', 'No plate? Describe it', j.vehicle_desc, { ph: 'Grey pickup, no plates' })}
-      <small>Plate or a description is needed.</small>
-    </div>
+function ownerCard(j, isNew) {
+  return `<div class="card">
+      ${field('owner_name', 'Owner or driver name', j.owner_name, { req: isNew, extra: 'autocomplete="off" enterkeyhint="next"' })}
+      ${field('owner_phone', 'Their phone', j.owner_phone, { req: isNew, type: 'tel', extra: 'autocomplete="off" enterkeyhint="done"' })}
+      ${isNew ? '<label class="check"><input type="checkbox" name="no_owner"><span class="grow">Owner not here (abandoned or parked)</span></label>' : ''}
+    </div>`;
+}
 
-    <div class="section-title">Pickup</div>
-    <div class="card">
-      <label class="f"><span>Pickup location <b>*</b></span><div class="inline"><input name="pickup_location" value="${esc(j.pickup_location || '')}" placeholder="Street, town or landmark"><button type="button" class="btn small" id="gps">📍 Here</button></div><small id="gps-note">${j.pickup_lat != null ? 'GPS saved' : ''}</small></label>
+function pickupCard(j) {
+  return `<div class="card">
+      <label class="f"><span>Pickup location <b>*</b></span><div class="inline"><input name="pickup_location" value="${esc(j.pickup_location || '')}" placeholder="Street, town or landmark" enterkeyhint="done"><button type="button" class="btn small" id="gps">📍 Here</button></div><small id="gps-note">${j.pickup_lat != null ? 'GPS saved' : ''}</small></label>
+    </div>`;
+}
+
+function whoCard(j) {
+  return `<div class="card">
       ${field('picked_up_at', 'Time picked up', toLocalInput(j.picked_up_at), { type: 'datetime-local' })}
       <div class="two">
         <label class="f"><span>Driver</span><select name="driver_id">${opt(S.me.team, j.driver_id, 'Not set')}</select></label>
         <label class="f"><span>Truck</span><select name="truck_id">${opt(S.me.trucks, j.truck_id, 'Not set')}</select></label>
       </div>
-    </div>
+    </div>`;
+}
 
-    ${t === 'impound' ? `
-    <div class="section-title">Police</div>
+function typeCard(t, j) {
+  const pounds = S.me.places.filter((p) => p.kind === 'pound');
+  return t === 'impound' ? `
+    <div class="section-title">Police (if you have it)</div>
     <div class="card">
       <div class="two">${field('officer_name', 'Officer name', j.officer_name)}${field('badge_no', 'Badge number', j.badge_no)}</div>
       ${field('police_station', 'Police station', j.police_station)}
@@ -174,92 +209,324 @@ export function form(type, job = null) {
       <datalist id="pounds">${pounds.map((p) => `<option value="${esc(p.name)}">`).join('')}</datalist>
       ${field('pound_address', 'Pound address', j.pound_address)}
     </div>` : `
-    <div class="section-title">Crash</div>
+    <div class="section-title">Crash (if you have it)</div>
     <div class="card">
       ${field('crash_location', 'Crash location', j.crash_location, { ph: 'Same as pickup if empty' })}
-      <div class="two">${field('owner_name', 'Owner or driver', j.owner_name)}${field('owner_phone', 'Their phone', j.owner_phone, { type: 'tel' })}</div>
       <div class="two">${field('insurance_company', 'Insurance company', j.insurance_company)}${field('claim_no', 'Claim number', j.claim_no)}</div>
       <label class="f"><span>Where it's taken</span><input name="taken_to" value="${esc(j.taken_to || '')}" list="places" placeholder="Our yard, body shop, owner's home"></label>
       <datalist id="places">${S.me.places.map((p) => `<option value="${esc(p.name)}">`).join('')}</datalist>
       ${area('crash_details', 'Crash details', j.crash_details, 'What happened, damage')}
-    </div>`}
+    </div>`;
+}
 
-    <details class="more" ${editing ? 'open' : ''}><summary>+ Photos, extras, signature, notes</summary>
-      ${t === 'impound' ? `<div class="card">${field('owner_name', 'Owner or driver', j.owner_name)}${field('owner_phone', 'Their phone', j.owner_phone, { type: 'tel' })}</div>` : ''}
-      ${extrasBlock(j, prices)}
-      ${editing ? '' : `<div class="section-title">Damage photos</div><div class="card"><div class="photos" id="photos"></div></div>`}
-      <div class="section-title">Signature</div>
-      <div class="card">${field('signed_by', 'Signed by', j.signed_by)}<div id="sigbox"></div></div>
-      <div class="section-title">Other</div>
-      <div class="card">${field('vin', 'VIN', j.vin, { extra: 'autocapitalize="characters"' })}${area('notes', 'Notes', j.notes)}</div>
-    </details>
-    <p class="err" id="err"></p>
-    <div class="sticky-save"><button class="btn primary block" type="submit">${editing ? 'Save changes' : 'Save job'}</button></div>
-  </form>`;
+function signOtherCards(j) {
+  return `<div class="section-title">Signature</div>
+    <div class="card">${field('signed_by', 'Signed by', j.signed_by)}<div id="sigbox"></div></div>
+    <div class="section-title">Other</div>
+    <div class="card">${field('vin', 'VIN', j.vin, { extra: 'autocapitalize="characters"' })}${area('notes', 'Notes', j.notes)}</div>`;
+}
 
-  const f = main.querySelector('#f');
+const TEXT_FIELDS = ['plate', 'make', 'model', 'colour', 'vehicle_desc', 'pickup_location', 'officer_name', 'badge_no', 'police_station', 'reason', 'pound_name', 'pound_address',
+  'crash_location', 'owner_name', 'owner_phone', 'insurance_company', 'claim_no', 'taken_to', 'crash_details', 'signed_by', 'vin', 'notes'];
+
+/** Read the boxes of the form. */
+function readForm(f, prices) {
+  const data = {};
+  for (const n of TEXT_FIELDS) { const v = val(f, n); if (v !== undefined) data[n] = v || null; }
+  if (data.plate) data.plate = data.plate.toUpperCase();
+  data.picked_up_at = fromLocalInput(f.elements.picked_up_at.value) || Date.now();
+  data.driver_id = f.elements.driver_id.value || null;
+  data.truck_id = f.elements.truck_id.value || null;
+  const extras = {};
+  for (const x of prices?.extras || []) { const box = f.elements['x_' + x.code]; if (box?.checked) extras[x.code] = 1; }
+  return { data, extras };
+}
+
+/** What a new job still needs before it can be saved: plate (or a description), the car, owner name and phone. */
+function carMissing(f) {
+  const v = (n) => val(f, n);
+  const miss = [];
+  if (!v('plate') && !v('vehicle_desc')) miss.push('plate');
+  if (!v('make') && !v('model') && !v('vehicle_desc')) miss.push('make');
+  if (!f.elements.no_owner?.checked) {
+    if (!v('owner_name')) miss.push('owner_name');
+    if (!v('owner_phone')) miss.push('owner_phone');
+  }
+  return miss;
+}
+const MISSING_TEXT = { plate: 'the plate', make: 'the make or model', owner_name: 'the owner or driver name', owner_phone: 'their phone', pickup_location: 'the pickup place' };
+
+/** The form for a new job (three steps: car, extras, check) or for changing one (one page). */
+export function form(type, job = null) {
+  return job ? editForm(job) : newForm(type);
+}
+
+function wirePickup(main, f, j) {
   let gps = j.pickup_lat != null ? { lat: j.pickup_lat, lng: j.pickup_lng } : null;
   const note = main.querySelector('#gps-note');
-  main.querySelector('#gps').onclick = async () => {
+  const btn = main.querySelector('#gps');
+  btn.onclick = async () => {
     note.textContent = 'Finding you…';
+    btn.disabled = true;
     const p = await getPosition();
-    if (!p) { note.textContent = 'Could not get GPS. Type the place instead.'; return; }
+    btn.disabled = false;
+    if (p.error) { note.textContent = gpsHelp(p.error); note.classList.add('warn'); return; }
+    note.classList.remove('warn');
     gps = p;
     if (!f.elements.pickup_location.value.trim()) f.elements.pickup_location.value = `GPS ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`;
     note.textContent = `GPS saved (about ${Math.round(p.acc)} m)`;
   };
-  // Try GPS quietly for a new job, so distance can be worked out at drop-off.
-  if (!editing) getPosition(20000).then((p) => { if (p && !gps) { gps = p; note.textContent = 'GPS saved'; } });
   for (const b of main.querySelectorAll('[data-reason]')) b.onclick = () => { f.elements.reason.value = b.dataset.reason; };
+  return { get gps() { return gps; }, set gps(p) { gps = p; note.textContent = 'GPS saved'; } };
+}
+
+function newForm(t) {
+  const j = { type: t, picked_up_at: Date.now(), driver_id: S.boss ? '' : S.user.id };
+  const prices = S.company.prices;
+  if (isAfterHours(S.company, j.picked_up_at) && prices?.extras?.some((e) => e.code === 'after_hours')) j.extras = { after_hours: 1 };
+  const id = newId(); // one id for this form: even if Save is sent twice, the office makes one job
+  const main = screen({ title: JOB_TYPES[t], back: '#/new', nav: false });
+  main.innerHTML = `<form id="f" novalidate>
+    <div class="steps" role="tablist">
+      <button type="button" class="on" data-go="1">1 · Car</button><button type="button" data-go="2">2 · Extras</button><button type="button" data-go="3">3 · Check</button>
+    </div>
+    <section data-step="1">
+      <label class="snap" id="snap"><span class="ic">📷</span><span><b>Photo of the car</b><small>Front or back, with the plate showing. It fills in the car for you and is the first damage photo.</small></span>
+        <input type="file" accept="image/*" capture="environment" hidden></label>
+      <p class="soft" id="snap-note"></p>
+      ${carCard(j, true)}
+      ${ownerCard(j, true)}
+      ${pickupCard(j)}
+      <p class="soft center">Fill the <b style="color:var(--accent)">*</b> boxes. When you close the keyboard, the extras come up.</p>
+    </section>
+    <section data-step="2" hidden>
+      <div class="section-title">Extras</div>
+      ${extrasTiles(j, prices)}
+      <div class="section-title">Damage photos</div><div class="card"><div class="photos" id="photos"></div></div>
+      ${typeCard(t, j)}
+      <div class="section-title">Driver and time</div>
+      ${whoCard(j)}
+      ${signOtherCards(j)}
+      <button type="button" class="btn primary block" id="to-check">Check job</button>
+    </section>
+    <section data-step="3" hidden>
+      <div id="check"></div>
+      <p class="err" id="err"></p>
+      <div class="sticky-save"><button class="btn primary block" type="submit" id="save">Save job</button></div>
+    </section>
+  </form>`;
+
+  const f = main.querySelector('#f');
+  const pick = wirePickup(main, f, j);
+  // Try GPS quietly, so the pickup place and the distance at drop-off fill themselves.
+  getPosition(20000).then((p) => { if (p.lat != null && !pick.gps) { pick.gps = p; if (!f.elements.pickup_location.value.trim()) f.elements.pickup_location.value = `GPS ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`; } });
+
+  const photos = [];
+  const drawPhotos = photoPicker(main.querySelector('#photos'), photos);
+  const sig = signaturePad(main.querySelector('#sigbox'), null);
+
+  // Steps
+  let step = 1;
+  let advanced = false;
+  const show = (n) => {
+    step = n;
+    for (const s of main.querySelectorAll('[data-step]')) s.hidden = Number(s.dataset.step) !== n;
+    for (const b of main.querySelectorAll('[data-go]')) b.classList.toggle('on', Number(b.dataset.go) === n);
+    if (n === 3) drawCheck();
+    window.scrollTo(0, 0);
+  };
+  for (const b of main.querySelectorAll('[data-go]')) b.onclick = () => show(Number(b.dataset.go));
+  main.querySelector('#to-check').onclick = () => show(3);
+
+  // Move on to the extras by itself, once, when the must-have boxes are filled and the keyboard closes (never while typing).
+  const typing = () => { const a = document.activeElement; return !!a && f.contains(a) && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !['checkbox', 'radio', 'file', 'button'].includes(a.type))); };
+  const tryAdvance = () => {
+    if (step !== 1 || advanced || carMissing(f).length || !document.body.contains(f)) return;
+    advanced = true;
+    show(2);
+    toast('Car done. Tick any extras.');
+  };
+  f.addEventListener('focusout', () => setTimeout(() => { if (!typing()) tryAdvance(); }, 120));
+  f.elements.no_owner.addEventListener('change', () => { if (!typing()) tryAdvance(); });
+  const vv = window.visualViewport;
+  if (vv) {
+    let tallest = vv.height;
+    const onResize = () => {
+      if (!document.body.contains(f)) { vv.removeEventListener('resize', onResize); return; }
+      if (vv.height > tallest - 80) { // the keyboard went down (Android can hide it without leaving the box)
+        tallest = Math.max(tallest, vv.height);
+        if (step === 1 && !advanced && !carMissing(f).length) { document.activeElement?.blur?.(); tryAdvance(); }
+      }
+    };
+    vv.addEventListener('resize', onResize);
+  }
+  // The after-hours tick follows the pickup time until the driver touches it.
+  const ah = f.elements.x_after_hours;
+  let ahTouched = false;
+  ah?.addEventListener('change', () => { ahTouched = true; });
+  f.elements.picked_up_at.addEventListener('change', () => {
+    if (ah && !ahTouched) ah.checked = isAfterHours(S.company, fromLocalInput(f.elements.picked_up_at.value) || Date.now());
+  });
+
+  // The car photo: first damage photo, and it reads the plate, make, model and colour.
+  const snapNote = main.querySelector('#snap-note');
+  let filled = {};
+  main.querySelector('#snap input').onchange = async (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    snapNote.textContent = 'Saving the photo…';
+    const blob = await compressImage(file);
+    if (blob.size > 6 * 1024 * 1024) { snapNote.textContent = 'That photo is too big. Try again.'; return; }
+    if (photos.includes(photos.carPhoto)) photos.splice(photos.indexOf(photos.carPhoto), 1);
+    photos.carPhoto = { blob, url: URL.createObjectURL(blob) };
+    photos.unshift(photos.carPhoto);
+    drawPhotos();
+    main.querySelector('#snap').classList.add('done');
+    if (!navigator.onLine) { snapNote.textContent = 'Photo saved. No signal to read it, so type the car details.'; return; }
+    snapNote.textContent = 'Reading the car…';
+    try {
+      const small = await compressImage(file, 1024, 0.7);
+      const r = await fetch('/api/vision/car', { method: 'POST', headers: { 'content-type': small.type || 'image/jpeg' }, body: small, credentials: 'same-origin' });
+      const car = r.ok ? await r.json() : { available: false };
+      if (!car.available) { snapNote.textContent = 'Photo saved. Type the car details.'; return; }
+      if (!car.found) { snapNote.textContent = 'Photo saved. Could not read the car, so type it in.'; return; }
+      const got = [];
+      for (const k of ['plate', 'make', 'model', 'colour']) {
+        const box = f.elements[k];
+        // Fill empty boxes, or ones the last photo filled; never what the driver typed.
+        if (car[k] && (!box.value.trim() || box.value === filled[k])) { box.value = car[k]; filled[k] = car[k]; got.push(k); }
+      }
+      snapNote.textContent = got.length ? 'Filled in from the photo. Check it and fix anything wrong.' : 'Photo saved.';
+      for (const k of got) f.elements[k].classList.add('ai');
+    } catch {
+      snapNote.textContent = 'Photo saved. Type the car details.';
+    }
+  };
+
+  // The check page: everything on the job, each box can be fixed right here.
+  const check = main.querySelector('#check');
+  const ROWS = [['plate', 'Plate'], ['make', 'Make'], ['model', 'Model'], ['colour', 'Colour'], ['vehicle_desc', 'Description'],
+    ['owner_name', 'Owner or driver'], ['owner_phone', 'Their phone', 'tel'], ['pickup_location', 'Pickup'],
+    ...(t === 'impound' ? [['officer_name', 'Officer'], ['badge_no', 'Badge'], ['police_station', 'Station'], ['reason', 'Reason'], ['pound_name', 'Pound'], ['pound_address', 'Pound address']]
+      : [['crash_location', 'Crash at'], ['insurance_company', 'Insurance'], ['claim_no', 'Claim'], ['taken_to', 'Taken to'], ['crash_details', 'Crash details']]),
+    ['vin', 'VIN'], ['notes', 'Notes']];
+  const ALWAYS = new Set(['plate', 'make', 'model', 'colour', 'owner_name', 'owner_phone', 'pickup_location']);
+  function drawCheck() {
+    const miss = new Set([...carMissing(f), ...(!val(f, 'pickup_location') && !pick.gps ? ['pickup_location'] : [])]);
+    const noOwner = f.elements.no_owner.checked;
+    const rows = ROWS.filter(([n]) => (ALWAYS.has(n) && !(noOwner && n.startsWith('owner_'))) || val(f, n) || miss.has(n));
+    const { data, extras } = readForm(f, prices);
+    const bill = computeBill({ ...data, type: t, prices, extras, paid_minor: 0 }, S.company, Date.now());
+    check.innerHTML = `<div class="banner ${t === 'impound' ? 'blue' : 'amber'}">${typeIcon(t)} ${esc(JOB_TYPES[t])}. Check everything. Tap any box to fix it.</div>
+      ${miss.size ? `<div class="banner red">Still needed: ${esc([...miss].map((m) => MISSING_TEXT[m]).join(', '))}</div>` : ''}
+      <div class="card ck">${rows.map(([n, l, type]) => `<label class="ckrow ${miss.has(n) ? 'miss' : ''}"><span>${esc(l)}</span><input data-k="${n}" type="${type || 'text'}" value="${esc(f.elements[n].value)}" placeholder="${miss.has(n) ? 'Needed' : ''}"></label>`).join('')}
+        <label class="ckrow"><span>Picked up</span><input data-k="picked_up_at" type="datetime-local" value="${esc(f.elements.picked_up_at.value)}"></label>
+        <label class="ckrow"><span>Driver</span><select data-k="driver_id">${opt(S.me.team, f.elements.driver_id.value, 'Not set')}</select></label>
+        <label class="ckrow"><span>Truck</span><select data-k="truck_id">${opt(S.me.trucks, f.elements.truck_id.value, 'Not set')}</select></label>
+      </div>
+      <div class="section-title">Extras</div>
+      <div class="chips wrap">${(prices?.extras || []).map((e) => `<button type="button" class="chip ${extras[e.code] ? 'on' : ''}" data-x="${esc(e.code)}">${extras[e.code] ? '✓ ' : ''}${esc(e.label)}</button>`).join('') || '<span class="soft">None</span>'}</div>
+      <div class="section-title">Photos and signature</div>
+      <div class="card"><div class="photos">${photos.map((p, i) => `<div class="ph"><img src="${p.url}" alt="Photo ${i + 1}"></div>`).join('') || '<p class="soft mb0">No photos.</p>'}</div>
+        <p class="soft mt mb0">${sig.value() ? `Signed${val(f, 'signed_by') ? ' by ' + esc(val(f, 'signed_by')) : ''} ✓` : 'Not signed.'} <a href="#" data-back2="2">Change</a></p></div>
+      ${billCard(bill, { title: 'Bill so far' })}`;
+    for (const el of check.querySelectorAll('[data-k]')) {
+      el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => {
+        f.elements[el.dataset.k].value = el.value;
+        f.elements[el.dataset.k].dispatchEvent(new Event('change'));
+      });
+      el.addEventListener('change', () => { if (el.closest('.miss') && el.value.trim()) drawCheck(); });
+    }
+    for (const c of check.querySelectorAll('[data-x]')) {
+      c.onclick = () => { const box = f.elements['x_' + c.dataset.x]; box.checked = !box.checked; if (c.dataset.x === 'after_hours') ahTouched = true; drawCheck(); };
+    }
+    check.querySelector('[data-back2]').onclick = (e) => { e.preventDefault(); show(2); };
+  }
+
+  // One Save. Locked while saving; one tap makes one job, then the job opens.
+  let saving = false;
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    if (step !== 3) { document.activeElement?.blur?.(); tryAdvance(); return; } // the keyboard's Go button
+    if (saving) return;
+    const err = main.querySelector('#err');
+    err.textContent = '';
+    const miss = [...carMissing(f), ...(!val(f, 'pickup_location') && !pick.gps ? ['pickup_location'] : [])];
+    if (miss.length) { err.textContent = `Add ${miss.map((m) => MISSING_TEXT[m]).join(', ')}.`; drawCheck(); return; }
+    const { data, extras } = readForm(f, prices);
+    if (data.picked_up_at > Date.now() + 5 * 60000) { err.textContent = 'Pickup time is in the future.'; return; }
+    if (t === 'crash' && !data.crash_location) data.crash_location = data.pickup_location;
+    if (pick.gps) { data.pickup_lat = pick.gps.lat; data.pickup_lng = pick.gps.lng; }
+    const sigVal = sig.value();
+    saving = true;
+    const btn = main.querySelector('#save');
+    btn.disabled = true;
+    btn.textContent = 'Saving…';
+    try {
+      await S.off.enqueue('job.create', { ...data, id, type: t, extras, ...(sigVal ? { signature: sigVal } : {}) });
+      for (const p of photos) await S.off.addPhoto(id, p.blob);
+    } catch (x) {
+      saving = false; btn.disabled = false; btn.textContent = 'Save job';
+      err.textContent = 'Could not save on this phone. Try again.';
+      return;
+    }
+    toast(navigator.onLine ? 'Job saved' : 'Saved on this phone. It sends when you have signal.');
+    // Open the new job in place of the form, so Back doesn't bring the form up again.
+    sessionStorage.setItem('mt-in-app', '1');
+    history.replaceState(null, '', `#/job/${id}`);
+    S.reroute();
+  };
+}
+
+function editForm(job) {
+  const j = job;
+  const t = j.type;
+  const prices = job.prices;
+  const main = screen({ title: `Change ${job.job_no_text}`, back: `#/job/${job.id}`, nav: false });
+  main.innerHTML = `<form id="f" novalidate>
+    <div class="banner ${t === 'impound' ? 'blue' : 'amber'}" style="display:flex;justify-content:space-between;align-items:center">${typeIcon(t)} ${esc(JOB_TYPES[t])}
+      ${!job.paid_minor ? `<button type="button" class="btn small ghost" id="switch">Change to ${t === 'impound' ? 'crash' : 'impound'}</button>` : ''}</div>
+    <div class="section-title">Vehicle</div>${carCard(j, false)}
+    <div class="section-title">Owner or driver</div>${ownerCard(j, false)}
+    <div class="section-title">Pickup</div>${pickupCard(j)}${whoCard(j)}
+    <div class="section-title">Extras</div>${extrasTiles(j, prices)}
+    ${typeCard(t, j)}
+    ${signOtherCards(j)}
+    <p class="err" id="err"></p>
+    <div class="sticky-save"><button class="btn primary block" type="submit" id="save">Save changes</button></div>
+  </form>`;
+  const f = main.querySelector('#f');
+  const pick = wirePickup(main, f, j);
   main.querySelector('#switch')?.addEventListener('click', async () => {
     if (await confirmSheet('Change job type?', `This job becomes a ${t === 'impound' ? 'crash recovery' : 'police impound'} job and its price changes to match.`, { yes: 'Change type' })) {
       await S.off.enqueue('job.update', { id: job.id, type: t === 'impound' ? 'crash' : 'impound' });
       go(`#/job/${job.id}`);
     }
   });
-
-  const photos = [];
-  if (!editing) photoPicker(main.querySelector('#photos'), photos);
   const sig = signaturePad(main.querySelector('#sigbox'), j.signature);
-
+  let saving = false;
   f.onsubmit = async (e) => {
     e.preventDefault();
+    if (saving) return;
     const err = main.querySelector('#err');
     err.textContent = '';
-    const data = {};
-    const names = ['plate', 'make', 'model', 'colour', 'vehicle_desc', 'pickup_location', 'officer_name', 'badge_no', 'police_station', 'reason', 'pound_name', 'pound_address',
-      'crash_location', 'owner_name', 'owner_phone', 'insurance_company', 'claim_no', 'taken_to', 'crash_details', 'signed_by', 'vin', 'notes'];
-    for (const n of names) { const v = val(f, n); if (v !== undefined) data[n] = v || null; }
-    if (data.plate) data.plate = data.plate.toUpperCase();
-    if (!data.pickup_location && !gps) { err.textContent = 'Add the pickup location, or tap 📍 Here.'; return; }
+    const { data, extras } = readForm(f, prices);
+    if (!data.pickup_location && !pick.gps) { err.textContent = 'Add the pickup location, or tap 📍 Here.'; return; }
     if (!data.plate && !data.vehicle_desc && !data.make && !data.model && !data.colour) { err.textContent = 'Enter the plate, or describe the vehicle.'; return; }
-    if (t === 'crash' && !data.crash_location && !editing) data.crash_location = data.pickup_location;
-    data.picked_up_at = fromLocalInput(f.elements.picked_up_at.value) || Date.now();
     if (data.picked_up_at > Date.now() + 5 * 60000) { err.textContent = 'Pickup time is in the future.'; return; }
-    data.driver_id = f.elements.driver_id.value || null;
-    data.truck_id = f.elements.truck_id.value || null;
-    if (gps) { data.pickup_lat = gps.lat; data.pickup_lng = gps.lng; }
-    const extras = {};
-    let anyExtraBox = false;
-    for (const x of prices?.extras || []) { const box = f.elements['x_' + x.code]; if (box) { anyExtraBox = true; if (box.checked) extras[x.code] = 1; } }
-    const sigVal = sig.value();
-    if (editing) {
-      const changes = { id: job.id };
-      for (const [k, v] of Object.entries(data)) if ((job[k] ?? null) !== v) changes[k] = v;
-      if (anyExtraBox && JSON.stringify(extras) !== JSON.stringify(Object.fromEntries(Object.entries(job.extras || {}).filter(([, n]) => n > 0)))) changes.extras = extras;
-      if (sig.changed) changes.signature = sigVal;
-      if (Object.keys(changes).length > 1) await S.off.enqueue('job.update', changes);
-      toast('Saved');
-      go(`#/job/${job.id}`);
-      return;
-    }
-    const id = newId();
-    // Extras: if the driver didn't open the extras, let the server tick "after hours" by itself.
-    const extrasOpen = main.querySelector('details.more').open;
-    await S.off.enqueue('job.create', { ...data, id, type: t, ...(extrasOpen ? { extras } : {}), ...(sigVal ? { signature: sigVal } : {}) });
-    for (const p of photos) await S.off.addPhoto(id, p.blob);
-    toast(navigator.onLine ? 'Job saved' : 'Saved on this phone. It sends when you have signal.');
-    go(`#/job/${id}`);
+    if (pick.gps) { data.pickup_lat = pick.gps.lat; data.pickup_lng = pick.gps.lng; }
+    const changes = { id: job.id };
+    for (const [k, v] of Object.entries(data)) if ((job[k] ?? null) !== v) changes[k] = v;
+    if (JSON.stringify(extras) !== JSON.stringify(Object.fromEntries(Object.entries(job.extras || {}).filter(([, n]) => n > 0)))) changes.extras = extras;
+    if (sig.changed) changes.signature = sig.value();
+    saving = true;
+    main.querySelector('#save').disabled = true;
+    if (Object.keys(changes).length > 1) await S.off.enqueue('job.update', changes);
+    toast('Saved');
+    sessionStorage.setItem('mt-in-app', '1');
+    history.replaceState(null, '', `#/job/${job.id}`);
+    S.reroute();
   };
 }
 
@@ -300,6 +567,7 @@ function photoPicker(box, photos, onAdd) {
     };
   };
   draw();
+  return draw;
 }
 
 export function signaturePad(box, existing) {
@@ -420,7 +688,8 @@ export async function detail(id) {
     ${S.boss && j.status !== 'cancelled' ? `<div class="section-title">Boss</div><div class="card">
       ${j.status === 'held' && bal > 0 ? `<button class="btn block" id="approve">${j.release_approved ? 'Take back release approval' : 'Approve release before full payment'}</button><div style="height:8px"></div>` : ''}
       ${j.status !== 'released' ? `<button class="btn block" id="adjust">Discount or extra charge</button><div style="height:8px"></div>` : ''}
-      ${!j.paid_minor && !j.local ? '<button class="btn block danger" id="cancel">Cancel this job</button>' : ''}
+      ${!j.paid_minor && !j.local ? '<button class="btn block danger" id="cancel">Cancel this job</button><div style="height:8px"></div>' : ''}
+      ${!j.paid_minor ? '<button class="btn block danger ghost" id="delete">Delete this job</button><small>For a job made by mistake. Cancel keeps it in the history; delete removes it.</small>' : ''}
     </div>` : ''}`;
 
   // Photos: the server's, the ones waiting on this phone, and add more.
@@ -452,6 +721,17 @@ export async function detail(id) {
     await online(() => api('POST', `/api/jobs/${j.id}/cancel`, {}));
     toast('Job cancelled');
     detail(id);
+  });
+  main.querySelector('#delete')?.addEventListener('click', async () => {
+    if (!(await confirmSheet('Are you sure?', `Delete ${j.job_no_text} (${j.vehicle}) for good, with its photos and history. This can't be undone.`, { yes: 'Yes, delete job', danger: true }))) return;
+    if (!j.local) {
+      try { await online(() => api('DELETE', `/api/jobs/${encodeURIComponent(j.id)}`)); } catch { return; }
+    }
+    await S.off.removeJob(j.id);
+    toast('Job deleted');
+    sessionStorage.setItem('mt-in-app', '1');
+    history.replaceState(null, '', S.boss ? '#/jobs' : '#/');
+    S.reroute();
   });
   for (const b of main.querySelectorAll('[data-pay]')) b.onclick = () => receiptSheet(payments.find((p) => p.id === b.dataset.pay), j);
 }
@@ -494,7 +774,7 @@ function dropSheet(j) {
     if (j.pickup_lat == null) { n.textContent = 'No GPS was saved at pickup, so type the distance.'; return; }
     n.textContent = 'Finding you…';
     here = await getPosition();
-    if (!here) { n.textContent = 'Could not get GPS. Type the distance.'; return; }
+    if (here.error) { n.textContent = here.error === 'denied' ? gpsHelp('denied') : 'Could not get GPS. Type the distance.'; here = null; return; }
     const straight = straightDistance({ lat: j.pickup_lat, lng: j.pickup_lng }, here, unit);
     const road = Math.round(straight * 1.3 * 10) / 10; // roads are about a third longer than a straight line
     f.elements.distance.value = road;
@@ -528,13 +808,24 @@ function dropSheet(j) {
 }
 
 // ---------- payment ----------
-function methodChips(sel = 'cash') {
-  return `<div class="chips" id="methods">${Object.entries(PAY_METHODS).map(([k, l]) => `<button type="button" class="chip ${k === sel ? 'on' : ''}" data-m="${k}">${esc(l)}</button>`).join('')}</div>`;
+/** How they paid: three big buttons, none picked until the driver taps one. */
+const ASK_METHODS = [['cash', '💵', 'Cash'], ['transfer', '🏦', 'Bank transfer'], ['card', '💳', 'Card']];
+function methodChips() {
+  return `<label class="f"><span>How did they pay? <b>*</b></span></label><div class="pay3" id="methods">${ASK_METHODS.map(([k, ic, l]) => `<button type="button" class="pm" data-m="${k}" aria-pressed="false"><span class="ic">${ic}</span>${esc(l)}</button>`).join('')}</div>`;
 }
 function wireChips(root) {
-  let m = 'cash';
-  for (const c of root.querySelectorAll('[data-m]')) c.onclick = () => { m = c.dataset.m; root.querySelectorAll('[data-m]').forEach((x) => x.classList.toggle('on', x === c)); };
+  let m = null;
+  for (const c of root.querySelectorAll('[data-m]')) {
+    c.onclick = () => {
+      m = c.dataset.m;
+      root.querySelectorAll('[data-m]').forEach((x) => { x.classList.toggle('on', x === c); x.setAttribute('aria-pressed', String(x === c)); });
+    };
+  }
   return () => m;
+}
+/** The customer signs when they pay; it goes on the receipt PDF. */
+function paySignature(root, j) {
+  return signaturePad(root.querySelector('#paysig'), j.signature || null);
 }
 
 function paySheet(j) {
@@ -543,21 +834,32 @@ function paySheet(j) {
     <p class="soft">${esc(j.vehicle)} · still owed <b class="money-a">${esc(S.fmt(bal))}</b></p>
     <form id="pf">
       ${moneyField('amount', 'Amount paid', bal, S.cur, { required: true })}
-      <label class="f"><span>How</span></label>${methodChips()}
+      ${methodChips()}
       <div class="two mt">${field('payer_name', 'Paid by', j.owner_name || '')}${field('payer_phone', 'Their phone (for WhatsApp)', j.owner_phone || '', { type: 'tel' })}</div>
+      <label class="f"><span>Customer signs here (goes on the receipt)</span></label><div id="paysig"></div>
       <p class="err" id="perr"></p>
       <button class="btn green block" type="submit">Save payment and make receipt</button>
       <p class="soft center mt">Works with no signal. The receipt number and QR code come when the phone is online.</p>
     </form>`);
   const f = s.el.querySelector('#pf');
   const method = wireChips(s.el);
+  const sig = paySignature(s.el, j);
+  let saving = false;
   f.onsubmit = async (e) => {
     e.preventDefault();
+    if (saving) return;
     const amount = parseMoney(f.elements.amount.value, S.cur);
     if (!amount || amount <= 0) { s.el.querySelector('#perr').textContent = 'Enter the amount paid.'; return; }
+    if (!method()) { s.el.querySelector('#perr').textContent = 'Tap how they paid: cash, bank transfer or card.'; return; }
     if (amount > bal && !(await confirmSheet('More than the bill?', `${S.fmt(amount)} is more than the ${S.fmt(bal)} owed. Save it anyway?`, { yes: 'Save' }))) return;
+    saving = true;
+    f.querySelector('[type=submit]').disabled = true;
     const pid = newId();
-    await S.off.enqueue('payment.create', { id: pid, job_id: j.id, amount_minor: amount, method: method(), payer_name: f.elements.payer_name.value.trim() || null, payer_phone: f.elements.payer_phone.value.trim() || null, paid_at: Date.now() });
+    const payer = f.elements.payer_name.value.trim() || null;
+    await S.off.enqueue('payment.create', {
+      id: pid, job_id: j.id, amount_minor: amount, method: method(), payer_name: payer, payer_phone: f.elements.payer_phone.value.trim() || null, paid_at: Date.now(),
+      ...(sig.value() && sig.changed ? { signature: sig.value(), signed_by: payer } : {}),
+    });
     s.close();
     await afterPayment(j.id, pid);
   };
@@ -582,8 +884,9 @@ function releaseSheet(j) {
     ${billCard(frozen, { title: 'Final bill' })}
     <form id="rf">
       ${mustPay ? `${moneyField('amount', j.release_approved ? 'Amount paid now (release is approved, so part is fine)' : 'Amount paid', bal, S.cur, { required: true })}
-      <label class="f"><span>How</span></label>${methodChips()}
-      <div class="two mt">${field('payer_name', 'Paid by', j.owner_name || '')}${field('payer_phone', 'Their phone (for WhatsApp)', j.owner_phone || '', { type: 'tel' })}</div>` : ''}
+      ${methodChips()}
+      <div class="two mt">${field('payer_name', 'Paid by', j.owner_name || '')}${field('payer_phone', 'Their phone (for WhatsApp)', j.owner_phone || '', { type: 'tel' })}</div>
+      <label class="f"><span>Customer signs here (goes on the receipt)</span></label><div id="paysig"></div>` : ''}
       ${field('released_to', 'Released to', j.owner_name || '', { ph: 'Name of the person collecting' })}
       ${field('release_note', 'Note', '', { ph: 'ID seen, papers checked' })}
       <p class="err" id="rerr"></p>
@@ -591,6 +894,7 @@ function releaseSheet(j) {
     </form>`);
   const f = s.el.querySelector('#rf');
   const method = mustPay ? wireChips(s.el) : null;
+  const sig = mustPay ? paySignature(s.el, j) : null;
   const btn = f.querySelector('[type=submit]');
   if (mustPay) f.elements.amount.oninput = () => { const a = parseMoney(f.elements.amount.value, S.cur) || 0; btn.textContent = `Release and pay ${S.fmt(a)}`; };
   f.onsubmit = async (e) => {
@@ -600,8 +904,14 @@ function releaseSheet(j) {
       const amount = parseMoney(f.elements.amount.value, S.cur);
       if (!amount || amount <= 0) { s.el.querySelector('#rerr').textContent = 'Enter the amount paid.'; return; }
       if (amount < bal && !j.release_approved) { s.el.querySelector('#rerr').textContent = `The full ${S.fmt(bal)} is needed, or approve release first.`; return; }
-      body.payment = { id: newId(), amount_minor: amount, method: method(), payer_name: f.elements.payer_name.value.trim() || null, payer_phone: f.elements.payer_phone.value.trim() || null };
+      if (!method()) { s.el.querySelector('#rerr').textContent = 'Tap how they paid: cash, bank transfer or card.'; return; }
+      const payer = f.elements.payer_name.value.trim() || null;
+      body.payment = {
+        id: newId(), amount_minor: amount, method: method(), payer_name: payer, payer_phone: f.elements.payer_phone.value.trim() || null,
+        ...(sig.value() && sig.changed ? { signature: sig.value(), signed_by: payer } : {}),
+      };
     }
+    if (btn.disabled) return;
     btn.disabled = true;
     try {
       const r = await online(() => api('POST', `/api/jobs/${j.id}/release`, body));
@@ -661,17 +971,34 @@ export function receiptText(p, j) {
 export function receiptSheet(p, j) {
   if (!p) return;
   const phone = intlPhone(p.payer_phone || j?.owner_phone, S.company.dial);
+  const name = `receipt-${p.receipt_no_text}.pdf`;
   const s = sheet(`<h2>${p.void ? 'Void receipt' : 'Receipt'} ${esc(p.receipt_no_text)}</h2>
     ${p.void ? `<div class="banner red">This receipt was voided${p.void_reason ? ': ' + esc(p.void_reason) : ''}.</div>` : ''}
     <div class="center"><div class="qrbox">${qrSvg(p.verify_url, 200)}</div>
       <p class="mt"><b style="font-size:24px">${esc(S.fmt(p.amount_minor))}</b><br><span class="soft">${esc(p.method_label || PAY_METHODS[p.method] || '')} · ${esc(fmtWhen(p.paid_at, S.tz))}</span></p>
       <p class="soft">The pound scans this code to check the tow is paid.</p></div>
-    <div class="btns"><a class="btn" href="${esc(p.pdf_url)}" target="_blank" rel="noopener">Open PDF</a><button class="btn" id="share">Share PDF</button></div>
-    <a class="btn green block" id="wa" href="${esc(waUrl(phone, receiptText(p, j)))}" target="_blank" rel="noopener">WhatsApp${phone ? ' to ' + esc(p.payer_name || '+' + phone) : ''}</a>
-    <div class="btns"><button class="btn" id="copy">Copy link</button>${S.boss && !p.void ? '<button class="btn danger" id="void">Void receipt</button>' : '<button class="btn" data-close>Done</button>'}</div>`);
-  s.el.querySelector('#share').onclick = async () => {
-    const r = await shareFile(p.pdf_url, `receipt-${p.receipt_no_text}.pdf`, receiptText(p, j));
-    if (r === 'downloaded') toast('Receipt saved to the phone');
+    <button class="btn green block" id="wa">WhatsApp the receipt${p.payer_name ? ' to ' + esc(p.payer_name) : ''}</button>
+    <p class="soft center" id="wa-note">Sends the receipt PDF with its QR code. Pick WhatsApp, then the customer.</p>
+    <div class="btns"><a class="btn" href="${esc(p.pdf_url)}" target="_blank" rel="noopener">Open PDF</a><button class="btn" id="copy">Copy link</button></div>
+    <div class="btns">${S.boss && !p.void ? '<button class="btn danger" id="void">Void receipt</button>' : ''}<button class="btn" data-close>Done</button></div>`);
+  // Fetch the receipt PDF as soon as the receipt shows: a phone only lets a tap share a file it already has.
+  let file = null;
+  let failed = false;
+  fetch(p.pdf_url, { credentials: 'same-origin' })
+    .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('no pdf'))))
+    .then((b) => { file = new File([b], name, { type: 'application/pdf' }); })
+    .catch(() => { failed = true; });
+  const canShareFile = (f) => !!(f && navigator.canShare && navigator.share && navigator.canShare({ files: [f] }));
+  const textLink = () => window.open(waUrl(phone, receiptText(p, j)), '_blank');
+  s.el.querySelector('#wa').onclick = () => {
+    if (file && canShareFile(file)) {
+      navigator.share({ files: [file], title: name, text: `Receipt ${p.receipt_no_text} from ${S.company.name}: ${S.fmt(p.amount_minor)} paid.` })
+        .catch((e) => { if (e?.name !== 'AbortError') textLink(); });
+      return;
+    }
+    if (!file && !failed) { toast('Getting the receipt ready. Tap again in a moment.'); return; }
+    // This phone can't hand a file to WhatsApp (most computers): send the receipt's check link as a message instead.
+    textLink();
   };
   s.el.querySelector('#copy').onclick = () => copyText(p.verify_url);
   s.el.querySelector('#void')?.addEventListener('click', async () => {
