@@ -5,6 +5,7 @@ import { S, screen, go } from './app/state.js';
 import * as Jobs from './app/jobs.js';
 import * as Boss from './app/boss.js';
 import * as Cfg from './app/settings.js';
+import * as Setup from './app/setup.js';
 
 S.fmt = (minor) => formatMoney(minor, S.cur);
 
@@ -72,6 +73,9 @@ const ROUTES = [
   [/^#\/money$/, () => Boss.money()],
   [/^#\/more$/, () => Cfg.more()],
   [/^#\/settings\/(company|prices|team|trucks|places|plan|account)$/, (m) => Cfg.page(m[1])],
+  [/^#\/setup$/, () => Setup.welcome()],
+  [/^#\/setup\/(prices|team|trucks)$/, (m) => Cfg.page(m[1], { guide: true })],
+  [/^#\/setup\/done$/, () => Setup.done()],
 ];
 
 let drawing = 0;
@@ -80,6 +84,12 @@ async function reroute() {
   S.route = h;
   markNav();
   if (S.locked && !/^#\/(settings\/(plan|account)|more)$/.test(h)) return lockedScreen();
+  // A new boss's first visit: the setup guide (prices, drivers, trucks) comes first, once each time the app opens.
+  if (Setup.needsSetup()) {
+    sessionStorage.setItem('mt-setup-shown', '1');
+    if (!h.startsWith('#/setup')) return go('#/setup');
+  }
+  if (!h.startsWith('#/setup')) Setup.hush();
   const n = ++drawing;
   for (const [re, fn] of ROUTES) {
     const m = re.exec(h);

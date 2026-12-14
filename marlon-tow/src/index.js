@@ -12,6 +12,7 @@ import * as J from './api/jobs.js';
 import * as P from './api/pound.js';
 import * as V from './api/verify.js';
 import * as O from './api/owner.js';
+import * as Vision from './api/vision.js';
 
 const api = new Router();
 /** The route table, exported so tests can check that every call the pages make has a route. */
@@ -56,6 +57,8 @@ u('get', '/api/photos/:id', J.getPhoto);
 u('post', '/api/jobs/:id/release', J.release, { boss: true });
 u('post', '/api/jobs/:id/approve-release', J.approveRelease, { boss: true });
 u('post', '/api/jobs/:id/cancel', J.cancel, { boss: true });
+u('delete', '/api/jobs/:id', J.remove, { boss: true });
+u('post', '/api/vision/car', Vision.readCar);
 u('post', '/api/payments/:id/void', J.voidPay, { boss: true });
 u('get', '/api/payments/:id/pdf', J.paymentPdf);
 u('get', '/api/dashboard', J.dashboard, { boss: true });

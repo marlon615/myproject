@@ -36,6 +36,11 @@ export class Phone {
     this.inflight = 0;
     this.requests = [];
     this.clipboard = null;
+    this.spoken = []; // what the phone's built-in voice said
+    this.shared = []; // what was handed to the phone's share sheet
+    this.canShareFiles = false; // most phones: true; a computer browser: false
+    this.geoDenied = false; // the person blocked location for the site
+    this.iphone = false;
   }
 
   /** Talk to the worker like a browser: cookies, same-origin header, no network when offline. */
@@ -108,8 +113,23 @@ export class Phone {
     Object.defineProperty(w.navigator, 'onLine', { get: () => !phone.offline, configurable: true });
     Object.defineProperty(w.navigator, 'geolocation', {
       configurable: true,
-      value: { getCurrentPosition: (ok) => setTimeout(() => ok({ coords: { latitude: 17.9971, longitude: -76.7936, accuracy: 12 } }), 5) },
+      value: {
+        getCurrentPosition: (ok, fail) => setTimeout(() => (phone.geoDenied
+          ? fail({ code: 1, message: 'User denied Geolocation' })
+          : ok({ coords: { latitude: 17.9971, longitude: -76.7936, accuracy: 12 } })), 5),
+      },
     });
+    if (this.iphone) {
+      Object.defineProperty(w.navigator, 'userAgent', { configurable: true, value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1' });
+    }
+    // The phone's built-in voice.
+    w.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+    w.speechSynthesis = { speak: (u) => phone.spoken.push(u.text), cancel: () => phone.spoken.push('(stopped)') };
+    // The share sheet (WhatsApp, Messages ...) with files, like a phone. A computer browser has none.
+    if (this.canShareFiles) {
+      w.navigator.canShare = (d) => Boolean(d?.files?.length);
+      w.navigator.share = async (d) => { phone.shared.push(d); };
+    }
     Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { phone.clipboard = t; } } });
     w.open = (url) => { phone.opened.push(String(url)); return null; };
     w.scrollTo = () => {};
@@ -183,6 +203,22 @@ export class Phone {
     el.dispatchEvent(new this.w.Event('input', { bubbles: true }));
     el.dispatchEvent(new this.w.Event('change', { bubbles: true }));
     return el;
+  }
+
+  /** Tap into a box (the keyboard comes up) and type. */
+  async type(target, value, root = this.doc) {
+    const el = typeof target === 'string' ? (root.querySelector(target) || root.querySelector(`[name="${target}"]`)) : target;
+    el.focus();
+    await this.fill(el, value);
+    await this.settle();
+    return el;
+  }
+
+  /** Close the keyboard (tap Done, or tap outside the box). */
+  async closeKeyboard() {
+    this.doc.activeElement?.blur();
+    await tick(200);
+    await this.settle();
   }
 
   async submit(form) {

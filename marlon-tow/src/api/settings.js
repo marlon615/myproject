@@ -55,6 +55,7 @@ export async function updateCompany({ request, env, company }) {
   if (b.tax_bp !== undefined) set.tax_bp = int(b.tax_bp, { field: 'Tax', min: 0, max: 5000 }) ?? 0;
   if (b.open_min !== undefined) set.open_min = int(b.open_min, { field: 'Opening time', min: 0, max: 1439 });
   if (b.close_min !== undefined) set.close_min = int(b.close_min, { field: 'Closing time', min: 1, max: 1440 });
+  if (b.setup_done !== undefined) set.setup_done = bool(b.setup_done) ? 1 : 0;
   if (b.weekends_after_hours !== undefined) set.weekends_after_hours = bool(b.weekends_after_hours) ? 1 : 0;
   const open = set.open_min ?? company.open_min;
   const close = set.close_min ?? company.close_min;

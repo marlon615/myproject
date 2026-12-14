@@ -115,7 +115,7 @@ async function signup(e) {
       phone: v('phone') || null, email: v('email'), password: f.elements.password.value,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
-    location.href = '/app#/settings/prices';
+    location.href = '/app#/setup';
   } catch (ex) {
     if (ex.code === 'email_taken' || ex.status === 409) {
       err.textContent = 'This email already has an account. Log in instead';

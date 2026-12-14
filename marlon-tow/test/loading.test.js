@@ -20,6 +20,9 @@ async function signedIn(name) {
     body: JSON.stringify({ company_name: `Fast Tow ${n}`, name: 'Fran Boss', email: `fast${n}@example.com`, password: 'fast-tow-2026', country: 'US', timezone: 'America/New_York' }),
   });
   assert.equal(r.status, 201);
+  // A boss who already went through the first-time setup guide.
+  const done = await p.request('/api/company', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ setup_done: true }) });
+  assert.equal(done.status, 200);
   return p;
 }
 

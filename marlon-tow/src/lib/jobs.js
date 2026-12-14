@@ -252,8 +252,10 @@ export async function dropOff(env, company, user, id, input) {
 export async function takePayment(env, company, user, job, input, { release = null } = {}) {
   const now = nowMs(env);
   if (job.status === 'cancelled') throw bad('This job was cancelled');
-  const method = input.method || 'cash';
-  if (!PAY_METHODS[method]) throw bad('Payment method is not valid');
+  const method = input.method;
+  if (method && !PAY_METHODS[method]) throw bad('Payment method is not valid');
+  const signature = cleanSignature(input.signature) ?? null;
+  const signedBy = str(input.signed_by, { field: 'Signed by', max: 100 });
   const paidAt = timeParam(input.paid_at, now, 'Payment time') ?? now;
   const id = input.id ? idParam(input.id, 'Payment id') : randomToken(10);
   const dup = await env.DB.prepare('SELECT * FROM payments WHERE id = ?').bind(id).first();
@@ -267,15 +269,17 @@ export async function takePayment(env, company, user, job, input, { release = nu
   if (!amount || amount <= 0) throw new HttpError(400, before.balance <= 0 ? 'Nothing is owed on this job' : 'Enter the amount paid', 'nothing_owed');
   const after = computeBill({ ...working, paid_minor: (job.paid_minor || 0) + amount }, company, now);
   if (release && after.balance > 0 && !job.release_approved) throw new HttpError(400, 'The full bill must be paid before release, or the boss approves release first', 'not_paid');
+  // Always ask how they paid; never assume cash.
+  if (!method) throw new HttpError(400, 'Pick how they paid: cash, bank transfer or card', 'method_needed');
   const seq = await env.DB.prepare('UPDATE companies SET receipt_seq = receipt_seq + 1 WHERE id = ? RETURNING receipt_seq').bind(company.id).first();
   const token = randomToken(12);
   const paidDate = localParts(company.timezone, paidAt).date;
   const payer = str(input.payer_name, { field: 'Paid by', max: 100 }) ?? job.owner_name ?? null;
   const payerPhone = str(input.payer_phone, { field: 'Phone', max: 30 }) ?? job.owner_phone ?? null;
   const stmts = [
-    env.DB.prepare(`INSERT INTO payments (id, company_id, job_id, receipt_no, verify_token, amount_minor, method, payer_name, payer_phone, bill_json, taken_by, paid_at, paid_date, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .bind(id, company.id, job.id, seq.receipt_seq, token, amount, method, payer, payerPhone, JSON.stringify(after), user.id, paidAt, paidDate, now),
+    env.DB.prepare(`INSERT INTO payments (id, company_id, job_id, receipt_no, verify_token, amount_minor, method, payer_name, payer_phone, bill_json, taken_by, paid_at, paid_date, created_at, signature, signed_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(id, company.id, job.id, seq.receipt_seq, token, amount, method, payer, payerPhone, JSON.stringify(after), user.id, paidAt, paidDate, now, signature, signature ? (signedBy ?? payer) : null),
     env.DB.prepare('UPDATE jobs SET paid_minor = paid_minor + ?, updated_at = ? WHERE id = ?').bind(amount, now, job.id),
     eventStmt(env, job.id, user.name, `Paid ${formatMoney(amount, company.currency)} (${PAY_METHODS[method]}), receipt ${receiptNo(seq.receipt_seq)}`, paidAt),
   ];
@@ -329,6 +333,29 @@ export async function cancelJob(env, company, user, job, reason) {
   await env.DB.prepare("UPDATE jobs SET status = 'cancelled', closed = 1, held_kind = NULL, updated_at = ? WHERE id = ?").bind(now, job.id).run();
   await addEvent(env, job.id, user.name, `Cancelled${reason ? `: ${reason}` : ''}`, now);
   return getJob(env, company.id, job.id);
+}
+
+/**
+ * Delete a job made by mistake, for good: the job, its photos, its history and any void receipts.
+ * A job with a receipt that still counts can't be deleted: void the receipt first, so the money records stay right.
+ */
+export async function deleteJob(env, company, job) {
+  const live = await env.DB.prepare('SELECT COUNT(*) AS n FROM payments WHERE job_id = ? AND void = 0').bind(job.id).first();
+  if (live.n > 0) throw new HttpError(400, 'This job has a receipt. Void the receipt first, then delete the job.', 'has_receipt');
+  const photos = (await env.DB.prepare('SELECT r2_key FROM photos WHERE job_id = ? AND company_id = ?').bind(job.id, company.id).all()).results;
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM photo_data WHERE photo_id IN (SELECT id FROM photos WHERE job_id = ? AND company_id = ?)').bind(job.id, company.id),
+    env.DB.prepare('DELETE FROM photos WHERE job_id = ? AND company_id = ?').bind(job.id, company.id),
+    env.DB.prepare('DELETE FROM job_events WHERE job_id = ?').bind(job.id),
+    env.DB.prepare('DELETE FROM payments WHERE job_id = ? AND company_id = ?').bind(job.id, company.id),
+    env.DB.prepare('DELETE FROM jobs WHERE id = ? AND company_id = ?').bind(job.id, company.id),
+  ]);
+  // Photo files kept in R2 (when it is switched on): best effort, the job is already gone.
+  if (env.PHOTOS) {
+    for (const p of photos) {
+      if (p.r2_key && !p.r2_key.startsWith('db:')) { try { await env.PHOTOS.delete(p.r2_key); } catch { /* left behind, harmless */ } }
+    }
+  }
 }
 
 export async function voidPayment(env, company, user, paymentId, reason) {

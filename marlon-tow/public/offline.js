@@ -280,6 +280,14 @@ export class Offline {
     }
   }
 
+  /** Forget a deleted job on this phone: its saved copy, changes not sent yet and photos waiting to go. */
+  async removeJob(id) {
+    for (const o of await db.all('outbox')) if (o.data.id === id || o.data.job_id === id) await db.del('outbox', o.op_id);
+    for (const p of await db.all('photos')) if (p.job_id === id) await db.del('photos', p.id);
+    await db.del('jobs', id);
+    this.emit();
+  }
+
   async dismissFailed(opId) { await db.del('failed', opId); this.emit(); }
 
   async getKv(k) { return (await db.get('kv', k))?.v; }

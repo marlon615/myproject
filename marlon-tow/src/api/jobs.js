@@ -1,8 +1,8 @@
 // Jobs for the phone app: offline sync, lists, photos, release, receipts and the boss dashboard.
 import {
-  createJob, updateJob, dropOff, takePayment, releaseVehicle, setReleaseApproval, cancelJob, voidPayment, getJob, jobView,
+  createJob, updateJob, dropOff, takePayment, releaseVehicle, setReleaseApproval, cancelJob, deleteJob, voidPayment, getJob, jobView,
 } from '../lib/jobs.js';
-import { receiptPdf } from '../lib/pdf.js';
+import { receiptPdf, signatureImage } from '../lib/pdf.js';
 import { HttpError, bad, json, notFound, nowMs, readJson, str, idParam, bool } from '../lib/util.js';
 import { computeBill, localParts, addDays, weekStart, monthStart, receiptNo, jobNo, vehicleName, PAY_METHODS } from '../../public/shared/core.js';
 
@@ -37,7 +37,9 @@ async function applyOp(ctx, op) {
     case 'payment.create': {
       const job = await getJob(env, company.id, idParam(d.job_id, 'Job id'));
       if (!mayTouch(user, job)) throw new HttpError(403, 'This job belongs to another driver', 'forbidden');
-      const r = await takePayment(env, company, user, job, d);
+      // A payment queued on a phone by the older app (before it asked how they paid) has no method;
+      // that app showed and recorded it as cash, so keep it as cash rather than lose the payment.
+      const r = await takePayment(env, company, user, job, d.method ? d : { ...d, method: 'cash' });
       return { job: jobView(r.job, company, now), payment: paymentView(r.payment, ctx.baseUrl) };
     }
     default:
@@ -213,6 +215,12 @@ export async function cancel({ request, env, company, user, params }) {
   return json({ job: jobView(j, company, nowMs(env)) });
 }
 
+export async function remove({ env, company, params }) {
+  const job = await getJob(env, company.id, params.id);
+  await deleteJob(env, company, job);
+  return json({ ok: true });
+}
+
 export async function voidPay({ request, env, company, user, params }) {
   const b = await readJson(request);
   await voidPayment(env, company, user, params.id, b.reason);
@@ -221,7 +229,11 @@ export async function voidPay({ request, env, company, user, params }) {
 
 export async function receiptResponse(env, company, payment, baseUrl) {
   const job = await env.DB.prepare('SELECT * FROM jobs WHERE id = ?').bind(payment.job_id).first();
-  const bytes = receiptPdf({ company, job, payment, bill: JSON.parse(payment.bill_json), verifyUrl: `${baseUrl}/v/${payment.verify_token}` });
+  // The customer's signature: the one taken with this payment, or else the one on the job.
+  const sigUrl = payment.signature || job.signature;
+  const signature = sigUrl ? await signatureImage(sigUrl).catch(() => null) : null;
+  if (signature) signature.by = payment.signature ? payment.signed_by : job.signed_by;
+  const bytes = receiptPdf({ company, job, payment, bill: JSON.parse(payment.bill_json), verifyUrl: `${baseUrl}/v/${payment.verify_token}`, signature });
   return new Response(bytes, {
     headers: {
       'content-type': 'application/pdf',
