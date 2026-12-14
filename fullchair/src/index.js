@@ -10,6 +10,7 @@ import { APP_NAME, COMPANY, HttpError, escapeHtml, json, nowMs } from './lib/uti
 import * as W from './api/worker.js';
 import * as P from './api/public.js';
 import * as O from './api/owner.js';
+import { recordVisit } from './lib/visits.js';
 import * as C from './api/connect.js';
 import * as H from './api/webhooks.js';
 import { billingWebhook } from './lib/checkout.js';
@@ -30,6 +31,7 @@ api.post('/api/manage/:token/cancel', P.cancel);
 api.get('/api/manage/:token/ics', P.ics);
 // Worker sign up / log in
 api.post('/api/auth/signup', W.signup);
+api.post('/api/visit', recordVisit);
 api.post('/api/auth/login', W.login);
 api.post('/api/auth/logout', W.logout);
 // Worker (signed in). "open" routes still work when the account is switched off for non-payment.

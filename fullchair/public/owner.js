@@ -91,6 +91,7 @@ function draw() {
       stat(s.due, 'Due or unpaid', s.due ? 'warn' : ''), stat(s.off, 'Switched off', s.off ? 'bad' : ''),
       stat(money(s.collected_this_month_cents, cur()), 'Collected this month', 'good')),
     h('p.small.muted', `Monthly value of paying businesses: ${money(s.monthly_value_cents, cur())}`),
+    visitsCard(d.visits),
     q, chips, listBox,
     h('div.section-label', 'Latest fee payments'),
     (d.recent_payments || []).length ? h('div.list', d.recent_payments.slice(0, 15).map((p) => h('button.item', { onclick: () => workerSheet(p.worker_id) },
@@ -172,6 +173,30 @@ function paypalSheet(pp) {
       }, 'Connect'),
       h('button.btn.ghost.block', { onclick: close }, 'Cancel'));
   });
+}
+
+function visitsCard(v) {
+  if (!v) return null;
+  const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '0%');
+  const max = Math.max(1, ...v.days.map((x) => x.visitors));
+  const last = v.days.length - 1;
+  const rows = (list, empty) => (list.length ? h('div.list', list.map((x) => h('div.item',
+    h('div.grow', h('div.ellipsis', x.name), h('div.small.muted', `${x.trials} started a free trial`)),
+    h('div.num', String(x.visitors))))) : h('p.small.muted', empty));
+  const period = (label, x) => h('div.stat', h('div.v', String(x.visitors)), h('div.l', label),
+    h('div.small', { style: { marginTop: '6px' } }, h('span.good', `${x.trials} trial${x.trials === 1 ? '' : 's'}`), h('span.muted', ` · ${pct(x.trials, x.visitors)}`)));
+  return h('div.stack-sm',
+    h('div.section-label', 'Website visits'),
+    h('div.stats.three', period('Today', v.today), period('This week', v.week), period('This month', v.month)),
+    h('div.card',
+      h('div.row.between', h('div.small.muted', 'People a day, last 14 days'), h('div.small.muted', `${v.days[last].visitors} today`)),
+      h('div.bars', { style: { height: '90px' } }, v.days.map((x, i) => h('div.bar', { class: i === last ? 'on' : '', title: `${fmtDate(x.day)}: ${x.visitors}` },
+        h('i', { style: { height: `${Math.max(3, (x.visitors / max) * 100)}%` } }))))),
+    h('div.small.muted', { style: { margin: '10px 4px 0' } }, 'Page they came in on, this month'),
+    rows(v.entry_pages, 'No visits yet this month.'),
+    h('div.small.muted', { style: { margin: '10px 4px 0' } }, 'Where they came from, this month'),
+    rows(v.sources, 'No visits yet this month.'),
+    h('p.tiny.faint', 'Counts people, once a day each. No cookies and no outside trackers.'));
 }
 
 function stat(v, l, cls = '') { return h('div.stat', h('div.v' + (cls ? '.' + cls : ''), v), h('div.l', l)); }

@@ -6,6 +6,7 @@ import { TRADES, tradeFor } from '/trades.js';
 const box = document.getElementById('auth');
 
 const detectedZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; } };
+const visitorId = () => { try { return localStorage.getItem('fc-visitor') || undefined; } catch { return undefined; } };
 
 /** The country this phone seems to be in, from its time zone. Falls back to the US. */
 function guessCountry() {
@@ -81,7 +82,7 @@ function show(mode) {
             await api('POST', '/api/auth/signup', {
               trade: f.trade.value, trade_label: f.trade.value === 'other' ? f.trade_label.value : undefined,
               country: f.country.value, business_name: f.business_name.value, phone: f.phone.value, location: f.location.value,
-              services, password: f.password.value, timezone: detectedZone(),
+              services, password: f.password.value, timezone: detectedZone(), visitor: visitorId(),
             });
             location.href = '/app#/welcome';
           } catch (e) { fail(e); }
