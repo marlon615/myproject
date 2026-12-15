@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Marlon Tow | Run your whole tow company from one app</title>
+<meta name="description" content="Tow and wrecker company software. Every tow, photo, bill and receipt in one app, on any computer, laptop, tablet or phone. Unlimited drivers and unlimited tows on every plan. 14 days free.">
+<meta name="theme-color" content="#0b1220">
+<meta property="og:title" content="Marlon Tow | Run your whole tow company from one app">
+<meta property="og:description" content="No paper books. No lost slips. No chasing payments. Unlimited drivers and tows on every plan.">
+<meta property="og:type" content="website">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/site.css">
+<script src="/site.js" defer></script>
+<script src="/demo.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></symbol>
+  <symbol id="i-photos" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="15" height="13" rx="2"/><path d="M21 8v11a2 2 0 0 1-2 2H7"/><path d="M3 15l4-4 4 4 3-3 4 4"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20c3-1 4-4 7-4s3 3 6 3 4-2 5-3"/><path d="M14.5 4.5l3 3L9 16l-3.5.5L6 13z"/></symbol>
+  <symbol id="i-bill" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/></symbol>
+  <symbol id="i-qr" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 20h1M20 14h1"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6h12M9 12h12M9 18h12"/><circle cx="4.5" cy="6" r="1.3" fill="currentColor"/><circle cx="4.5" cy="12" r="1.3" fill="currentColor"/><circle cx="4.5" cy="18" r="1.3" fill="currentColor"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><rect x="5" y="11" width="3.5" height="7"/><rect x="10.25" y="6" width="3.5" height="12"/><rect x="15.5" y="13" width="3.5" height="5"/></symbol>
+  <symbol id="i-truck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 16V7h11v9M13 10h4l4 4v2h-8"/><circle cx="6.5" cy="17.5" r="2"/><circle cx="17.5" cy="17.5" r="2"/><path d="M8.5 16H15.5"/></symbol>
+  <symbol id="i-offline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0"/><circle cx="12" cy="19" r="1.2" fill="currentColor"/><path d="M3 3l18 18"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 3 2.6 15 0 18M12 3c-2.6 3-2.6 15 0 18"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></symbol>
+  <symbol id="i-inf" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M7.5 8.5c-2 0-3.5 1.6-3.5 3.5s1.5 3.5 3.5 3.5c3.5 0 5.5-7 9-7 2 0 3.5 1.6 3.5 3.5s-1.5 3.5-3.5 3.5c-3.5 0-5.5-7-9-7z"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6.5L12 13l8.5-6.5"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-voice" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M11 5 6 9H3v6h3l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></symbol>
+  <symbol id="i-devices" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 6a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v8H3zM1 17h11M15 9h6a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zM18 17h0"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4h4v16H6zM14 4h4v16h-4z"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5"/></symbol>
+</svg>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="Marlon Tow home">
+      <svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#f5a524"/><path d="M11 27V13h4l5 7 5-7h4v14h-4.5v-7l-4.5 6-4.5-6v7z" fill="#1a1203"/></svg>
+      <span>Marlon Tow<small>by The Marlon Team</small></span>
+    </a>
+    <nav class="nav" aria-label="Main">
+      <a href="#how">How it works</a><a href="#demo-sec">Demo</a><a href="#features">Features</a><a href="#pricing">Pricing</a><a href="#faq">FAQ</a>
+    </nav>
+    <span class="spacer"></span>
+    <a class="login" href="https://marlon-tow.marlon615.workers.dev/?login=1" data-app-login>Log in</a>
+    <a class="btn btn-primary btn-sm" href="/start">Start free trial</a>
+  </div>
+</header>
+
+<main id="main">
+<!-- 1. Top -->
+<section class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <span class="eyebrow">Software for tow and wrecker companies</span>
+      <h1>Run your whole tow company <em>from one app.</em></h1>
+      <p class="lead">Every tow, photo, bill and receipt in one place, from the first call to the moment the car leaves your yard. Works on any computer, laptop, tablet or phone.</p>
+      <ul class="no-list">
+        <li><span class="x"><svg><use href="#i-x"/></svg></span>No paper books</li>
+        <li><span class="x"><svg><use href="#i-x"/></svg></span>No lost slips</li>
+        <li><span class="x"><svg><use href="#i-x"/></svg></span>No chasing payments</li>
+      </ul>
+      <div class="cta-row">
+        <a class="btn btn-primary btn-lg" href="/start">Start free trial</a>
+        <a class="btn btn-ghost btn-lg on-dark" href="#pricing">See pricing</a>
+      </div>
+      <div class="fine">
+        <span><svg><use href="#i-check"/></svg>14 days free</span>
+        <span><svg><use href="#i-check"/></svg>Unlimited drivers and tows</span>
+        <span><svg><use href="#i-check"/></svg>Cancel any time</span>
+      </div>
+    </div>
+    <div aria-hidden="true">
+      <div class="phone">
+        <div class="screen">
+          <div class="scr-top"><b>Job J-00128</b><span class="chip amber">Police impound</span></div>
+          <div class="scr-card">
+            <span class="plate">7XKG214</span>
+            <div class="scr-row mt8"><span>Vehicle</span><b>2019 Toyota Camry, silver</b></div>
+            <div class="scr-row"><span>Driver</span><b>Truck 2, Andre</b></div>
+            <div class="scr-row"><span>In yard</span><b>3 days</b></div>
+            <div class="mini mt6">Damage photos (4)</div>
+            <div class="thumbs"><span></span><span></span><span></span><span></span></div>
+          </div>
+          <div class="scr-card">
+            <div class="scr-row"><span>Tow</span><b>$125.00</b></div>
+            <div class="scr-row"><span>Distance, 12 mi</span><b>$48.00</b></div>
+            <div class="scr-row"><span>Winching</span><b>$75.00</b></div>
+            <div class="scr-row"><span>Storage, 3 days</span><b>$135.00</b></div>
+            <div class="scr-total"><span>Total</span><span>$383.00</span></div>
+          </div>
+          <div class="scr-btn">Release and pay</div>
+          <div class="mini mini-c">Receipt with QR code, ready for the pound</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 2. The problem and the fix -->
+<section class="section alt" id="problem">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Where the money leaks</span>
+      <h2>Most tow companies still lose money on paper.</h2>
+      <p class="lead">Every lost slip, missing photo and forgotten storage day is money out of your pocket. Here is what goes wrong today, and how Marlon Tow fixes each one.</p>
+    </div>
+    <div class="pf">
+      <div class="pf-item">
+        <div class="bad"><span class="dot red"><svg><use href="#i-x"/></svg></span><p><span class="tag">Today</span>Tow slips are written by hand. They get wet, torn and lost, and nobody can read the plate.</p></div>
+        <div class="good"><span class="dot green"><svg><use href="#i-check"/></svg></span><p><span class="tag">With Marlon Tow</span>Every tow is saved in the app the moment it starts, with the time, place, driver and vehicle.</p></div>
+      </div>
+      <div class="pf-item">
+        <div class="bad"><span class="dot red"><svg><use href="#i-x"/></svg></span><p><span class="tag">Today</span>Damage photos sit in drivers' camera rolls. When an owner says you scratched the car, you can't find the proof.</p></div>
+        <div class="good"><span class="dot green"><svg><use href="#i-check"/></svg></span><p><span class="tag">With Marlon Tow</span>Damage photos are saved on the job itself, so the proof is always one tap away.</p></div>
+      </div>
+      <div class="pf-item">
+        <div class="bad"><span class="dot red"><svg><use href="#i-x"/></svg></span><p><span class="tag">Today</span>Cars sit in the yard for days and the storage never gets billed in full.</p></div>
+        <div class="good"><span class="dot green"><svg><use href="#i-check"/></svg></span><p><span class="tag">With Marlon Tow</span>Storage adds up by itself every day, and it's on the bill when the car is released.</p></div>
+      </div>
+      <div class="pf-item">
+        <div class="bad"><span class="dot red"><svg><use href="#i-x"/></svg></span><p><span class="tag">Today</span>You don't really know how many jobs each driver did, or what each one brought in.</p></div>
+        <div class="good"><span class="dot green"><svg><use href="#i-check"/></svg></span><p><span class="tag">With Marlon Tow</span>Your dashboard shows each driver's tows and the money taken, today and every day.</p></div>
+      </div>
+      <div class="pf-item">
+        <div class="bad"><span class="dot red"><svg><use href="#i-x"/></svg></span><p><span class="tag">Today</span>The pound calls you to ask if a tow is paid before they let a car go.</p></div>
+        <div class="good"><span class="dot green"><svg><use href="#i-check"/></svg></span><p><span class="tag">With Marlon Tow</span>Every receipt has a QR code. The pound scans it and sees paid or not paid in seconds, with no phone call.</p></div>
+      </div>
+      <div class="pf-item">
+        <div class="bad"><span class="dot red"><svg><use href="#i-x"/></svg></span><p><span class="tag">Today</span>Bills are worked out by hand, so extras like winching or after-hours get missed.</p></div>
+        <div class="good"><span class="dot green"><svg><use href="#i-check"/></svg></span><p><span class="tag">With Marlon Tow</span>The app works out the whole bill from your own prices: tow, distance, extras and storage.</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 3. How it works -->
+<section class="section dark" id="how">
+  <div class="wrap">
+    <div class="section-head center tc">
+      <span class="eyebrow">How it works</span>
+      <h2>Three steps. Every tow.</h2>
+      <p class="lead on-dark-soft">Your drivers learn it in minutes. You see everything as it happens.</p>
+    </div>
+    <div class="steps">
+      <div class="step"><div class="num">1</div><h3>New tow</h3><p>Take a photo of the car and the plate and car details fill in. Add damage photos, the pickup spot and the job type.</p></div>
+      <div class="step"><div class="num">2</div><h3>Dropped off</h3><p>Mark the car in your yard or at the pound. Storage starts counting by itself, day by day.</p></div>
+      <div class="step"><div class="num">3</div><h3>Release and pay</h3><p>The app works out the bill, takes the payment and the signature, and gives a receipt with a QR code.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 4. Features -->
+<section class="section" id="features">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Features</span>
+      <h2>Everything a tow company needs. Nothing it doesn't.</h2>
+    </div>
+    <div class="features">
+      <div class="feature"><span class="fi"><svg><use href="#i-camera"/></svg></span><div><h3>Car photo fills it in</h3><p>Snap the car and the plate, make, model and colour fill in for you.</p></div></div>
+      <div class="feature"><span class="fi"><svg><use href="#i-photos"/></svg></span><div><h3>Damage photos</h3><p>Proof of the car's condition, saved on the job, with the date and time.</p></div></div>
+      <div class="feature"><span class="fi"><svg><use href="#i-pen"/></svg></span><div><h3>Signature on screen</h3><p>The owner signs on the screen when they pay and collect the car, and the signature goes on the receipt.</p></div></div>
+      <div class="feature"><span class="fi"><svg><use href="#i-bill"/></svg></span><div><h3>Automatic bill</h3><p>Tow, distance, extras and storage by the day, all from your own prices.</p></div></div>
+      <div class="feature"><span class="fi"><svg><use href="#i-qr"/></svg></span><div><h3>Receipt with QR code</h3><p>Send it by WhatsApp or as a PDF. The pound scans it to check it's paid.</p></div></div>
+      <div class="feature"><span class="fi"><svg><use href="#i-list"/></svg></span><div><h3>Yard list</h3><p>Every car you hold, how many days, and the storage owed on each one.</p></div></div>
+      <div class="feature"><span class="fi"><svg><use href="#i-chart"/></svg></span><div><h3>Boss dashboard</h3><p>Tows today, cars held, money collected, money owed, and each driver's jobs.</p></div></div>
+      <div class="feature"><span class="fi"><svg><use href="#i-truck"/></svg></span><div><h3>Driver app</h3><p>Drivers get in with one link you send them. No passwords to remember.</p></div></div>
+      <div class="feature"><span class="fi"><svg><use href="#i-voice"/></svg></span><div><h3>Voice setup guide</h3><p>A built-in voice walks you through setup step by step: your prices, your drivers and your trucks. It stays with you until you're done.</p></div></div>
+      <div class="feature"><span class="fi"><svg><use href="#i-devices"/></svg></span><div><h3>Works on any device</h3><p>Any computer, laptop, tablet or phone, right in the web browser. Nothing to install.</p></div></div>
+      <div class="feature"><span class="fi"><svg><use href="#i-offline"/></svg></span><div><h3>Works offline</h3><p>No signal on the highway? Jobs are kept on the device and send by themselves when signal is back.</p></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- 5. Pricing -->
+<section class="section alt" id="pricing">
+  <div class="wrap">
+    <div class="section-head center tc">
+      <span class="eyebrow">Pricing</span>
+      <h2>Simple monthly plans in US dollars.</h2>
+      <p class="lead">Every plan has every feature. Pick the one that fits your number of trucks.</p>
+    </div>
+    <div class="unlimited">
+      <svg><use href="#i-inf"/></svg>
+      <div><b>Unlimited drivers. Unlimited tows. On every plan.</b><span>No cap on jobs, and no charge per tow, ever.</span></div>
+    </div>
+    <div class="plans">
+      <div class="plan">
+        <h3>Solo</h3>
+        <div class="trucks">1 truck</div>
+        <div class="price"><b>$39</b><span>/ month</span></div>
+        <div class="usd">US dollars, billed monthly</div>
+        <ul class="ticks">
+          <li class="big"><svg><use href="#i-check"/></svg>Unlimited drivers</li>
+          <li class="big"><svg><use href="#i-check"/></svg>Unlimited tows</li>
+          <li><svg><use href="#i-check"/></svg>Every feature included</li>
+          <li><svg><use href="#i-check"/></svg>Boss dashboard and driver app</li>
+          <li><svg><use href="#i-check"/></svg>QR receipts and pound checks</li>
+        </ul>
+        <a class="btn btn-light btn-block" href="/start?plan=solo">Start free trial</a>
+      </div>
+      <div class="plan best">
+        <span class="badge">Most popular</span>
+        <h3>Fleet</h3>
+        <div class="trucks">Up to 10 trucks</div>
+        <div class="price"><b>$99</b><span>/ month</span></div>
+        <div class="usd">US dollars, billed monthly</div>
+        <ul class="ticks">
+          <li class="big"><svg><use href="#i-check"/></svg>Unlimited drivers</li>
+          <li class="big"><svg><use href="#i-check"/></svg>Unlimited tows</li>
+          <li><svg><use href="#i-check"/></svg>Every feature included</li>
+          <li><svg><use href="#i-check"/></svg>Boss dashboard and driver app</li>
+          <li><svg><use href="#i-check"/></svg>QR receipts and pound checks</li>
+        </ul>
+        <a class="btn btn-primary btn-block" href="/start?plan=fleet">Start free trial</a>
+      </div>
+      <div class="plan">
+        <h3>Enterprise</h3>
+        <div class="trucks">Any number of trucks</div>
+        <div class="price"><b>$249</b><span>/ month</span></div>
+        <div class="usd">US dollars, billed monthly</div>
+        <ul class="ticks">
+          <li class="big"><svg><use href="#i-check"/></svg>Unlimited drivers</li>
+          <li class="big"><svg><use href="#i-check"/></svg>Unlimited tows</li>
+          <li><svg><use href="#i-check"/></svg>Every feature included</li>
+          <li><svg><use href="#i-check"/></svg>Boss dashboard and driver app</li>
+          <li><svg><use href="#i-check"/></svg>QR receipts and pound checks</li>
+        </ul>
+        <a class="btn btn-light btn-block" href="/start?plan=enterprise">Start free trial</a>
+      </div>
+    </div>
+    <p class="plan-note">14 days free, then paid monthly by PayPal. It renews by itself until you cancel, and you can cancel any time.</p>
+  </div>
+</section>
+
+<!-- 7. Demo -->
+<section class="section dark" id="demo-sec">
+  <div class="wrap">
+    <div class="section-head center tc">
+      <span class="eyebrow">See it work</span>
+      <h2>Watch a tow from start to finish.</h2>
+      <p class="lead on-dark-soft">The real Marlon Tow screens: a new tow, the bill, the payment and the QR receipt. Tap play. No sound needed.</p>
+    </div>
+    <div class="demo" id="demo">
+      <div class="demo-stage">
+        <div class="demo-device">
+          <div class="demo-screen" id="demo-screen" aria-live="polite"></div>
+          <button class="demo-big" id="demo-big" type="button" aria-label="Play the demo"><span class="play"><svg><use href="#i-play"/></svg></span><b>Play the demo</b><span>About 30 seconds</span></button>
+          <button class="demo-big demo-end" id="demo-again" type="button" aria-label="Play the demo again"><span class="play"><svg><use href="#i-redo"/></svg></span><b>Play again</b><span>Or start your free trial below</span></button>
+        </div>
+      </div>
+      <div class="demo-side">
+        <ol class="demo-ch">
+          <li><button type="button" data-ch="0"><i>1</i>New tow</button></li>
+          <li><button type="button" data-ch="1"><i>2</i>Dropped off</button></li>
+          <li><button type="button" data-ch="2"><i>3</i>The bill</button></li>
+          <li><button type="button" data-ch="3"><i>4</i>Payment</button></li>
+          <li><button type="button" data-ch="4"><i>5</i>QR receipt</button></li>
+        </ol>
+        <div class="demo-bar"><span id="demo-prog"></span></div>
+        <p class="demo-cap" id="demo-cap"></p>
+        <div class="demo-ctrl"><button class="btn btn-primary" id="demo-play" type="button"></button><a class="btn btn-ghost on-dark" href="/start">Start free trial</a></div>
+        <p class="demo-note">Sample company, car and amounts. The same app runs on any computer, laptop, tablet or phone.</p>
+      </div>
+    </div>
+    <div class="video-box hidden mt24" id="video-box">
+      <div class="video-frame" id="video-frame"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 8. FAQ -->
+<section class="section" id="faq">
+  <div class="wrap narrow">
+    <div class="section-head">
+      <span class="eyebrow">Questions</span>
+      <h2>Good to know.</h2>
+    </div>
+    <div class="faq">
+      <details><summary>How does the free trial work?</summary><p>You get 14 days free with every feature, for every driver and every truck on your plan. You set up PayPal when you sign up, and nothing is charged until the 14 days are over. Cancel before then and you pay nothing.</p></details>
+      <details><summary>Can I cancel any time?</summary><p>Yes. There's no contract. Cancel the payment in your PayPal account at any time and it stops. Your app keeps working until the end of the month you paid for.</p></details>
+      <details><summary>How do my drivers get in?</summary><p>You add a driver in the app and send them their own sign-in link by WhatsApp or text. They tap it once and they're in. No passwords to remember. You can add as many drivers as you like on every plan.</p></details>
+      <details><summary>How does the pound check that a tow is paid?</summary><p>Every receipt has a QR code. The pound scans it with any camera and sees at once whether the tow is paid, not paid in full, or already released. You can also give a pound its own link to look cars up by plate, job or receipt number.</p></details>
+      <details><summary>Does it work in my country and currency?</summary><p>Yes. Marlon Tow works in any country. Pick your country when you sign up and the app uses your currency, miles or kilometres, and the right phone number format. Your plan is always paid in US dollars.</p></details>
+      <details><summary>Does it work on my computer?</summary><p>Yes. Marlon Tow works on any computer, laptop, tablet or phone, right in the web browser. There's nothing to install. The boss can run the office from a computer while drivers use their phones.</p></details>
+      <details><summary>What if a driver has no signal?</summary><p>The driver app keeps working. Jobs, drop-offs and payments are kept on the device and sent by themselves as soon as there's signal again.</p></details>
+      <details><summary>Can I change my plan later?</summary><p>Yes. Email us and we'll move you to the plan that fits as your fleet grows.</p></details>
+    </div>
+  </div>
+</section>
+
+<!-- 9. Contact -->
+<section class="section alt" id="contact">
+  <div class="wrap narrow">
+    <div class="section-head">
+      <span class="eyebrow">Contact</span>
+      <h2>Questions? We answer fast.</h2>
+      <p class="lead">Send us an email. A real person from our team will get back to you.</p>
+    </div>
+    <div class="contact">
+      <a class="card" href="mailto:marlonappsales@gmail.com" data-contact-email>
+        <span class="ci em"><svg><use href="#i-mail"/></svg></span>
+        <div><b>Email</b><span data-contact-email-text>marlonappsales@gmail.com</span></div>
+      </a>
+    </div>
+    <p class="sign"><b>The Marlon Team</b><br>M. D. Williams Enterprise</p>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap narrow">
+    <h2>Put your whole tow company in one app today.</h2>
+    <p>14 days free. Unlimited drivers and tows. Works on any computer, laptop, tablet or phone.</p>
+    <a class="btn btn-primary btn-lg" href="/start">Start free trial</a>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <div class="cols">
+      <div>
+        <a class="brand" href="/"><svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#f5a524"/><path d="M11 27V13h4l5 7 5-7h4v14h-4.5v-7l-4.5 6-4.5-6v7z" fill="#1a1203"/></svg><span>Marlon Tow</span></a>
+        <p class="mt12">Software for tow and wrecker companies, made by The Marlon Team, M. D. Williams Enterprise.</p>
+      </div>
+      <div class="links">
+        <a href="#pricing">Pricing</a><a href="#faq">FAQ</a><a href="#contact">Contact</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="https://marlon-tow.marlon615.workers.dev/?login=1" data-app-login>Log in</a>
+      </div>
+    </div>
+    <div class="copy">&copy; <span data-year>2026</span> M. D. Williams Enterprise. All rights reserved.</div>
+  </div>
+</footer>
+</body>
+</html>

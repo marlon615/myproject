@@ -1,0 +1,43 @@
+# The Marlon Tow website (M. D. Williams Enterprise): its own Worker and its own database.
+# It never changes the Marlon Tow app. It reaches the app through a service binding (APP) to the "marlon-tow" Worker.
+# Nothing here is deployed yet. See README.md for the go-live steps, which wait for Marlon's yes.
+name = "marlon-tow-site"
+main = "src/packed.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+preview_urls = false
+
+# Web files are packed into the Worker (npm run pack), like Marlon Tow and FullChair.
+
+[[d1_databases]]
+binding = "DB"
+database_name = "marlon_tow_site_db"
+# Replace with the id that `npx wrangler d1 create marlon_tow_site_db` prints.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+# The Marlon Tow app, called directly inside Cloudflare (sign-up, plan, payments). The app itself is not changed.
+[[services]]
+binding = "APP"
+service = "marlon-tow"
+
+[triggers]
+# Once a day at 08:00 UTC: tidy old owner sign-ins and counters.
+crons = ["0 8 * * *"]
+
+[observability]
+enabled = true
+
+[vars]
+# The app's address: boss logins, and the address the service binding calls.
+APP_URL = "https://marlon-tow.marlon615.workers.dev"
+# This website's address. Empty = whatever address it is opened on (the workers.dev address at first).
+SITE_URL = ""
+TRIAL_DAYS = "14"
+OWNER_TIMEZONE = "America/Jamaica"
+
+# Secrets, set with `npx wrangler secret put <NAME>`. Never put them in this file.
+#   OWNER_KEY      - your private key for this site's owner page at /owner (16+ characters)
+#   APP_OWNER_KEY  - the Marlon Tow app's own owner key, so the site can set each new company's plan and
+#                    mark its PayPal payments paid in the app by itself
+# PayPal's Client ID and Secret are pasted on the owner page, not here.

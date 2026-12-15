@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Owner | Marlon Tow</title>
+<meta name="theme-color" content="#0b1220">
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/site.css">
+<script src="/owner.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="Marlon Tow home">
+      <svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#f5a524"/><path d="M11 27V13h4l5 7 5-7h4v14h-4.5v-7l-4.5 6-4.5-6v7z" fill="#1a1203"/></svg>
+      <span>Marlon Tow<small>by The Marlon Team</small></span>
+    </a>
+    <span class="spacer"></span>
+    
+  </div>
+</header>
+<main class="page owner">
+  <div class="wrap">
+    <section id="o-login" class="hidden">
+      <div class="card narrow-card">
+        <h1 class="h-form">Owner page</h1>
+        <p class="soft">For Marlon Tow's owner only. Enter your owner key.</p>
+        <form id="login-form" class="form" novalidate>
+          <div class="field"><label for="o-key">Owner key</label><input id="o-key" name="key" type="password" autocomplete="current-password" required></div>
+          <div class="err hidden" id="login-err" role="alert"></div>
+          <button class="btn btn-dark btn-lg btn-block" type="submit">Open</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="o-main" class="hidden">
+      <div class="o-head">
+        <div><h1 class="h-form">Sign-ups</h1><p class="mute" id="o-today"></p></div>
+        <button class="btn btn-light btn-sm" id="o-refresh" type="button">Refresh</button>
+      </div>
+      <div class="stats" id="o-stats"></div>
+      <div class="plancount" id="o-plans"></div>
+      <div class="filters" id="o-filters" role="tablist">
+        <button type="button" data-f="all" class="on">All</button><button type="button" data-f="trial">On trial</button><button type="button" data-f="paying">Paying</button><button type="button" data-f="not">Not paying</button>
+      </div>
+      <div id="o-list" class="o-list"></div>
+
+      <div class="card mt24" id="o-paypal"></div>
+      <div class="card mt16" id="o-video"></div>
+      <div class="card mt16">
+        <h2 class="h3">The app's own owner dashboard</h2>
+        <p class="soft">Mark a cash or bank payment, extend a trial, reset a boss password or switch a company off there.</p>
+        <a class="btn btn-light" id="o-app-owner" href="https://marlon-tow.marlon615.workers.dev/owner" target="_blank" rel="noopener">Open the app's owner dashboard</a>
+        <p class="mute mt12" id="o-app-link"></p>
+      </div>
+      <p class="tc mt24"><button class="linkbtn" id="o-logout" type="button">Log out of the owner page</button></p>
+    </section>
+  </div>
+</main>
+<footer class="foot">
+  <div class="wrap">
+    <div class="links"><a href="/">Home</a><a href="/#pricing">Pricing</a><a href="/#faq">FAQ</a><a href="/#contact">Contact</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a></div>
+    <div class="copy">&copy; 2026 M. D. Williams Enterprise. The Marlon Team.</div>
+  </div>
+</footer>
+</body>
+</html>
