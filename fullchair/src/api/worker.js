@@ -102,6 +102,8 @@ export async function signup(ctx) {
   if (b.email !== undefined && b.email !== null && String(b.email).trim() !== '') email = emailParam(b.email);
   const timezone = zoneFor(countryCode, isValidTimeZone(b.timezone) ? b.timezone : null);
   const currency = 'USD';
+  // The website visit number from this browser, so the owner can see which visits went on to a free trial.
+  const visitor = /^[a-z0-9-]{16,64}$/i.test(String(b.visitor || '')) ? String(b.visitor) : null;
   if (await env.DB.prepare('SELECT 1 FROM workers WHERE phone = ?').bind(phone).first()) {
     throw new HttpError(409, 'An account with this WhatsApp number already exists. Log in instead.', 'phone_taken');
   }
@@ -114,9 +116,9 @@ export async function signup(ctx) {
   const t = localNow(timezone, now).date;
   const trialEnd = trialDays(env) > 0 ? addDays(t, trialDays(env) - 1) : null;
   const stmts = [
-    env.DB.prepare(`INSERT INTO workers (id, slug, business_name, email, phone, password_hash, trade, trade_label, location, country, timezone, currency, trial_ends, created_at, last_active_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .bind(id, slug, business_name, email || `${id}@${PLACEHOLDER_EMAIL_DOMAIN}`, phone, await hashPassword(password), trade, trade_label, location, countryCode, timezone, currency, trialEnd, now, now),
+    env.DB.prepare(`INSERT INTO workers (id, slug, business_name, email, phone, password_hash, trade, trade_label, location, country, timezone, currency, trial_ends, created_at, last_active_at, signup_visitor, setup_done)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`)
+      .bind(id, slug, business_name, email || `${id}@${PLACEHOLDER_EMAIL_DOMAIN}`, phone, await hashPassword(password), trade, trade_label, location, countryCode, timezone, currency, trialEnd, now, now, visitor),
   ];
   // Sensible starting week: Monday to Saturday, 9 AM to 6 PM. The business changes it in Hours.
   for (let wd = 1; wd <= 6; wd++) stmts.push(env.DB.prepare('INSERT INTO work_hours (worker_id, weekday, start_min, end_min) VALUES (?, ?, 540, 1080)').bind(id, wd));
@@ -205,6 +207,8 @@ export async function updateMe(ctx) {
   if ('location' in b) sets.location = locationParam(b.location);
   if ('instagram' in b) sets.instagram = (str(b.instagram, { field: 'Instagram', max: 60 }) || '').replace(/^@/, '');
   if ('trade' in b) { const t = tradeParam(b, { required: true }); sets.trade = t.trade; sets.trade_label = t.trade_label; }
+  // The first-time setup guide is finished once and never comes back.
+  if ('setup_done' in b) { if (b.setup_done !== true) throw bad('Setup can only be marked done'); sets.setup_done = 1; }
   if ('timezone' in b) { if (!isValidTimeZone(b.timezone)) throw bad('Unknown time zone'); sets.timezone = b.timezone; }
   // Money is always US dollars. An old app that still sends a currency is told so.
   if ('currency' in b && b.currency !== 'USD') throw bad('FullChair works in US dollars only');

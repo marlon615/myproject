@@ -3,6 +3,7 @@ import { accessState } from '../lib/access.js';
 import { clientIp, createSession, destroySession, hashPassword, rateLimit } from '../lib/auth.js';
 import { markSubscriptionPaid, ownerOverview, ownerToday, paymentNoticeText } from '../lib/billing.js';
 import { workerStats } from '../lib/stats.js';
+import { visitStats } from '../lib/visits.js';
 import { billingProvider } from '../lib/checkout.js';
 import { connectPaypal, disconnectPaypal, paypalConfig, paypalStatus } from '../lib/paypal.js';
 import { HttpError, bad, notFound, json, readJson, str, int, nowMs, randomId, timingSafeEqual, waLink } from '../lib/util.js';
@@ -25,8 +26,10 @@ export async function overview(ctx) {
   const provider = await billingProvider(env);
   const { results: recent } = await env.DB.prepare(`SELECT p.id, p.worker_id, w.business_name, p.amount_cents, p.currency, p.method, p.provider, p.period_from, p.period_to, p.created_at
     FROM subscription_payments p JOIN workers w ON w.id = p.worker_id ORDER BY p.created_at DESC LIMIT 30`).all();
+  const [base, visits] = await Promise.all([ownerOverview(env), visitStats(env)]);
   return json({
-    ...(await ownerOverview(env)),
+    ...base,
+    visits,
     billing: { online_ready: !!provider, provider: provider ? provider.name : null, trial_days: Number(env.TRIAL_DAYS || 14), grace_days: Number(env.GRACE_DAYS || 3), paypal: await paypalStatus(env) },
     recent_payments: recent,
   });

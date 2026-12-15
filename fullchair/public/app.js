@@ -6,6 +6,7 @@ import {
 } from '/common.js';
 import { COUNTRIES, CURRENCY_SYMBOL, country, allZones, phoneExample } from '/countries.js';
 import { renderSubscriptionButtons } from '/paypal-buttons.js';
+import * as guide from '/setup-guide.js';
 
 const $top = document.getElementById('top');
 const $view = document.getElementById('view');
@@ -87,6 +88,8 @@ async function boot() {
   window.addEventListener('focus', () => pulseCheck());
   window.addEventListener('online', () => pulseCheck());
   setInterval(() => { if (!document.hidden) pulseCheck(); }, PULSE_MS);
+  // A new business that has not finished setup gets the voice guide the first time the app opens in a session.
+  if (guide.shouldOpenGuide(S.me) && !location.hash.startsWith('#/welcome')) history.replaceState(null, '', '#/welcome');
   route();
   registerSW();
 }
@@ -161,6 +164,7 @@ async function route(opts) {
   if (!soft) mount($view, ...skeleton());
   try {
     await fn(params);
+    if (S.route === name) guide.decorate(name, { me: S.me, view: $view, go, onNext: setupNext });
   } catch (e) {
     if (e.status === 401) { location.replace('/#login'); return; }
     if (e.code === 'account_locked') { await loadMe().catch(() => {}); return lockedView(); }
@@ -503,8 +507,21 @@ function remindersSheet(list) {
 }
 
 // ---------- WELCOME ----------
-async function welcome() {
+// The Next button on the services and link steps of the first-time setup guide.
+async function setupNext(step, btn) {
+  await busy(btn, async () => {
+    if (step === 'services') {
+      await loadMe().catch(() => {});
+      if (!S.link_live || S.unpriced > 0) throw new Error('Give every service a price first');
+    }
+    guide.nextStep(step, go);
+  });
+}
+
+async function welcome(params) {
   top('Welcome to FullChair', { sub: S.me.business_name });
+  if (params.done) return guide.doneView({ api, loadMe, mount, view: $view, go });
+  if (S.me.setup_done === 0) return mount($view, guide.welcomeView(S.me, go));
   await loadMe().catch(() => {});
   const steps = [
     ['💲', S.link_live && !S.unpriced ? '✓ Your prices are set' : 'Set your prices', 'Check each service and its price. Clients see these on your booking page.', 'services'],
@@ -686,7 +703,7 @@ async function newBooking(params) {
     h('div.section-label', 'Day'), dayBox,
     h('div.section-label', 'Time'), timeBox,
     h('div.section-label', 'Client'), clientBox,
-    note, err, h('div.sticky-cta', save)));
+    note, err, h('div.sticky-cta.over-tabs', save)));
 }
 
 // ---------- CLIENTS ----------
@@ -994,7 +1011,7 @@ async function services() {
     list.length ? h('div.list', list.map((s, i) => h('div.item', { style: { cursor: 'default', opacity: s.active ? 1 : 0.5 } },
       h('div.grow', { onclick: () => serviceSheet(s), style: { cursor: 'pointer' } },
         h('div', s.name, s.active ? null : h('span.chip', { style: { marginLeft: '8px' } }, 'Hidden'), s.active && !(s.price_cents > 0) ? h('span.chip.warn', { style: { marginLeft: '8px' } }, 'Needs a price') : null),
-        h('div.small.muted', [fmtLen(s.duration_min), s.price_cents > 0 ? m(s.price_cents) : 'No price', s.rebook_weeks ? `rebook after ${s.rebook_weeks} weeks` : null].filter(Boolean).join(' · '))),
+        h('div.small.muted', [fmtLen(s.duration_min), s.price_cents > 0 ? m(s.price_cents) : 'No price', s.rebook_weeks ? `rebook after ${s.rebook_weeks} week${s.rebook_weeks === 1 ? '' : 's'}` : null].filter(Boolean).join(' · '))),
       h('div.row', { style: { gap: '4px' } },
         h('button.btn.xs.ghost', { 'aria-label': 'Move up', disabled: i === 0, onclick: () => move(i, -1) }, '↑'),
         h('button.btn.xs.ghost', { 'aria-label': 'Move down', disabled: i === list.length - 1, onclick: () => move(i, 1) }, '↓'))))) : emptyState('🏷️', 'Add your first service.'),
@@ -1043,6 +1060,7 @@ function serviceSheet(s) {
 // ---------- HOURS ----------
 async function hours() {
   top('Hours and breaks', { back: 'more', right: null });
+  const inSetup = S.me.setup_done === 0 && !!guide.setupStep();
   const [hrs, off] = await Promise.all([api('GET', '/api/hours'), api('GET', '/api/time-off')]);
   const week = Array.from({ length: 7 }, (_, wd) => ({
     hours: hrs.hours.filter((x) => x.weekday === wd).map((x) => ({ ...x })),
@@ -1051,11 +1069,12 @@ async function hours() {
   const box = h('div.stack');
   const timeRow = (list, i, redraw, label) => {
     const b = list[i];
-    const s = input({ type: 'time', value: minToInput(b.start_min), step: 300 });
-    const e = input({ type: 'time', value: minToInput(b.end_min === 1440 ? 1439 : b.end_min), step: 300 });
+    const fit = { flex: '1 1 0', minWidth: 0, width: 'auto', paddingLeft: '8px', paddingRight: '4px', fontSize: '15px' };
+    const s = input({ type: 'time', value: minToInput(b.start_min), step: 300, style: fit });
+    const e = input({ type: 'time', value: minToInput(b.end_min === 1440 ? 1439 : b.end_min), step: 300, style: fit });
     s.addEventListener('change', () => { b.start_min = inputToMin(s.value) ?? b.start_min; });
     e.addEventListener('change', () => { const v = inputToMin(e.value); b.end_min = v === 1439 ? 1440 : v ?? b.end_min; });
-    return h('div.row', h('span.small.muted', { style: { width: '44px' } }, label), s, h('span.muted', 'to'), e,
+    return h('div.row', { style: { gap: '6px', flexWrap: 'nowrap' } }, h('span.small.muted', { style: { width: '40px', flex: 'none' } }, label), s, h('span.muted', 'to'), e,
       h('button.btn.xs.ghost', { 'aria-label': 'Remove', onclick: () => { list.splice(i, 1); redraw(); } }, '✕'));
   };
   const draw = () => mount(box, [1, 2, 3, 4, 5, 6, 0].map((wd) => {
@@ -1083,13 +1102,13 @@ async function hours() {
       const all = week.flatMap((d) => d.hours);
       const brk = week.flatMap((d) => d.breaks);
       await api('PUT', '/api/hours', { hours: all, breaks: brk });
-      toast('Hours saved');
+      if (inSetup) guide.nextStep('hours', go); else toast('Hours saved');
     }),
-  }, 'Save hours');
+  }, inSetup ? 'Save hours and continue' : 'Save hours');
   mount($view, h('div.stack',
     h('p.small.muted', 'Clients can only book inside your open hours, never on a break or time off.'),
     box,
-    h('div.sticky-cta', save),
+    h('div.sticky-cta.over-tabs', save),
     h('div.section-label', 'Time off coming up'),
     off.time_off.length ? h('div.list', off.time_off.map((t) => h('div.item', { style: { cursor: 'default' } },
       h('div.grow', h('div', fmtDate(t.date, { long: true })), h('div.small.muted', `${t.end_min - t.start_min >= 1440 ? 'Whole day' : `${fmtTime(t.start_min)} to ${fmtTime(t.end_min)}`}${t.note ? ' · ' + t.note : ''}`)),
@@ -1470,7 +1489,7 @@ async function settings() {
         field('Shortest notice for a booking', f.min_notice_min),
         field('How far ahead clients can book', f.booking_window_days),
         field('Time zone', f.timezone, 'Found from your phone. Change it only if it is wrong.'))),
-    h('div.sticky-cta', saveBtn),
+    h('div.sticky-cta.over-tabs', saveBtn),
     h('div.section-label', 'Password'),
     h('div.card.stack', pw1, pw2, h('button.btn.sm', {
       onclick: (e) => busy(e.currentTarget, async () => { await api('POST', '/api/me/password', { current: pw1.value, password: pw2.value }); pw1.value = ''; pw2.value = ''; toast('Password changed'); }),

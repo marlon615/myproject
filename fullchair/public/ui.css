@@ -403,3 +403,15 @@ details.advanced summary { cursor: pointer; font-weight: 700; }
 .pp-buttons .pp-btn:empty { display: none; }
 .pp-buttons .pp-btn { min-height: 0; border-radius: 10px; overflow: hidden; background: #fff; padding: 8px 8px 0; }
 .pp-buttons .pp-btn + .pp-btn { margin-top: 2px; }
+
+/* Inside the app the tab bar sits at the bottom, so the button stays just above it. */
+.sticky-cta.over-tabs { bottom: calc(var(--tabbar) + var(--safe-b)); padding-bottom: 14px; z-index: 5; }
+
+/* First-time setup guide */
+.guide { display: flex; align-items: flex-start; gap: 12px; background: rgba(231, 192, 122, 0.1); border: 1px solid rgba(231, 192, 122, 0.4); border-radius: var(--radius); padding: 14px; color: var(--text); font-size: 15px; line-height: 1.45; }
+.guide small { display: block; color: var(--gold); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 4px; }
+.guide .mute { flex: none; }
+button.guide.slim { width: 100%; text-align: left; align-items: center; cursor: pointer; font: inherit; }
+.center .mute { margin: 0 auto; }
+input.input[type=time]::-webkit-calendar-picker-indicator { margin-left: 2px; padding: 0; }
+@media (pointer: coarse) { input.input[type=time]::-webkit-calendar-picker-indicator { display: none; } }
