@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Set up your payment | Marlon Tow</title>
+<meta name="theme-color" content="#0b1220">
+<meta name="robots" content="noindex">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/site.css">
+<script src="/start.js" defer></script>
+</head>
+<body data-mode="pay">
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="Marlon Tow home">
+      <svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#f5a524"/><path d="M11 27V13h4l5 7 5-7h4v14h-4.5v-7l-4.5 6-4.5-6v7z" fill="#1a1203"/></svg>
+      <span>Marlon Tow<small>by The Marlon Team</small></span>
+    </a>
+    <span class="spacer"></span>
+    <a class="login" href="https://marlon-tow.marlon615.workers.dev/?login=1" data-app-login>Log in</a>
+  </div>
+</header>
+<main class="page">
+  <div class="wrap narrow">
+    <div class="card" id="card">
+      <div class="progress" id="progress" aria-hidden="true"><span class="on"></span><span></span><span></span></div>
+
+      <!-- Step 1: plan -->
+      <section id="step-plan">
+        <div class="steplabel">Step 1 of 3</div>
+        <h1 class="h-form">Pick your plan</h1>
+        <p class="soft">Every plan has every feature, unlimited drivers and unlimited tows. 14 days free.</p>
+        <form id="plan-form" class="form">
+          <div class="pick" id="plan-pick"></div>
+          <button class="btn btn-primary btn-lg btn-block" type="submit">Continue</button>
+        </form>
+      </section>
+
+      <!-- Step 2: company -->
+      <section id="step-company" class="hidden">
+        <div class="steplabel">Step 2 of 3</div>
+        <h1 class="h-form">Start your free trial</h1>
+        <p class="soft"><span id="plan-line">Fleet plan</span> <button class="linkbtn" type="button" id="change-plan">Change</button></p>
+        <form id="company-form" class="form" novalidate>
+          <div class="field"><label for="f-company">Company name</label><input id="f-company" name="company_name" autocomplete="organization" required maxlength="100"></div>
+          <div class="field"><label for="f-name">Your name</label><input id="f-name" name="name" autocomplete="name" required maxlength="80"></div>
+          <div class="field"><label for="f-email">Email</label><input id="f-email" name="email" type="email" autocomplete="email" inputmode="email" required maxlength="200"><small>You log in with this email.</small></div>
+          <div class="field"><label for="f-phone">Phone</label><input id="f-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" maxlength="30"></div>
+          <div class="field"><label for="f-country">Country</label><select id="f-country" name="country"><option value="US">United States</option></select><small>Sets your currency, miles or kilometres, and phone format in the app.</small></div>
+          <div class="field"><label for="f-pw">Password</label><div class="pw"><input id="f-pw" name="password" type="password" autocomplete="new-password" minlength="8" required><button type="button" id="pw-toggle">Show</button></div><small>At least 8 characters.</small></div>
+          <div class="err hidden" id="company-err" role="alert"></div>
+          <button class="btn btn-primary btn-lg btn-block" type="submit" id="company-btn">Start my 14-day free trial</button>
+          <p class="mute tc">By starting your trial you agree to our <a href="/terms">Terms</a> and <a href="/privacy">Privacy policy</a>.</p>
+        </form>
+      </section>
+
+      <!-- Step 3: PayPal -->
+      <section id="step-pay" class="hidden">
+        <div class="steplabel">Step 3 of 3</div>
+        <h1 class="h-form">Set up your monthly payment</h1>
+        <p class="soft">Your free trial has started. Set up PayPal now and you never have to think about it again.</p>
+        <div class="summary" id="pay-summary"></div>
+        <div class="note hidden" id="pay-note" role="status"></div>
+        <div class="err hidden" id="pay-err" role="alert"></div>
+        <button class="btn btn-paypal btn-lg btn-block" type="button" id="paypal-btn">Pay with <b>Pay<i>Pal</i></b></button>
+        <p class="mute tc mt12">You go to PayPal to approve it, then come straight back here. $0 today. Cancel any time in PayPal.</p>
+        <div class="trust"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Secure payment by PayPal</span><span><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>We never see your card</span></div>
+      </section>
+
+      <!-- Pay later: find a sign-up by email -->
+      <section id="step-find" class="hidden">
+        <h1 class="h-form">Set up your payment</h1>
+        <p class="soft">Enter the email you signed up with.</p>
+        <form id="find-form" class="form" novalidate>
+          <div class="field"><label for="f-find">Email</label><input id="f-find" name="email" type="email" autocomplete="email" inputmode="email" required></div>
+          <div class="err hidden" id="find-err" role="alert"></div>
+          <button class="btn btn-primary btn-lg btn-block" type="submit">Continue</button>
+        </form>
+      </section>
+
+      <!-- Done -->
+      <section id="step-done" class="hidden tc">
+        <div class="check"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <h1 class="h-form">You're all set</h1>
+        <p class="soft" id="done-line">Your Marlon Tow account is ready.</p>
+        <div class="summary" id="done-summary"></div>
+        <a class="btn btn-primary btn-lg btn-block" id="open-app" href="https://marlon-tow.marlon615.workers.dev/?login=1" data-app-login>Open Marlon Tow and log in</a>
+        <p class="mute mt12">Log in with the email and password you just made. Then set your prices and add your drivers.</p>
+      </section>
+    </div>
+    <div class="trust"><span><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>14 days free</span><span><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>Unlimited drivers and tows</span><span><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>Cancel any time</span></div>
+  </div>
+</main>
+<footer class="foot">
+  <div class="wrap">
+    <div class="links"><a href="/">Home</a><a href="/#pricing">Pricing</a><a href="/#faq">FAQ</a><a href="/#contact">Contact</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a></div>
+    <div class="copy">&copy; 2026 M. D. Williams Enterprise. The Marlon Team.</div>
+  </div>
+</footer>
+</body>
+</html>

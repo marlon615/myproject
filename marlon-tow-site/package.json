@@ -1,0 +1,22 @@
+{
+  "name": "marlon-tow-site",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The Marlon Tow sales website: plans, free trial sign-up with PayPal monthly payments, and a private owner page. M. D. Williams Enterprise.",
+  "type": "module",
+  "scripts": {
+    "test": "node scripts/pack-assets.cjs && node --disable-warning=ExperimentalWarning --test --test-reporter=spec test/*.test.js",
+    "dev": "node scripts/pack-assets.cjs && wrangler dev",
+    "db:migrate:local": "wrangler d1 migrations apply marlon_tow_site_db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply marlon_tow_site_db --remote",
+    "deploy": "node scripts/pack-assets.cjs && wrangler deploy",
+    "check": "node scripts/pack-assets.cjs && wrangler deploy --dry-run --outdir dist",
+    "pack": "node scripts/pack-assets.cjs",
+    "preview": "node scripts/build-preview.cjs preview"
+  },
+  "devDependencies": {
+    "jsdom": "^26.1.0",
+    "wrangler": "^4.0.0"
+  },
+  "engines": { "node": ">=22.13" }
+}
