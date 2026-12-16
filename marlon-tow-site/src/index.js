@@ -9,6 +9,9 @@ import { createAppAccount, appCountries, setAppPlan, markAppPaid, appOverview } 
 
 const PAGES = {
   '/': '/index.html', '/start': '/start.html', '/pay': '/pay.html', '/terms': '/terms.html', '/privacy': '/privacy.html', '/owner': '/owner.html',
+  // Search pages (scripts/seo-pages.cjs).
+  '/towing-software': '/towing-software.html', '/tow-truck-app': '/tow-truck-app.html', '/towing-invoice': '/towing-invoice.html',
+  '/impound-yard-management': '/impound-yard-management.html', '/towing-software-jamaica': '/towing-software-jamaica.html',
 };
 const OWNER_COOKIE = 'mts_owner';
 const OWNER_SESSION_MS = 12 * 3600000;

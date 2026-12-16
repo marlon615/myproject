@@ -2,3 +2,5 @@ User-agent: *
 Allow: /
 Disallow: /owner
 Disallow: /api/
+
+Sitemap: https://marlon-tow-site.marlon615.workers.dev/sitemap.xml

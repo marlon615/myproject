@@ -450,3 +450,16 @@ body { padding-bottom: env(safe-area-inset-bottom, 0px); }
 @keyframes d-tap { 0%, 50% { opacity: 0; transform: scale(.4); } 62% { opacity: 1; transform: scale(1); } 80%, 100% { opacity: 0; transform: scale(1.5); } }
 @media (max-width: 380px) { .demo-screen { height: 540px; font-size: 13px; } }
 @media (prefers-reduced-motion: reduce) { .demo-bar span { transition: none; } }
+
+/* Search pages (scripts/seo-pages.cjs) */
+.seo .crumbs { font-size: 14px; margin: 0 0 6px; }
+.seo .seo-lead { font-size: 18px; line-height: 1.55; color: #1e293b; }
+.seo h3 { font-size: 17px; margin: 18px 0 4px; }
+.seo-cta { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0 8px; }
+.seo-grid { display: grid; grid-template-columns: 1fr; gap: 4px 22px; }
+@media (min-width: 640px) { .seo-grid { grid-template-columns: 1fr 1fr; } }
+.seo-grid h3 { margin-top: 12px; }
+.seo-grid p { margin: 0; }
+.seo-end { margin: 30px 0 8px; padding: 18px 20px; border-radius: 14px; background: #fff7e6; border: 1px solid #f5d28a; }
+.seo-end h2 { margin-top: 0; }
+.seo-more li { margin: 6px 0; }
