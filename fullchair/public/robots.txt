@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /owner
+Disallow: /app
+Disallow: /api/
+Disallow: /c/
+
+Sitemap: https://fullchair.marlon615.workers.dev/sitemap.xml

@@ -6,12 +6,12 @@
   "type": "module",
   "scripts": {
     "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=spec test/*.test.js",
-    "dev": "node scripts/pack-assets.cjs && wrangler dev",
+    "dev": "node scripts/seo-pages.cjs && node scripts/pack-assets.cjs && wrangler dev",
     "db:migrate:local": "wrangler d1 migrations apply fullchair_db --local",
     "db:migrate:remote": "wrangler d1 migrations apply fullchair_db --remote",
-    "deploy": "node scripts/pack-assets.cjs && wrangler deploy",
-    "check": "node scripts/pack-assets.cjs && wrangler deploy --dry-run --outdir dist",
-    "pack": "node scripts/pack-assets.cjs"
+    "deploy": "node scripts/seo-pages.cjs && node scripts/pack-assets.cjs && wrangler deploy",
+    "check": "node scripts/seo-pages.cjs && node scripts/pack-assets.cjs && wrangler deploy --dry-run --outdir dist",
+    "pack": "node scripts/seo-pages.cjs && node scripts/pack-assets.cjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0"

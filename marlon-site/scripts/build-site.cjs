@@ -86,8 +86,9 @@ for (const file of fs.readdirSync(path.join(SITE, "pages")).filter((f) => f.ends
   const slug = file.replace(/\.html$/, "");
   let content = raw.slice(m[0].length).trim().replace(/{{icon:([a-z]+)}}/g, (_, n) => icon(n)).replace(/{{site}}/g, SITE_URL).replace(/{{email}}/g, EMAIL);
   const graph = [ORG];
-  if (meta.schema === "product") graph.push(PRODUCT);
-  if (meta.schema === "faq") {
+  const schemas = (meta.schema || "").split(/[\s,]+/).filter(Boolean);
+  if (schemas.includes("product")) graph.push(PRODUCT);
+  if (schemas.includes("faq")) {
     const qa = [...content.matchAll(/<details[^>]*>\s*<summary>([\s\S]*?)<\/summary>\s*<div>([\s\S]*?)<\/div>\s*<\/details>/g)];
     if (qa.length < 5) throw new Error(`${file}: schema faq but only ${qa.length} questions found`);
     graph.push({ "@type": "FAQPage", mainEntity: qa.map(([, q, a]) => ({ "@type": "Question", name: strip(q), acceptedAnswer: { "@type": "Answer", text: strip(a) } })) });

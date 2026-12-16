@@ -415,3 +415,17 @@ button.guide.slim { width: 100%; text-align: left; align-items: center; cursor: 
 .center .mute { margin: 0 auto; }
 input.input[type=time]::-webkit-calendar-picker-indicator { margin-left: 2px; padding: 0; }
 @media (pointer: coarse) { input.input[type=time]::-webkit-calendar-picker-indicator { display: none; } }
+
+/* Search pages (scripts/seo-pages.cjs) */
+.seo article { max-width: 760px; }
+.seo .crumbs a { color: inherit; }
+.seo .seo-lead { font-size: 18px; line-height: 1.55; color: var(--text); }
+.seo h3 { font-size: 16px; margin: 16px 0 4px; color: var(--text); }
+.seo-cta { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0 8px; }
+.seo-grid { display: grid; grid-template-columns: 1fr; gap: 2px 22px; }
+@media (min-width: 640px) { .seo-grid { grid-template-columns: 1fr 1fr; } }
+.seo-grid p { margin: 0; }
+.seo-end { margin: 30px 0 8px; padding: 18px 20px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line); }
+.seo-end h2 { margin-top: 0; }
+.seo-more li { margin: 6px 0; }
+.seo .foot-links { flex-wrap: wrap; gap: 10px; }

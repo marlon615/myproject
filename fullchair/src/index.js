@@ -186,6 +186,8 @@ const PAGES = [
   [/^\/owner\/?$/, '/owner.html'],
   [/^\/terms\/?$/, '/terms.html'],
   [/^\/privacy\/?$/, '/privacy.html'],
+  // Search pages (scripts/seo-pages.cjs).
+  [/^\/(barber-booking-app|hair-stylist-booking-app|nail-tech-booking-app|instagram-booking-link|appointment-booking-app)\/?$/, (m) => `/${m[1]}.html`],
 ];
 
 async function page(request, env, url, file) {
@@ -262,7 +264,10 @@ export async function handleFetch(request, env, exec) {
     }
     if (url.pathname === '/manifest.webmanifest') return manifest(url);
     if (url.pathname === '/health') return json({ ok: true, app: APP_NAME });
-    for (const [re, file] of PAGES) if (re.test(url.pathname)) return await page(request, env, url, file);
+    for (const [re, file] of PAGES) {
+      const m = re.exec(url.pathname);
+      if (m) return await page(request, env, url, typeof file === 'function' ? file(m) : file);
+    }
     if (/\.html$/.test(url.pathname)) return Response.redirect(new URL('/', url.origin).toString(), 302);
     return env.ASSETS.fetch(request);
   } catch (e) {

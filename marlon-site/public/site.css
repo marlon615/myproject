@@ -325,7 +325,7 @@ table.t.compact { min-width: 0; }
 .foot-site { background: var(--night); color: #a9bdb0; }
 .foot-in { max-width: var(--max); margin: 0 auto; padding: 56px var(--pad) 30px; display: grid; gap: 34px; grid-template-columns: 1fr 1fr; }
 .foot-brand { grid-column: 1 / -1; }
-@media (min-width: 980px) { .foot-in { grid-template-columns: 1.6fr 1fr 1fr 1fr; } .foot-brand { grid-column: auto; } }
+@media (min-width: 980px) { .foot-in { grid-template-columns: 1.6fr 1fr 1fr 1fr 1fr; } .foot-brand { grid-column: auto; } }
 .foot-site .logo { margin-bottom: 14px; }
 .foot-site p { margin: 0 0 8px; font-size: .93rem; }
 .foot-site a { color: #d5e2d9; text-decoration: none; }
@@ -401,3 +401,10 @@ table.t.compact { min-width: 0; }
 .prod-card .prod-price { margin-top: auto; padding-top: 12px; font-weight: 750; color: var(--green); }
 #more-products .price-card { margin-top: 14px; }
 #more-products .price-card .btn { align-self: flex-start; margin-top: 16px; }
+
+/* Search pages (site/pages/route-sales-software.html and the others) */
+.problems { list-style: none; padding: 0; margin: 0 0 1em; }
+.problems li { position: relative; padding-left: 30px; margin: 0 0 11px; color: var(--ink-2); }
+.problems li::before { content: "\00d7"; position: absolute; left: 4px; top: -.05em; font-weight: 700; font-size: 1.25em; color: #c2410c; }
+.seo-more { padding-left: 20px; }
+.seo-more li { margin: 6px 0; }

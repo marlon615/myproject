@@ -115,6 +115,8 @@ test('pages run no inline script, so the strict security policy holds', () => {
   for (const f of HTML) {
     const html = pub(f);
     for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
+      // Structured data for Google is a data block the browser never runs, so the security policy is untouched.
+      if (/type="application\/ld\+json"/.test(m[1])) { JSON.parse(m[2]); continue; }
       assert.match(m[1], /\bsrc="/, `${f} has an inline script`);
       assert.equal(m[2].trim(), '', `${f} has inline script code`);
     }
