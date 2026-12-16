@@ -1,6 +1,6 @@
 /**
  * Search pages for the Marlon Tow website. Each page answers one thing tow companies type into Google
- * ("towing software", "tow truck app", "towing invoice", "impound yard software", "towing software Jamaica"):
+ * ("towing software", "tow truck app", "towing invoice", "impound yard software", "wrecker software"):
  * the problem first, then how Marlon Tow fixes it, a few questions and answers, and the free-trial button.
  * Writes public/<slug>.html for each page, plus public/sitemap.xml and public/robots.txt.
  * Only features the app has today. No prices here (they live on the home page).
@@ -132,30 +132,30 @@ const PAGES = [
     ],
   },
   {
-    slug: 'towing-software-jamaica',
-    title: 'Towing and wrecker software in Jamaica | Marlon Tow',
-    description: 'Wrecker and tow company software made in Jamaica. Replace the paper book with one app for tows, photos, bills, storage and QR receipts. Any device, works offline.',
-    h1: 'Wrecker and tow software, made in Jamaica',
-    lead: 'Most wrecker companies in Jamaica still run on paper books. Marlon Tow puts every tow, photo, bill and receipt in one app, made by The Marlon Team, M. D. Williams Enterprise.',
+    slug: 'wrecker-software',
+    title: 'Wrecker software for small tow companies | Marlon Tow',
+    description: 'Wrecker software for small tow companies. Replace the paper book with one app for tows, photos, bills, storage and QR receipts. Any device, works offline.',
+    h1: 'Wrecker software for small tow companies',
+    lead: 'Many small wrecker companies still run on a paper book. Marlon Tow puts every tow, photo, bill and receipt in one app, made by The Marlon Team, M. D. Williams Enterprise.',
     problemTitle: 'Running a wrecker company on a paper book',
     problems: [
       'Wrecker slips get wet, torn and lost, and nobody can read the plate.',
       'Storage at the yard is counted by hand and billed short.',
-      'Drivers lose signal on country roads and the job is never written down.',
+      'Drivers lose signal on back roads and the job is never written down.',
       'The boss only finds out what came in at the end of the week.',
     ],
     fixTitle: 'How Marlon Tow helps',
     fixes: [
       ['One app for the whole company', 'Tows, photos, bills, storage, payments and receipts, all in one place.'],
       ['Works offline', 'No signal? Jobs are kept on the device and send by themselves when signal is back.'],
-      ['Jamaican dollars or US dollars', 'Pick your country and the app uses your currency and phone number format.'],
+      ['Your own prices', 'Set your tow price, price per mile or kilometre and storage per day once. Every bill adds itself up.'],
       ['QR receipts', 'Send receipts by WhatsApp. The pound scans the QR code to see if a tow is paid.'],
       ['Any device', 'Any computer, laptop, tablet or phone, right in the web browser. Nothing to install.'],
       ['Set up with a voice guide', 'A built-in voice walks you through your prices, drivers and trucks.'],
     ],
     faq: [
-      ['Who makes Marlon Tow?', 'The Marlon Team, M. D. Williams Enterprise, in Jamaica.'],
-      ['Does it work in Kingston, St. Andrew, St. Catherine and the rest of the island?', 'Yes. It works anywhere, and keeps working with no signal.'],
+      ['Who makes Marlon Tow?', 'The Marlon Team, M. D. Williams Enterprise.'],
+      ['Does it work where the signal is weak?', 'Yes. It works anywhere, and keeps working with no signal.'],
       ['How do I pay for it?', 'Plans are monthly in US dollars through PayPal, after 14 days free.'],
       ['Can I try it first?', 'Yes. 14 days free with every feature, for every driver and truck.'],
     ],

@@ -59,7 +59,6 @@ const icon = (name) => {
 const ORG = {
   "@type": "Organization", "@id": `${SITE_URL}/#org`, name: "M. D. Williams Enterprise", brand: { "@type": "Brand", name: "Marlon" },
   url: SITE_URL, logo: `${SITE_URL}/icons/icon-512.png`, email: EMAIL,
-  address: { "@type": "PostalAddress", addressLocality: "Gutters", addressRegion: "St. Catherine", addressCountry: "JM" },
 };
 const PRODUCT = {
   "@type": "SoftwareApplication", name: "Marlon", applicationCategory: "BusinessApplication", operatingSystem: "Android, iOS (installs from the browser)",

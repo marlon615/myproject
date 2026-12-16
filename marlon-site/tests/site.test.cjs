@@ -51,9 +51,9 @@ async function startDev() {
       titles.add(title);
       check(canon === `https://marlon.marlon615.workers.dev${p}` && /property="og:image" content="https:\/\/marlon\.marlon615\.workers\.dev\/og\.png"/.test(html) && /name="twitter:card"/.test(html), `${p}: canonical address and share picture`);
       const ld = JSON.parse((html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/) || [])[1] || "{}");
-      check(ld["@graph"]?.some((x) => x["@type"] === "Organization" && x.name === "M. D. Williams Enterprise" && x.address?.addressLocality === "Gutters"), `${p}: structured data names M. D. Williams Enterprise, Gutters`);
+      check(ld["@graph"]?.some((x) => x["@type"] === "Organization" && x.name === "M. D. Williams Enterprise" && !x.address), `${p}: structured data names M. D. Williams Enterprise, with no street address`);
       check((html.match(/<h1[\s>]/g) || []).length === 1, `${p}: exactly one main heading`);
-      check(/The Marlon Team, M\. D\. Williams Enterprise/.test(html) && /Gutters, St\. Catherine, Jamaica/.test(html) && html.includes(`mailto:${EMAIL}`), `${p}: footer signed by the Marlon Team, with Gutters, St. Catherine, Jamaica and the email`);
+      check(/The Marlon Team, M\. D\. Williams Enterprise/.test(html) && html.includes(`mailto:${EMAIL}`), `${p}: footer signed by the Marlon Team, with the email`);
       check(/rel="icon" href="\/icons\/icon\.svg"/.test(html) && /rel="apple-touch-icon"/.test(html) && !/style="/.test(html), `${p}: favicon tags, and no inline styles (the CSP blocks them)`);
       for (const m of html.matchAll(/href="([^"#]*)(#[^"]*)?"/g)) links.add(m[1] || p);
       for (const m of html.matchAll(/src="([^"]+)"/g)) links.add(m[1]);
