@@ -1,7 +1,7 @@
 import { createCanvas } from '@napi-rs/canvas';
 import * as tf from '@tensorflow/tfjs-node';
 import { teach, count, packFace, unpackFace } from '../public/shared/vision2.js';
-let SEED = 7; const R = () => { SEED = (SEED * 1664525 + 1013904223) >>> 0; return SEED / 4294967296; };
+let SEED = Number(process.env.MC_SEED || 7); const R = () => { SEED = (SEED * 1664525 + 1013904223) >>> 0; return SEED / 4294967296; };
 const rnd = (a, b) => a + R() * (b - a);
 const DESIGNS = [
   { id: 'ginger', name: 'GINGER BEER', bg: '#1e7a3c', fg: '#f4d03f', shape: 'can' },
@@ -66,6 +66,7 @@ if (process.env.DBG) {
   process.exit(0);
 }
 const opts = JSON.parse(process.argv[2] || '{}');
+if (process.env.ONLY) { const want = process.env.ONLY.split(',').map(Number); for (let i = 0; i < 8; i++) { const sh = shelf(i); if (!want.includes(i)) continue; const r = await count(tf, model, sh.t, products, opts); console.log(i, JSON.stringify(sh.truth), JSON.stringify(Object.fromEntries(Object.entries(r.counts).map(([k,v])=>[k,v.n+'@'+(v.best||0).toFixed(2)])))); if (process.env.SAVE) { const c2 = sh.cv.getContext('2d'); c2.lineWidth = 3; c2.font = 'bold 16px sans-serif'; for (const f of r.found) { c2.strokeStyle = '#ff00ff'; c2.strokeRect(f.box.x * sh.cv.width, f.box.y * sh.cv.height, f.box.w * sh.cv.width, f.box.h * sh.cv.height); c2.fillStyle = '#000'; c2.fillText(f.id.slice(0,3) + ' ' + f.score.toFixed(2), f.box.x * sh.cv.width + 2, f.box.y * sh.cv.height + 16); } (await import('fs')).writeFileSync('/tmp/shelf'+i+'.png', sh.cv.toBuffer('image/png')); } } process.exit(0); }
 let err = 0, tot = 0, exact = 0, lines = 0;
 for (let i = 0; i < 8; i++) {
   const sh = shelf(i); const r = await count(tf, model, sh.t, products, opts);

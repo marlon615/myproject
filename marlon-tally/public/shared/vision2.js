@@ -10,9 +10,9 @@ export const DIM = 256; // kept after a fixed projection (smaller, faster, small
 export const CELL = 16; // pixels per grid cell
 export const FACE_WIDTHS = [3, 6]; // stored face widths in cells (height follows the shape). 11 tested: no better, 3x bigger to store
 export const SETTINGS = {
-  longSide: 960,                              // shelf photo long side before counting
+  longSide: 1280,                             // shelf photo long side before counting (1280 finds small items far better than 960)
   sizes: [2, 3, 4, 5, 6, 7, 8, 10, 12, 14],  // product widths tried, in cells
-  threshold: 0.3,                             // how alike a place must be to count (0 to 1)
+  threshold: 0.22,                            // how alike a place must be to count (0 to 1)
   sureAt: 0.4,                                // above this the line is marked sure
   overlap: 0.3,
   spacing: 0.75,                              // two finds closer than this share of an item's width are one item
@@ -63,12 +63,15 @@ function colourOf(px, W, H, box) {
     if (mx < 0.12 || d / (mx || 1) < 0.25) { h[12 + (mx < 0.4 ? 0 : mx < 0.75 ? 1 : 2)]++; continue; }
     let hue = mx === r ? ((g - bl) / d) % 6 : mx === g ? (bl - r) / d + 2 : (r - g) / d + 4;
     hue = ((hue * 60) + 360) % 360;
-    h[Math.floor(hue / 30) % 12]++;
+    // soft bins: a colour near the edge of two hue bins counts in both, so a small light change can't flip it
+    const f = hue / 30 - 0.5, lo = Math.floor(f), t = f - lo;
+    h[(lo + 12) % 12] += 1 - t; h[(lo + 1) % 12] += t;
   }
   for (let i = 0; i < h.length; i++) h[i] /= N * N;
   return h;
 }
-const colourMatch = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += Math.min(a[i], b[i]); return s; };
+// Lighting changes how bright greys look, so all greys count as one colour.
+const colourMatch = (a, b) => { let s = Math.min(a[12] + a[13] + a[14], b[12] + b[13] + b[14]); for (let i = 0; i < 12; i++) s += Math.min(a[i], b[i]); return s; };
 export function packColour(c) { return `0x${COLOUR_BINS}:` + btoa(String.fromCharCode(...Array.from(c, (v) => Math.round(v * 255)))); }
 export function unpackColour(str) { const s = atob(String(str).split(':')[1]); return Float32Array.from(s, (ch) => ch.charCodeAt(0) / 255); }
 export const isColour = (str) => String(str).startsWith('0x');

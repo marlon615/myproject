@@ -2,7 +2,7 @@
 // Each video frame is shrunk to a small grey picture. How far the picture moved since the last frame is measured
 // (block matching), and a thin band across the middle of each frame is laid down at that place, building one long
 // strip of the row's tops, like a scanner. Can tops and caps repeat along the strip; the repeats are counted.
-export const SWEEP = { w: 96, h: 128, maxShift: 14, minPitch: 5, maxPitch: 70 };
+export const SWEEP = { w: 96, h: 128, maxShift: 14, maxSide: 3, minPitch: 5, maxPitch: 70 };
 
 /** Grey picture (Uint8Array w*h) from RGBA pixels already drawn at SWEEP.w x SWEEP.h. */
 export function grey(rgba, w = SWEEP.w, h = SWEEP.h) {
@@ -13,30 +13,60 @@ export function grey(rgba, w = SWEEP.w, h = SWEEP.h) {
 
 /** How far (dx, dy) the picture moved from a to b. */
 export function shift(a, b, w = SWEEP.w, h = SWEEP.h, max = SWEEP.maxShift) {
-  let best = Infinity, bx = 0, by = 0;
+  const m = shiftMap(a, b, w, h, max), side = 2 * max + 1;
+  let best = 0; for (let i = 1; i < m.length; i++) if (m[i] < m[best]) best = i;
+  return { dx: -((best % side) - max), dy: -(Math.floor(best / side) - max) };
+}
+
+/** How badly a and b match at every shift (dx, dy) from -max to max: lower is better. */
+export function shiftMap(a, b, w = SWEEP.w, h = SWEEP.h, max = SWEEP.maxShift) {
+  const side = 2 * max + 1, out = new Float32Array(side * side);
   const x0 = max, x1 = w - max, y0 = max, y1 = h - max;
-  for (let dy = -max; dy <= max; dy++) for (let dx = -max; dx <= max; dx += 1) {
+  for (let dy = -max; dy <= max; dy++) for (let dx = -max; dx <= max; dx++) {
     let s = 0;
     for (let y = y0; y < y1; y += 3) {
       const ra = y * w, rb = (y + dy) * w + dx;
       for (let x = x0; x < x1; x += 3) { const d = a[ra + x] - b[rb + x]; s += d < 0 ? -d : d; }
-      if (s >= best) break;
     }
-    if (s < best) { best = s; bx = dx; by = dy; }
+    out[(dy + max) * side + (dx + max)] = s;
   }
-  return { dx: -bx, dy: -by };
+  return out;
 }
 
+// Can tops repeat, so a big jump between two frames can look like a small jump the wrong way (one can over).
+// The worker moves one way, front to back, so each frame's move is read four times, once for each way the
+// picture could be sliding (up, down, left, right), never against that way; the way that fits the video best wins.
+const WAYS = [{ ax: 'y', sg: 1 }, { ax: 'y', sg: -1 }, { ax: 'x', sg: 1 }, { ax: 'x', sg: -1 }];
+
 export class Sweep {
-  constructor() { this.prev = null; this.pos = 0; this.axis = null; this.cum = { x: 0, y: 0 }; this.lines = []; }
+  constructor() {
+    this.prev = null; this.lines = [];
+    this.tracks = WAYS.map((w) => ({ ...w, cost: 0, moves: [], cum: { x: 0, y: 0 } }));
+  }
+  get cum() { return this.best().cum; }
+  best() { return this.tracks.reduce((a, b) => (b.cost < a.cost ? b : a)); }
   /** Add one frame (grey picture). */
   add(g) {
-    const { w, h } = SWEEP;
+    const max = SWEEP.maxShift, side = 2 * max + 1;
     if (this.prev) {
-      const s = shift(this.prev, g);
-      this.cum.x += s.dx; this.cum.y += s.dy;
-      this.lines.push({ s, band: this.band(g) });
-    } else this.lines.push({ s: { dx: 0, dy: 0 }, band: this.band(g) });
+      const m = shiftMap(this.prev, g);
+      let mean = 0; for (const v of m) mean += v; mean /= m.length;
+      for (const t of this.tracks) {
+        let bi = -1, bc = Infinity;
+        for (let i = 0; i < m.length; i++) {
+          // picture move (dx, dy) = minus the matched offset
+          const dx = -((i % side) - max), dy = -(Math.floor(i / side) - max);
+          const along = t.ax === 'y' ? dy : dx, across = t.ax === 'y' ? dx : dy;
+          if (along * t.sg < -1) continue;                      // never against the way the worker moves
+          if (Math.abs(across) > SWEEP.maxSide) continue;       // and only a little sideways in one frame
+          const c = m[i] * (1 + 0.015 * Math.abs(across));      // a little sideways wobble is normal; a lot is unlikely
+          if (c < bc) { bc = c; bi = i; }
+        }
+        const dx = -((bi % side) - max), dy = -(Math.floor(bi / side) - max);
+        t.cost += bc / (mean || 1); t.moves.push({ dx, dy }); t.cum.x += dx; t.cum.y += dy;
+      }
+    } else for (const t of this.tracks) t.moves.push({ dx: 0, dy: 0 });
+    this.lines.push({ band: this.band(g) });
     this.prev = g;
     return this.lines.length;
   }
@@ -49,19 +79,20 @@ export class Sweep {
   }
   /** The long strip of the row, along the way the phone moved. */
   strip() {
-    const alongY = Math.abs(this.cum.y) >= Math.abs(this.cum.x);
+    const t = this.best(), alongY = t.ax === 'y';
     const { w, h } = SWEEP;
     const n = alongY ? h : w;
-    const total = Math.abs(alongY ? this.cum.y : this.cum.x) + n + 2;
+    const total = Math.abs(alongY ? t.cum.y : t.cum.x) + n + 2;
     const sum = new Float32Array(total), cnt = new Float32Array(total);
-    const sign = Math.sign(alongY ? this.cum.y : this.cum.x) || 1;
+    const sign = t.sg;
     let p = sign > 0 ? 0 : total - n - 1;
-    for (const { s, band } of this.lines) {
-      p += sign > 0 ? (alongY ? s.dy : s.dx) : (alongY ? s.dy : s.dx);
+    this.lines.forEach(({ band }, li) => {
+      const s = t.moves[li];
+      p += alongY ? s.dy : s.dx;
       const v = alongY ? band.col : band.row;
       // moving forward makes the picture slide the other way: lay each line where it sits on the strip
       for (let i = 0; i < n; i++) { const k = Math.round(p) + (sign > 0 ? -i + n - 1 : i); if (k >= 0 && k < total) { sum[k] += v[i]; cnt[k]++; } }
-    }
+    });
     const out = [];
     for (let i = 0; i < total; i++) if (cnt[i]) out.push(sum[i] / cnt[i]);
     return out;
@@ -88,6 +119,8 @@ export function countRepeats(sig) {
     ac[p] = s / (e0 || 1);
   }
   for (let p = SWEEP.minPitch + 1; p < ac.length - 1; p++) if (ac[p] > ac[p - 1] && ac[p] >= ac[p + 1] && ac[p] > bestR) { bestR = ac[p]; bestP = p; }
+  // a repeat at twice the spacing is nearly as strong as the real one: take the shortest spacing that is close to the best
+  for (let p = SWEEP.minPitch + 1; p < bestP; p++) if (ac[p] > ac[p - 1] && ac[p] >= ac[p + 1] && ac[p] >= bestR * 0.8) { bestR = ac[p]; bestP = p; break; }
   if (!bestP) return { n: 0, pitch: 0, sure: false };
   // where the row is: the stretch where the strip is busy (tops), not the plain shelf or back wall
   const en = new Float32Array(n); const h2 = Math.floor(bestP / 2);
