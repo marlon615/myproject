@@ -22,6 +22,9 @@ export function say(text, { onEnd } = {}) {
 }
 export function hush() { if (canSpeak()) speechSynthesis.cancel(); }
 
+// Said once on each counting phone, the first time the camera opens.
+export const COUNT_TIP = (app) => `Hi, and thank you for counting with ${app} today. Here's the one thing to remember: fit the whole row in the picture, so nothing is cut off at the edges. Hold still for a moment, and the product's name will pop up. Then move slowly over the top, to the back, and I'll count as you go.`;
+
 // Warm and friendly all the way through, like a friend welcoming them in. Wording is easy to change here.
 export const GUIDE = (app) => [
   { key: 'welcome', title: `Welcome to ${app}`,
@@ -33,7 +36,7 @@ export const GUIDE = (app) => [
   { key: 'costs', title: 'Step 3. Cost prices',
     text: `Now for the money side, and this part is just for you. Put in each product's cost price once, on the Products page, or bring them in with your till list. Only you can see cost prices, stock values and losses. Your counting team never sees them. After every count, ${app} works out what your stock is worth, what's missing, and what it cost you, so you don't have to.` },
   { key: 'team', title: 'Step 4. Your counting team',
-    text: `Last step, and you're nearly there. On the Team page, add each person who counts. Each one gets their own counting link. Send it to their phone, and it opens the counting app, already signed in. Your package comes with five counting links. Whenever you're ready, tap Start a stock take, and your team can begin.` },
+    text: `Last step, and you're nearly there. On the Team page, add each person who counts. Each one gets their own counting link. Send it to their phone, and it opens the counting app, already signed in. Your package comes with five counting links. When they count, the one thing to remember is to fit the whole row in the picture, so nothing is cut off at the edges. Whenever you're ready, tap Start a stock take, and your team can begin.` },
   { key: 'thanks', title: "You're all set",
     text: `And that's it, you're all set. Thank you so much for choosing ${app}. We're here for you every step of the way, and we're really excited to grow with you. Here's to easy stock takes from now on.` },
 ];

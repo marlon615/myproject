@@ -4,6 +4,7 @@
 import { api, $, esc, toast, sheet, confirmSheet, newId, registerSw } from './common.js';
 import * as store from './shared/idb.js';
 import { APP_NAME } from './shared/core.js';
+import { say, COUNT_TIP } from './shared/voice.js';
 
 const app = $('#app');
 const S = {
@@ -136,6 +137,8 @@ async function startCamera(video) {
   video.srcObject = S.stream;
   video.setAttribute('playsinline', ''); video.muted = true;
   await video.play().catch(() => {});
+  // the first time on this phone, the voice gives the one tip that matters most
+  try { if (!localStorage.getItem('tally_tip')) { localStorage.setItem('tally_tip', '1'); say(COUNT_TIP(APP_NAME)); } } catch { /* private mode */ }
 }
 function stopCamera() {
   cancelAnimationFrame(S.loop); clearTimeout(S.loop); S.loop = 0;
@@ -219,7 +222,7 @@ function paintPanel() {
   const engineLine = S.engineState === 'loading' ? `<p class="soft" style="margin:0 0 6px">${esc(S.engineMsg)}</p>`
     : S.engineState === 'failed' ? `<p class="soft" style="margin:0 0 6px">${esc(S.engineMsg)}</p>` : '';
   if (S.step === 'front') {
-    setHint(S.pick ? '' : 'Show the front of the row');
+    setHint(S.pick ? '' : 'Fit the whole row in the picture');
     p.innerHTML = `${dots}${engineLine}
       ${S.pick ? `<div class="pname">${name}</div><div class="live"><b>${S.across || 1}</b> across the front</div>
         <button class="btn primary xl" id="over">Now go over the top ›</button>
