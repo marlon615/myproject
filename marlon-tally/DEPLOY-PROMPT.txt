@@ -1,0 +1,8 @@
+Put Marlon Tally live on Cloudflare. Do every step yourself; don't touch any other app or Worker.
+Repo marlon615/myproject, branch claude/project-thread-2yexs0, folder marlon-tally.
+1. cd marlon-tally && npm install && npm test (6 tests must pass).
+2. The D1 database marlon_tally_db is already created and its tables made (id is in wrangler.toml). Don't run migrations again.
+3. Make a new random owner key (32+ characters) and run: npx wrangler secret put OWNER_KEY
+4. npm run deploy (Worker name marlon-tally).
+5. Open https://marlon-tally.marlon615.workers.dev/ and /app and check both load.
+Reply with the live address and the owner key.
