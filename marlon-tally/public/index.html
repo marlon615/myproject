@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0B1220">
+<title>__APP_NAME__: stock taking with your phone camera, and the whole report after the count</title>
+<meta name="description" content="__APP_NAME__ counts your shelves with the phone camera, then does everything after the count: missing stock, losses, stock value, reorder list and a report ready for your accountant.">
+<link rel="manifest" href="/manifest.webmanifest?app=app">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<link rel="stylesheet" href="/ui.css">
+<style>
+  .site { max-width: 1060px; margin: 0 auto; padding: 0 18px; }
+  .bar { position: sticky; top: 0; z-index: 5; background: rgba(14,17,22,.92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  .bar .site { display: flex; align-items: center; gap: 10px; height: 60px; }
+  .bar nav { display: flex; gap: 16px; margin-left: auto; align-items: center; }
+  .bar nav a { color: var(--soft); text-decoration: none; font-weight: 600; font-size: 15px; }
+  .bar nav a.btn { color: var(--accent-ink); }
+  @media (max-width: 760px) { .bar nav a.hide-s { display: none; } }
+  .big { padding: 56px 18px 30px; display: grid; grid-template-columns: 1.15fr .85fr; gap: 34px; align-items: center; }
+  .big h1 { font-size: clamp(34px, 5.4vw, 56px); line-height: 1.05; letter-spacing: -1.2px; margin: 0 0 16px; }
+  .big h1 em { color: var(--accent); font-style: normal; }
+  .big p.lead { font-size: 19px; color: var(--soft); margin: 0 0 22px; }
+  .cta { display: flex; gap: 10px; flex-wrap: wrap; }
+  .cta .btn { padding: 15px 22px; font-size: 17px; }
+  .phone { background: #05070a; border: 8px solid #1f2733; border-radius: 34px; padding: 16px; aspect-ratio: 9/17; max-width: 300px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 30px 80px rgba(0,0,0,.5); }
+  .phone .shelf { flex: 1; border-radius: 18px; background: linear-gradient(#2a3340, #1a2029); position: relative; overflow: hidden; display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; padding: 30% 10px 10px; align-content: end; }
+  .phone .can { aspect-ratio: 3/4; border-radius: 6px; background: linear-gradient(90deg, #d9d9d9, #f5f5f5 40%, #bbb); border: 2px solid #34d399; position: relative; }
+  .phone .can::after { content: ''; position: absolute; left: 10%; right: 10%; top: 35%; height: 30%; background: #1d4ed8; border-radius: 2px; }
+  .phone .tag { position: absolute; top: 14px; left: 14px; right: 14px; background: rgba(0,0,0,.65); border-radius: 12px; padding: 10px 12px; font-weight: 800; font-size: 20px; }
+  .phone .tag small { display: block; color: var(--accent); font-size: 13px; font-weight: 700; }
+  .phone .tot { background: var(--accent); color: var(--accent-ink); border-radius: 14px; text-align: center; padding: 12px; font-weight: 800; font-size: 22px; }
+  .sec { padding: 46px 0; border-top: 1px solid var(--line); }
+  .sec h2 { font-size: clamp(26px, 3.6vw, 36px); letter-spacing: -.6px; margin: 0 0 10px; }
+  .sec > .site > p.lead { color: var(--soft); font-size: 18px; max-width: 760px; margin: 0 0 24px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .box { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 20px; }
+  .box h3 { margin: 6px 0 6px; font-size: 19px; }
+  .box p { margin: 0; color: var(--soft); }
+  .num { width: 38px; height: 38px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-weight: 800; display: grid; place-items: center; font-size: 18px; }
+  .ico { font-size: 28px; }
+  .ticks { list-style: none; padding: 0; margin: 14px 0 0; }
+  .ticks li { padding: 7px 0 7px 30px; position: relative; }
+  .ticks li::before { content: '✓'; position: absolute; left: 0; color: var(--accent); font-weight: 800; }
+  .plan { border: 2px solid var(--accent); }
+  .plan .price { font-size: 52px; font-weight: 800; letter-spacing: -1.5px; }
+  .plan .price small { font-size: 18px; color: var(--soft); font-weight: 600; letter-spacing: 0; }
+  .power { background: linear-gradient(135deg, rgba(52,211,153,.12), rgba(96,165,250,.10)); border: 1px solid rgba(52,211,153,.4); border-radius: 22px; padding: 26px; }
+  details.q { background: var(--card); border: 1px solid var(--line); border-radius: 14px; margin-bottom: 10px; }
+  details.q summary { cursor: pointer; padding: 16px 18px; font-weight: 700; font-size: 17px; list-style: none; display: flex; justify-content: space-between; gap: 14px; }
+  details.q summary::-webkit-details-marker { display: none; }
+  details.q summary::after { content: '+'; color: var(--accent); font-size: 22px; line-height: 1; flex: none; }
+  details.q[open] summary::after { content: '–'; }
+  details.q p { margin: 0; padding: 0 18px 16px; color: var(--soft); }
+  .wide-cta { text-align: center; padding: 50px 0 30px; }
+  @media (max-width: 820px) { .big, .grid3, .grid2 { grid-template-columns: minmax(0, 1fr); } .big { padding-top: 30px; } .phone { max-width: 230px; } }
+</style>
+<script type="module" src="/home.js"></script>
+</head>
+<body>
+<header class="bar"><div class="site">
+  <a href="/" class="brand" style="color:var(--text);text-decoration:none"><span class="dot">✓</span>__APP_NAME__</a>
+  <nav><a class="hide-s" href="#how">How it works</a><a class="hide-s" href="#after">After the count</a><a class="hide-s" href="#price">Price</a><a class="hide-s" href="#faq">Questions</a><a href="/app">Log in</a><a class="btn primary" href="/app#signup" style="padding:9px 14px">Get started</a></nav>
+</div></header>
+
+<main>
+<section class="site big">
+  <div>
+    <h1>Stock taking with your <em>phone camera</em>. The whole report after the count, done for you.</h1>
+    <p class="lead">Point the phone at the front of a shelf and __APP_NAME__ shows the product's name. Move it over the top to the back, and it counts every can, bottle and box as it goes. When the count is finished, __APP_NAME__ does everything the manager and the accountant would do: missing stock, losses, stock value, the reorder list and a finished report.</p>
+    <div class="cta"><a class="btn primary" href="/app#signup">Get started</a><a class="btn" href="#how">See how it works</a></div>
+    <p class="soft" style="margin-top:14px">For supermarkets, gas stations, shops and pharmacies. Works on any phone, tablet or computer.</p>
+  </div>
+  <div aria-hidden="true"><div class="phone">
+    <div class="shelf"><div class="tag"><small>Found it</small>Betty Tin Milk</div>
+      <div class="can"></div><div class="can"></div><div class="can"></div><div class="can"></div><div class="can"></div><div class="can"></div></div>
+    <div class="tot">Total: 18 tins</div>
+  </div></div>
+</section>
+
+<section class="sec"><div class="site">
+  <h2>Why stores switch to __APP_NAME__</h2>
+  <p class="lead">Counting stock with pen and paper takes a whole team, a whole day, and the numbers still don't add up. Then someone has to type it all in and work out what went missing.</p>
+  <div class="grid3">
+    <div class="box"><div class="ico">⚡</div><h3>Much faster</h3><p>No pen, no paper, no typing it up afterwards. Your team counts a shelf in seconds, and every count goes straight to the boss.</p></div>
+    <div class="box"><div class="ico">🎯</div><h3>Fewer mistakes</h3><p>The camera counts what it sees, and every count keeps the shelf photo it came from. When a number looks wrong, the boss can check the picture.</p></div>
+    <div class="box"><div class="ico">📊</div><h3>The work after the count, done</h3><p>Missing stock, losses, stock value and the reorder list are worked out for you, and the report is ready for your accountant.</p></div>
+  </div>
+</div></section>
+
+<section class="sec" id="how"><div class="site">
+  <h2>How the counting works</h2>
+  <p class="lead">Your team counts with their own phones. Each person opens their counting link, and the counting screen shows them exactly what to do, one step at a time.</p>
+  <div class="grid3">
+    <div class="box"><div class="num">1</div><h3>Show the front</h3><p>Hold the phone up to the front of the row. In a moment, the product's name comes up big on the screen, like "Betty Tin Milk", so the worker knows it found the right one. It can read the barcode too.</p></div>
+    <div class="box"><div class="num">2</div><h3>Move over the top to the back</h3><p>Slide the phone over the top of the row, all the way to the back. The count goes up on the screen as the camera passes each can top or bottle cap.</p></div>
+    <div class="box"><div class="num">3</div><h3>Check the total and tap Add</h3><p>The screen shows the total, like "Total: 18 tins". If it's off by one, tap + or −. Tap Add, and the screen is clear for the next product.</p></div>
+  </div>
+  <div class="grid2" style="margin-top:14px">
+    <div class="box"><h3>Tight shelf? No problem</h3><p>Where there isn't room to slide the phone over the top, the camera counts the front row and the worker taps how many deep it goes. __APP_NAME__ does the sum.</p></div>
+    <div class="box"><h3>No signal? Keep counting</h3><p>Every count is saved on the phone the moment the worker taps Add, even with no signal in the back of the store. It sends itself as soon as the phone is back online. When they're done, they tap Finish count.</p></div>
+  </div>
+</div></section>
+
+<section class="sec" id="setup"><div class="site">
+  <h2>Setting up, one time only</h2>
+  <p class="lead">A friendly voice guide walks you through set-up, step by step. You only do this once.</p>
+  <div class="grid2">
+    <div class="box"><div class="ico">📄</div><h3>Have a till or stock system?</h3><p>Upload its product list as a spreadsheet: names, barcodes, cost prices, selling prices and stock numbers all come in at once. __APP_NAME__ only reads the file. It never connects to your till and never changes anything in it.</p></div>
+    <div class="box"><div class="ico">📱</div><h3>No till list? That's fine</h3><p>Set products up on the phone: scan the barcode, type the name and how many are on the shelf, and take one photo of the front so the camera learns what it looks like. From then on, __APP_NAME__ keeps its own record, and each count is checked against the last one.</p></div>
+  </div>
+</div></section>
+
+<section class="sec" id="after"><div class="site">
+  <h2>After the count, __APP_NAME__ does the rest</h2>
+  <p class="lead">This is the work a manager and an accountant would do behind closed doors. __APP_NAME__ does it the moment counting closes.</p>
+  <div class="grid3">
+    <div class="box"><div class="ico">🔍</div><h3>Compares every product</h3><p>Each count is checked against what your records say should be on the shelf. Big gaps are flagged, and with one tap the boss can ask the team to count that product again.</p></div>
+    <div class="box"><div class="ico">📉</div><h3>Records your losses</h3><p>For anything missing, the boss picks the reason: theft, damage, expired, a counting mistake or a delivery not entered. You see what each one cost you.</p></div>
+    <div class="box"><div class="ico">💵</div><h3>Values your stock</h3><p>Your remaining stock is valued at cost, and at selling price, ready for your profit and tax books.</p></div>
+    <div class="box"><div class="ico">🛒</div><h3>Makes the reorder list</h3><p>Products running low are listed with how many to order, so restocking after the count is quick.</p></div>
+    <div class="box"><div class="ico">📑</div><h3>Finished report</h3><p>A clean PDF report and a spreadsheet, with stock value, missing stock, losses by reason and every product.</p></div>
+    <div class="box"><div class="ico">✉️</div><h3>To your accountant in one tap</h3><p>The boss checks the report, approves it, and sends it to the accountant. Every past stock take is kept, so you can look back any time.</p></div>
+  </div>
+</div></section>
+
+<section class="sec" id="proof"><div class="site">
+  <div class="grid2" style="align-items:center">
+    <div><h2>Photo proof for every count</h2>
+      <p class="soft" style="font-size:18px">Say the app counts 12 ginger beer, and you're sure there should be 15. Did someone miscount, or did three go missing? With __APP_NAME__ you don't have to argue about it.</p>
+      <p class="soft" style="font-size:18px">Every count keeps the shelf photo it was counted from. On your boss dashboard, tap "Ginger beer 12" and the photo comes up, with a box on every bottle the camera saw. Count them yourself and you'll know.</p></div>
+    <div class="box"><h3>Private to the boss</h3><ul class="ticks">
+      <li>Cost prices and stock values</li><li>Losses and missing stock</li><li>Reports and shelf photos</li><li>Your counting team only sees what they're counting</li></ul></div>
+  </div>
+</div></section>
+
+<section class="sec" id="price"><div class="site">
+  <h2>One simple price</h2>
+  <p class="lead">Everything included. No set-up fee.</p>
+  <div class="grid2">
+    <div class="box plan"><div class="soft" style="font-weight:700">Store package</div>
+      <div class="price">__STORE_PRICE__ <small>a month, in US dollars</small></div>
+      <ul class="ticks"><li>Boss dashboard</li><li>__LINKS__ counting links, one for each person who counts</li><li>Camera counting with photo proof</li><li>Missing stock, losses, stock value and reorder list</li><li>PDF and spreadsheet reports for your accountant</li><li>Works with no signal, on any phone, tablet or computer</li><li>Friendly voice set-up guide</li></ul>
+      <a class="btn primary" href="/app#signup" style="width:100%;margin-top:14px;padding:15px">Get started</a>
+      <p class="soft" style="margin-top:10px">Need more people counting? Extra counting links are __EXTRA_LINK__ a month each.</p></div>
+    <div class="box"><h3>Your data stays yours</h3><p>The counting happens on your own phone, not in a far-away computer, so it's quick even with a weak signal. Your stock numbers, prices and photos are only for you, and we never sell your data.</p>
+      <h3 style="margin-top:18px">Any device</h3><p>__APP_NAME__ opens in the browser on any phone, tablet or computer. Nothing to download from an app store. Add it to the home screen with one tap.</p></div>
+  </div>
+</div></section>
+
+<section class="sec" id="power"><div class="site">
+  <div class="power">
+    <div class="soft" style="font-weight:800;color:var(--accent);letter-spacing:.5px">FOR CHAINS OF 5 OR MORE STORES</div>
+    <h2 style="margin-top:6px">The Power Dashboard</h2>
+    <p class="soft" style="font-size:18px;max-width:760px">Each of your stores runs __APP_NAME__ as normal. The Power Dashboard puts all of them on one screen for the head of the chain, so you can see the whole business at a glance.</p>
+    <div class="grid2" style="margin-top:16px">
+      <div class="box"><h3>One dashboard over every store</h3><p>Log in once and see all your stores together. No more chasing each manager for their numbers.</p></div>
+      <div class="box"><h3>Side by side</h3><p>Each store's latest count, missing stock, losses and stock value in one table, so you see straight away which stores are doing well and which need a look.</p></div>
+      <div class="box"><h3>Compare your stores</h3><p>Stores are listed with the biggest losses first, so problems stand out. Open any store to see every stock take it has done.</p></div>
+      <div class="box"><h3>One report for the accountant</h3><p>A combined report and spreadsheet for all your stores together, plus each store's own report.</p></div>
+      <div class="box" style="grid-column:1/-1"><h3>Photo proof, store by store</h3><p>Open any store, any product, and see the shelf photo each count came from, just like the store boss can.</p></div>
+    </div>
+    <p style="font-size:19px;font-weight:700;margin:22px 0 10px">Have 5 or more stores? Contact us and we'll set up your Power Dashboard.</p>
+    <a class="btn primary" id="contact" href="mailto:__SUPPORT_EMAIL__?subject=Power%20Dashboard">Contact us</a>
+  </div>
+</div></section>
+
+<section class="sec" id="faq"><div class="site">
+  <h2>Questions</h2>
+  <details class="q"><summary>Do I need special equipment?</summary><p>No. Your team uses the phones they already have. Any phone with a camera and a web browser works. The boss dashboard works on a phone, tablet or computer.</p></details>
+  <details class="q"><summary>How fast does it recognise a product?</summary><p>Within a few seconds of showing the front of the row, and quicker on newer phones. If it ever can't tell, the worker scans the barcode or picks the product from a short list.</p></details>
+  <details class="q"><summary>How accurate is the camera count?</summary><p>The camera counts what it can see, and the worker can fix the total with + or − before tapping Add. Every count keeps its shelf photo, and big differences are flagged for a second count, so mistakes get caught before the report is approved.</p></details>
+  <details class="q"><summary>Does it connect to my till or POS system?</summary><p>No. __APP_NAME__ never connects to your till and never changes anything in it. You can upload your till's product list once to bring in your products, prices and stock numbers. That's all.</p></details>
+  <details class="q"><summary>What if I don't have a till list?</summary><p>Set your products up on the phone: scan the barcode, type the name and how many are on the shelf, and take one photo. __APP_NAME__ keeps its own record from then on, and checks each count against the last one.</p></details>
+  <details class="q"><summary>What if there's no signal in the store room?</summary><p>Keep counting. Every count is saved on the phone straight away and sends itself as soon as the phone is back online.</p></details>
+  <details class="q"><summary>Can my counting team see my prices and losses?</summary><p>No. Cost prices, stock values, losses, reports and shelf photos are only on the boss dashboard. Your team only sees what they're counting.</p></details>
+  <details class="q"><summary>How many people can count at once?</summary><p>Your package has __LINKS__ counting links, and they can all count at the same time. Each person's counts come in under their own name, and they all add up to one store count. Extra links are __EXTRA_LINK__ a month each.</p></details>
+  <details class="q"><summary>How do I send the report to my accountant?</summary><p>Approve the stock take, tap Send to accountant, and send it from your own email or messages. Your accountant gets a link to the report, with the PDF and the spreadsheet.</p></details>
+  <details class="q"><summary>Is there a free trial?</summary><p>No. __APP_NAME__ is __STORE_PRICE__ a month from the start, with everything included. You can set your products up before you pay.</p></details>
+  <details class="q"><summary>Is it hard to set up?</summary><p>Not at all. A friendly voice guide walks you through each step, and you can stop and come back whenever you like.</p></details>
+  <details class="q"><summary>We have 5 or more stores. What do we get?</summary><p>Each store runs __APP_NAME__ as normal, and we set up a Power Dashboard that shows all your stores together. Contact us to get it.</p></details>
+</div></section>
+
+<section class="site wide-cta">
+  <h2 style="font-size:32px;margin:0 0 10px">Ready for an easier stock take?</h2>
+  <p class="soft" style="font-size:18px">__STORE_PRICE__ a month. __LINKS__ counting links and your boss dashboard included.</p>
+  <a class="btn primary" href="/app#signup" style="padding:16px 26px;font-size:18px">Get started</a>
+</section>
+</main>
+<footer class="foot">© __YEAR__ __COMPANY__ · __APP_NAME__ · <a href="mailto:__SUPPORT_EMAIL__">__SUPPORT_EMAIL__</a> · <a href="/app">Boss log in</a></footer>
+</body>
+</html>
