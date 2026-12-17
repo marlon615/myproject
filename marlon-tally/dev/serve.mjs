@@ -5,7 +5,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import worker from '../src/packed.js';
 import { makeDb } from '../test/helpers.js';
 
-const env = { DB: makeDb(), APP_URL: 'http://localhost:8787', GRACE_DAYS: '3', OWNER_KEY: 'owner-key-for-tests-0123456789', SUPPORT_EMAIL: 'hello@example.com', PAYPAL_LINK: '' };
+const env = { DB: makeDb(), APP_URL: 'http://localhost:8787', GRACE_DAYS: '3', OWNER_KEY: 'owner-key-for-tests-0123456789', SUPPORT_EMAIL: process.env.SUPPORT || 'hello@example.com', PAYPAL_LINK: '' };
 const port = Number(process.env.PORT || 8787);
 http.createServer(async (req, res) => {
   const chunks = []; for await (const c of req) chunks.push(c);

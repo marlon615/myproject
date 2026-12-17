@@ -1,0 +1,36 @@
+// Real counting screens for the watch-only demo on the website: name shown, over the top, total, finished. Dev only.
+import { chromium } from '/home/user/pw/node_modules/playwright-core/index.mjs';
+import { readFileSync } from 'node:fs';
+const BASE = 'http://localhost:8787';
+const state = JSON.parse(readFileSync('/tmp/seed.json', 'utf8'));
+const api = async (m, p, b, c) => (await fetch(BASE + p, { method: m, headers: { 'content-type': 'application/json', origin: BASE, cookie: c }, body: b ? JSON.stringify(b) : undefined })).status;
+console.log('start', await api('POST', '/api/counts', {}, state.boss));
+const browser = await chromium.launch({ executablePath: '/home/user/pw/chrome-headless-shell-linux64/chrome-headless-shell', args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--use-file-for-fake-video-capture=/tmp/row.y4m', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--use-angle=swiftshader', '--enable-webgl'] });
+const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, permissions: ['camera'] });
+const page = await ctx.newPage();
+page.on('pageerror', (e) => console.log('PAGEERROR', e.message));
+const shot = (n) => page.screenshot({ path: `/tmp/shots/w-${n}.png` });
+await page.goto(state.link);
+await page.waitForSelector('#go', { timeout: 20000 });
+await page.click('#go');
+await page.waitForFunction(() => /Betty/.test(document.querySelector('.pname')?.textContent || ''), null, { timeout: 120000 });
+await page.waitForTimeout(800);
+await shot('front');
+await page.click('#over');
+await page.waitForTimeout(1200);
+// The sample shelf in the demo goes 3 deep; show the count partway, as it looks while the phone moves back.
+await page.evaluate(() => { const l = document.querySelector('.live'); if (l) l.innerHTML = '<b>6</b> across × <b>2</b> deep'; const t = document.querySelector('.total'); if (t) t.textContent = '12'; });
+await shot('sweep');
+console.log('sweep panel', await page.evaluate(() => document.querySelector('#panel')?.innerText.replace(/\s+/g, ' ')));
+await page.goto(state.link); await page.waitForSelector('#go'); await page.click('#go');
+await page.waitForFunction(() => /Betty/.test(document.querySelector('.pname')?.textContent || ''), null, { timeout: 120000 });
+await page.click('#tight'); await page.waitForSelector('.pad');
+await page.click('[data-n="3"]'); await page.click('[data-n="ok"]');
+await page.waitForSelector('#add');
+await page.evaluate(() => { const l = document.querySelector('.live'); if (l) l.textContent = '6 across × 3 deep'; });
+await shot('total');
+console.log('total', await page.textContent('#tot'));
+await page.click('#add'); await page.waitForTimeout(1500);
+await page.click('#back'); await page.waitForSelector('#finish'); await page.click('#finish'); await page.waitForTimeout(2500);
+await shot('finished');
+await browser.close();

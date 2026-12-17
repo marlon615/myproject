@@ -212,6 +212,7 @@ const PAGES = [
   [/^\/count\/?$/, '/count.html'],
   [/^\/c\/[a-f0-9]{40}\/?$/, '/count.html'],
   [/^\/power\/?$/, '/power.html'],
+  [/^\/demo\/?$/, '/demo.html'],
   [/^\/owner\/?$/, '/owner.html'],
   [/^\/r\/[a-f0-9]{40}\/?$/, '/report.html'],
 ];

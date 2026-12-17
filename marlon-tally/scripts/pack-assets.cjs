@@ -26,7 +26,7 @@ for (const file of walk(PUB).sort()) {
 }
 // One minified file per page script (the source files stay too, for anything that still asks for them).
 const { buildSync } = require('esbuild');
-const ENTRIES = ['app.js', 'count.js', 'engine.js', 'home.js', 'power.js', 'owner.js', 'report.js', 'sheet.js'];
+const ENTRIES = ['app.js', 'count.js', 'demo.js', 'engine.js', 'home.js', 'power.js', 'owner.js', 'report.js', 'sheet.js'];
 const bundles = {};
 for (const entry of ENTRIES) {
   const code = buildSync({ entryPoints: [path.join(PUB, entry)], bundle: true, minify: true, format: 'esm', target: 'es2020',

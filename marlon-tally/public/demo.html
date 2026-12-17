@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0B1220">
+<title>Watch the demo · __APP_NAME__</title>
+<meta name="description" content="Watch __APP_NAME__ count a shelf, step by step, in a sample store.">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="stylesheet" href="/ui.css">
+<style>
+  .demo { max-width: 920px; margin: 0 auto; padding: 14px 18px 40px; }
+  .top { display: flex; align-items: center; gap: 10px; height: 52px; }
+  .top a.home { color: var(--text); text-decoration: none; font-weight: 800; display: flex; align-items: center; gap: 8px; }
+  .top .note { margin-left: auto; font-size: 13px; color: var(--soft); }
+  .stage { display: grid; grid-template-columns: 300px 1fr; gap: 28px; align-items: center; margin-top: 10px; }
+  @media (max-width: 720px) { .stage { grid-template-columns: 1fr; gap: 14px; } }
+  .phone { width: 100%; max-width: 300px; margin: 0 auto; border-radius: 30px; border: 6px solid #2a3140; overflow: hidden; background: #000; aspect-ratio: 585 / 1266; }
+  @media (max-width: 720px) {
+    .phone { max-width: 186px; border-width: 5px; border-radius: 24px; }
+    .words h2 { font-size: 24px; margin: 4px 0 6px; }
+    .words p { font-size: 16px; margin-bottom: 8px; }
+    .controls { position: sticky; bottom: 0; background: var(--bg, #0e1116); padding: 10px 0 calc(10px + env(safe-area-inset-bottom)); }
+  }
+  .phone img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .step { font-size: 14px; font-weight: 700; color: var(--accent); letter-spacing: .3px; }
+  .words h2 { font-size: clamp(24px, 4vw, 34px); line-height: 1.12; margin: 6px 0 10px; }
+  .words p { font-size: 17px; line-height: 1.5; color: var(--soft); margin: 0 0 18px; }
+  .dots { display: flex; gap: 6px; margin: 0 0 18px; flex-wrap: wrap; }
+  .dots i { width: 22px; height: 6px; border-radius: 4px; background: var(--line); }
+  .dots i.on { background: var(--accent); }
+  .ctrl { display: grid; grid-template-columns: 1fr 2fr; gap: 10px; }
+  .ctrl .btn { padding: 15px; font-size: 17px; }
+  .play { margin-top: 10px; width: 100%; }
+  .end { display: none; gap: 10px; margin-top: 10px; }
+  .end.on { display: grid; grid-template-columns: 1fr 1fr; }
+  .play.off { display: none; }
+</style>
+<script type="module" src="/demo.js"></script>
+</head>
+<body>
+<div class="demo">
+  <div class="top">
+    <a class="home" href="/"><span class="dot">✓</span>__APP_NAME__</a>
+    <span class="note">Sample store · watch only</span>
+  </div>
+  <div class="stage">
+    <div class="phone"><img id="shot" src="/demo/1-name.webp" alt="" width="585" height="1266"></div>
+    <div class="words">
+      <div class="dots" id="dots"></div>
+      <div class="step" id="step">Step 1 of 10</div>
+      <h2 id="title">Set up a product once</h2>
+      <p id="text">Loading the demo…</p>
+      <div class="controls">
+        <div class="ctrl"><button class="btn" id="back">‹ Back</button><button class="btn primary" id="next">Next ›</button></div>
+        <button class="btn play" id="play">▶ Play it for me, with voice</button>
+        <div class="end" id="end">
+          <a class="btn primary" href="/app#signup" style="padding:15px;font-size:17px;text-align:center">Get started</a>
+          <a class="btn" href="/#price" style="padding:15px;text-align:center">See the price</a>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<noscript><p style="padding:20px">__APP_NAME__ needs JavaScript switched on.</p></noscript>
+</body>
+</html>

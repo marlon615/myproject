@@ -182,3 +182,16 @@ test('prices are set on the owner dashboard and show on the website', async () =
   home = await call(env, 'GET', '/');
   assert.match(home.data, /\$129 <small>a month/);
 });
+
+test('the website demo is watch only: its page and pictures, and no way in to the app', async () => {
+  const env = makeEnv();
+  const home = await call(env, 'GET', '/');
+  assert.match(home.data, /href="\/demo"/);
+  const demo = await call(env, 'GET', '/demo');
+  assert.equal(demo.status, 200);
+  assert.match(demo.data, /watch only/);
+  assert.doesNotMatch(demo.data, /\/api\/|getUserMedia|<input|<form/);
+  const js = (await import('node:fs')).readFileSync(new URL('../public/demo.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(js, /fetch\(|getUserMedia|localStorage|\/api\//);
+  for (const n of ['1-name', '4-over', '5-total', '10-reports']) assert.equal((await call(env, 'GET', `/demo/${n}.webp`)).status, 200);
+});

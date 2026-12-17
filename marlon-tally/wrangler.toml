@@ -29,7 +29,7 @@ GRACE_DAYS = "3"
 # Your PayPal payment link. Empty = stores are told to contact you to pay.
 PAYPAL_LINK = ""
 # Shown on the website (Contact us, Power Dashboard) and in the boss dashboard.
-SUPPORT_EMAIL = ""
+SUPPORT_EMAIL = "marlonappsales@gmail.com"
 
 # Secret, set with `npx wrangler secret put OWNER_KEY` (16+ characters). Never put it in this file.
 #   OWNER_KEY  - your private key for the owner dashboard at /owner
