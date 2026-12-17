@@ -378,7 +378,7 @@ async function sendQueue() {
 
 async function finish() {
   const n = await myCount();
-  if (!(await confirmSheet('Finish count?', `This sends your ${n} lines to your boss.`, { yes: 'Finish count' }))) return;
+  if (!(await confirmSheet('Finish count?', `This sends your ${n} line${n === 1 ? "" : "s"} to your boss.`, { yes: 'Finish count' }))) return;
   await sendQueue();
   if (S.queued) return toast(`${S.queued} lines are still on this phone. They send when you have signal. Try again then.`, true);
   try {

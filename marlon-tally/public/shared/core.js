@@ -125,3 +125,9 @@ export function moneyInput(cents, currency = 'USD') {
   if (cents === null || cents === undefined || cents === '') return '';
   return (cents / 100).toFixed(fractionDigits(currency));
 }
+
+/** Just the day, like "Dec 17", for narrow tables. */
+export function fmtDay(ms, tz = 'America/New_York') {
+  try { return new Intl.DateTimeFormat('en-US', { timeZone: tz, month: 'short', day: 'numeric' }).format(new Date(ms)); }
+  catch { return new Date(ms).toISOString().slice(5, 10); }
+}

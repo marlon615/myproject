@@ -1,7 +1,7 @@
 // The Power Dashboard: one boss over a chain of stores. Each store's counts, missing stock, losses and stock value
 // side by side, photo proof store by store, and one combined report for the accountant.
 import { api, $, $$, esc, toast, sheet, registerSw } from './common.js';
-import { APP_NAME, formatMoney, LOSS_REASONS, METHODS, fmtDate } from './shared/core.js';
+import { APP_NAME, formatMoney, LOSS_REASONS, METHODS, fmtDate, fmtDay } from './shared/core.js';
 
 const app = $('#app');
 let OV = null;
@@ -42,7 +42,7 @@ function home() {
       <thead><tr><th style="text-align:left;padding:10px">Store</th><th>Last count</th><th style="text-align:right">Stock value</th><th style="text-align:right">Missing</th><th style="text-align:right;padding-right:10px">Loss</th></tr></thead>
       <tbody>${rows.map((s) => { const t = s.last?.totals; const m = (v) => formatMoney(v, s.currency);
         return `<tr data-s="${esc(s.id)}" style="border-top:1px solid var(--line);cursor:pointer"><td style="padding:10px"><b>${esc(s.name)}</b>${s.open ? `<br><small style="color:var(--accent)">${s.open.status === 'open' ? 'Counting now' : 'Waiting for the store boss to check'}</small>` : ''}${s.access !== 'paid' ? `<br><small style="color:var(--amber)">Subscription ${esc(s.access)}</small>` : ''}</td>
-        <td style="text-align:center">${s.last ? esc(fmtDate(s.last.approved_at, s.timezone)) : '<span class="soft">None yet</span>'}</td>
+        <td style="text-align:center">${s.last ? `<span title="${esc(fmtDate(s.last.approved_at, s.timezone))}">${esc(fmtDay(s.last.approved_at, s.timezone))}</span>` : '<span class="soft">None yet</span>'}</td>
         <td style="text-align:right">${t ? m(t.value) : '-'}</td><td style="text-align:right;color:${t?.missing_value ? 'var(--red)' : 'inherit'}">${t ? m(t.missing_value) : '-'}</td><td style="text-align:right;padding-right:10px">${t ? t.loss_pct + '%' : '-'}</td></tr>`; }).join('')}</tbody></table></div>
     <p class="soft">Tap a store to open its stock takes, every line and the shelf photo each count came from.</p>`);
   $$('[data-s]').forEach((tr) => { tr.onclick = () => { location.hash = `#/${tr.dataset.s}`; }; });

@@ -42,7 +42,7 @@ function draw(ov) {
     const f = ov.stores.filter((s) => !q || `${s.name} ${s.boss_email} ${s.boss_name}`.toLowerCase().includes(q));
     $('#stores').innerHTML = f.map((s) => `<div class="card" data-id="${esc(s.id)}" style="cursor:pointer"><div style="display:flex;justify-content:space-between;gap:10px"><b>${esc(s.name)}</b>
       <span style="color:${s.access === 'paid' ? 'var(--green)' : 'var(--amber)'}">${esc(s.access)}</span></div>
-      <div class="soft">${esc(s.boss_name || '')} · ${esc(s.boss_email || '')}${s.paid_until ? ` · paid until ${esc(s.paid_until)}` : ''} · ${s.counters}/${s.links} links · ${s.products} products · ${s.counts} counts · ${usd(s.monthly)}/mo${s.chain_name ? ` · chain: ${esc(s.chain_name)}` : ''}</div></div>`).join('') || '<p class="soft">No stores yet.</p>';
+      <div class="soft">${esc(s.boss_name || '')} · ${esc(s.boss_email || '')}${s.paid_until ? ` · paid until ${esc(s.paid_until)}` : ''} · ${s.counters}/${s.links} links · ${s.products} product${s.products === 1 ? "" : "s"} · ${s.counts} stock take${s.counts === 1 ? "" : "s"} · ${usd(s.monthly)}/mo${s.chain_name ? ` · chain: ${esc(s.chain_name)}` : ''}</div></div>`).join('') || '<p class="soft">No stores yet.</p>';
     $$('#stores [data-id]').forEach((d) => { d.onclick = () => store(ov, ov.stores.find((s) => s.id === d.dataset.id)); });
   };
   list();

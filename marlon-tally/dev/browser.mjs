@@ -19,7 +19,7 @@ if (mode === 'seed') {
   const me = (await api('GET', '/api/me', null, boss)).data;
   const o = await api('POST', '/api/owner/login', { key: 'owner-key-for-tests-0123456789' });
   await api('PATCH', `/api/owner/stores/${me.store.id}`, { months: 1, status: 'active' }, o.cookie);
-  await api('POST', '/api/products/import', { rows: [{ name: 'Ginger Beer', barcode: '0222222222222', unit_cost: 100, sell_price: 180, on_hand: 15 }, { name: 'Rice 1kg', unit_cost: 300, on_hand: 8 }] }, boss);
+  await api('POST', '/api/products/import', { rows: (await import('./catalog.mjs')).CATALOG.map(([name, c, sp, n]) => ({ name, unit_cost: c, sell_price: sp, on_hand: n })) }, boss);
   const t = await api('POST', '/api/team', { name: 'Andre', can_setup: true }, boss);
   (await import('node:fs')).writeFileSync('/tmp/seed.json', JSON.stringify({ boss, link: t.data.link.replace('https://tally.test', BASE), storeId: me.store.id }));
   log('seeded', t.data.link);
