@@ -1,0 +1,31 @@
+# Kitora (working name). The Marlon Team, M. D. Williams Enterprise. Cloudflare Workers + D1.
+name = "kitora"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+html_handling = "none"
+not_found_handling = "none"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "kitora_db"
+# Replace with the id that `npx wrangler d1 create kitora_db` prints.
+database_id = "cae446cf-142a-45be-a0c0-a7bfc41da231"
+migrations_dir = "migrations"
+
+[triggers]
+# Every hour: the one 7-day code extension and birthday texts (held until texting is switched on).
+crons = ["0 * * * *"]
+
+[vars]
+APP_URL = "https://kitora.marlon615.workers.dev"
+AI_MODEL = "claude-haiku-5-5"
+# DEMO = "off"   # switch off the sample restaurant at /r/demo
+
+# Secrets (npx wrangler secret put NAME):
+#   ADMIN_KEY           your own long key for /admin (at least 16 characters)
+#   ANTHROPIC_API_KEY   optional: friendlier wording for open questions. Allergy answers never use it.

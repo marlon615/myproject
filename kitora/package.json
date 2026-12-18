@@ -1,0 +1,15 @@
+{
+  "name": "kitora",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Kitora (working name): QR table menu with an AI chat menu, free-treat codes, bring-a-friend links, birthday texts, owner dashboard and kitchen screen. The Marlon Team, M. D. Williams Enterprise.",
+  "scripts": {
+    "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=spec test/*.test.js",
+    "dev": "wrangler dev",
+    "db:migrate:remote": "wrangler d1 migrations apply kitora_db --remote",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": { "wrangler": "^4.0.0" },
+  "engines": { "node": ">=22.13" }
+}

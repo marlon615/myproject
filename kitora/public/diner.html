@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#b4532a">
+<title>Menu</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/ui.css">
+<script type="module" src="/diner.js"></script>
+</head>
+<body>
+<div id="offline" class="offline-bar hidden">You're offline. You can still look at the menu and build your order; it goes to the kitchen as soon as you're back online.</div>
+<header class="top"><div class="inner"><div class="logo" id="logo">K</div><div class="grow"><strong id="rname">Loading the menu…</strong><div class="small muted" id="rsub"></div></div><button class="btn-soft btn-small hidden" id="billBtn" type="button">Get the bill</button></div></header>
+<main class="wrap" id="app"><p class="muted center" style="margin-top:40px">Loading the menu…</p></main>
+<div class="composer hidden" id="composer"><div class="inner">
+  <div class="traybar hidden" id="traybar"><span id="traytext"></span><button type="button" id="trayOpen" class="btn-small">View order</button></div>
+  <form id="ask" autocomplete="off"><input id="askInput" maxlength="300" placeholder="Ask about the menu or say what you'd like" aria-label="Message the menu assistant"><button type="submit" aria-label="Send">Send</button></form>
+</div></div>
+</body>
+</html>

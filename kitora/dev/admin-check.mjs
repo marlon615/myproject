@@ -1,0 +1,14 @@
+import { Browser } from 'happy-dom';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const b = new Browser({ settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true } });
+const p = b.newPage();
+await p.goto('http://localhost:8788/admin#key=admin-key-for-tests-0123456789'); await sleep(1500);
+const w = p.mainFrame.window, d = w.document;
+console.log(d.querySelector('#app').textContent.includes('The Copper Pot') ? 'PASS admin lists restaurants' : 'FAIL admin list');
+d.querySelector('input[placeholder="Restaurant name"]').value = 'Harbor Grill';
+[...d.querySelectorAll('button')].find((x) => x.textContent === 'Create').click(); await sleep(1200);
+const t = d.querySelector('#app').textContent;
+console.log(t.includes('Harbor Grill is ready') && t.includes('/owner#key=') ? 'PASS admin creates a restaurant and shows its links once' : 'FAIL create: ' + t.slice(0, 200));
+const p2 = b.newPage(); await p2.goto('http://localhost:8788/admin#key=wrong-key-000000000'); await sleep(1200);
+console.log(p2.mainFrame.window.document.querySelector('#app').textContent.includes('private page') ? 'PASS wrong admin key refused' : 'FAIL wrong key');
+process.exit(0);

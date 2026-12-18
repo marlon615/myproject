@@ -1,0 +1,8 @@
+Put Kitora live on Cloudflare. Do every step yourself; don't touch any other app or Worker.
+Repo marlon615/myproject, branch claude/project-thread-5oml0l, folder kitora.
+1. cd kitora && npm install && npm test (28 tests must pass).
+2. The D1 database kitora_db is already created and its tables made (id is in wrangler.toml). Don't run migrations again.
+3. Make a new random admin key (32+ characters) and run: npx wrangler secret put ADMIN_KEY
+4. npm run deploy (Worker name kitora). Don't set ANTHROPIC_API_KEY and don't add any texting provider.
+5. Open https://kitora.marlon615.workers.dev/ , /r/demo?t=4 , /owner#key=demo-owner and /kitchen#key=demo-kitchen and check all four load.
+Reply with the live address and the admin key.
