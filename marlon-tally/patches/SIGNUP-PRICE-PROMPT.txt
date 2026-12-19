@@ -1,0 +1,12 @@
+Marlon Tally: one small fix, then deploy. Light usage (a few minutes).
+
+The sign-up screen says "$99 a month" written into the code, so it ignores the price set on the owner dashboard.
+The fix is ready and tested (11 of 11 tests pass): the page gets the price from the owner dashboard, like the website does.
+
+1. In marlon615/myproject, on branch claude/new-session-ejxg6m (the live Tally code), run:
+   git fetch origin claude/project-thread-2yexs0
+   git show origin/claude/project-thread-2yexs0:marlon-tally/patches/signup-price.patch | git apply
+2. cd marlon-tally && npm test   (expect 11 pass, 0 fail)
+3. Deploy the same way as this morning (npm run deploy). Change no secrets and no data.
+4. Check https://marlon-tally.marlon615.workers.dev/app#signup shows the same monthly price as the website.
+5. Commit, push, and report in one short line.

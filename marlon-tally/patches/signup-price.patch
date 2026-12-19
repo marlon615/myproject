@@ -1,0 +1,55 @@
+diff --git a/marlon-tally/public/app.html b/marlon-tally/public/app.html
+index de302dc..5334466 100644
+--- a/marlon-tally/public/app.html
++++ b/marlon-tally/public/app.html
+@@ -15,7 +15,7 @@
+ <meta name="sheet" content="/sheet.js">
+ <script type="module" src="/app.js"></script>
+ </head>
+-<body>
++<body data-price="__STORE_PRICE__" data-links="__LINKS__">
+ <div id="app"><div class="boot"><div class="spin">Loading __APP_NAME__…</div></div></div>
+ <noscript><p style="padding:20px">__APP_NAME__ needs JavaScript switched on.</p></noscript>
+ </body>
+diff --git a/marlon-tally/public/app.js b/marlon-tally/public/app.js
+index d52e091..6c192d7 100644
+--- a/marlon-tally/public/app.js
++++ b/marlon-tally/public/app.js
+@@ -58,12 +58,16 @@ function fail(e) {
+ }
+ 
+ // ---------- log in / sign up ----------
++// The price and links come from the owner dashboard (the server fills them into the page), never written in here.
++const fromPage = (k) => { const v = document.body.dataset[k] || ''; return v.startsWith('__') ? '' : v; };
++const signupPrice = () => fromPage('price');
++const signupLinks = () => fromPage('links') || '5';
+ function login(mode = location.hash === '#signup' ? 'signup' : 'login') {
+   const su = mode === 'signup';
+   app.innerHTML = `<div class="wrap" style="max-width:440px;padding-top:40px">
+     <a href="/" class="brand" style="margin-bottom:24px;color:var(--text)"><span class="dot">✓</span>${esc(APP_NAME)}</a>
+     <h1>${su ? 'Get your store started' : 'Boss log in'}</h1>
+-    <p class="soft">${su ? 'One store: your boss dashboard and 5 counting links, $99 a month. You can set up your products before you pay.' : 'Counting team? Open the counting link your boss sent you.'}</p>
++    <p class="soft">${su ? `One store: your boss dashboard and ${signupLinks()} counting links${signupPrice() ? `, ${esc(signupPrice())} a month` : ''}. You can set up your products before you pay.` : 'Counting team? Open the counting link your boss sent you.'}</p>
+     <form id="f" class="card">
+       ${su ? '<label class="f"><span>Store name</span><input name="store" required maxlength="80" autocomplete="organization"></label><label class="f"><span>Your name</span><input name="name" required maxlength="60" autocomplete="name"></label>' : ''}
+       <label class="f"><span>Email</span><input name="email" type="email" required autocomplete="email"></label>
+diff --git a/marlon-tally/test/flow.test.js b/marlon-tally/test/flow.test.js
+index 4bf472e..fbb4508 100644
+--- a/marlon-tally/test/flow.test.js
++++ b/marlon-tally/test/flow.test.js
+@@ -195,3 +195,15 @@ test('the website demo is watch only: its page and pictures, and no way in to th
+   assert.doesNotMatch(js, /fetch\(|getUserMedia|localStorage|\/api\//);
+   for (const n of ['1-name', '4-over', '5-total', '10-reports']) assert.equal((await call(env, 'GET', `/demo/${n}.webp`)).status, 200);
+ });
++
++test('the sign-up screen shows the price set on the owner dashboard, not a fixed one', async () => {
++  const env = makeEnv();
++  const owner = {};
++  await call(env, 'POST', '/api/owner/login', { client: owner, body: { key: env.OWNER_KEY } });
++  assert.match((await call(env, 'GET', '/app')).data, /data-price="\$99"/);
++  await call(env, 'PUT', '/api/owner/prices', { client: owner, body: { store_monthly: 14900 } });
++  const page = (await call(env, 'GET', '/app')).data;
++  assert.match(page, /data-price="\$149" data-links="5"/);
++  const js = (await import('node:fs')).readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
++  assert.doesNotMatch(js, /\$99/);
++});
