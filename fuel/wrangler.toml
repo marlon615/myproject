@@ -1,0 +1,31 @@
+# Fuel (working name). The Marlon Team, M. D. Williams Enterprise. Cloudflare Workers + D1.
+name = "fuel"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[build]
+# Copies public/ and src/ into dist/ (src/ too, because the demo runs the server code inside the page).
+command = "node dev/build.mjs"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = true
+html_handling = "none"
+not_found_handling = "none"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "fuel_db"
+# Replace with the id that `npx wrangler d1 create fuel_db` prints.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[vars]
+APP_URL = "https://fuel.marlon615.workers.dev"
+AI_MODEL = "claude-sonnet-5-5"
+# DEMO = "off"   # switch off the sample accounts (demo-owner, demo-station...) on the live server
+
+# Secrets (npx wrangler secret put NAME):
+#   ADMIN_KEY           your own long key for /admin (at least 16 characters)
+#   ANTHROPIC_API_KEY   optional: reads tickets and dip sticks from photos. Without it, people type the numbers.

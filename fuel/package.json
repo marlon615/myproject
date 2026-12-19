@@ -1,0 +1,16 @@
+{
+  "name": "fuel",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Fuel (working name): fuel deliveries from the truck to the tank, with proof. Station side, owner dashboard, fuel company and driver side (switched off per account). The Marlon Team, M. D. Williams Enterprise.",
+  "scripts": {
+    "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=spec test/*.test.js",
+    "dev": "node dev/server.mjs",
+    "check": "wrangler deploy --dry-run --outdir .wrangler-check",
+    "db:migrate:remote": "wrangler d1 migrations apply fuel_db --remote",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": { "wrangler": "^4.0.0" },
+  "engines": { "node": ">=22.13" }
+}

@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b4a63">
+<title>{{APP}}: every litre on the ticket, in the tank. Fuel delivery checks for gas stations.</title>
+<meta name="description" content="{{APP}} takes the paper out of fuel deliveries to gas stations: order fuel, get warned before a tank runs dry, check the right fuel goes in the right tank, and see any shortage in litres and dollars, with signed proof and an owner dashboard for every station.">
+<link rel="icon" href="/public/icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/public/icons/icon-192.png">
+<style>
+:root { --navy: #0b4a63; --navy-2: #0f6585; --deep: #082f40; --amber: #ffb000; --ink: #14212b; --soft: #55656f; --line: #dde4ea; --bg: #f3f6f8; --red: #b42318; --red-soft: #fde7e5; --green: #1d7a46; --green-soft: #e2f3e8; color-scheme: light; }
+* { box-sizing: border-box; min-width: 0; }
+html { scroll-behavior: smooth; scroll-padding-top: 70px; }
+body { margin: 0; font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: #fff; overflow-x: clip; }
+a { color: var(--navy-2); }
+h1, h2, h3 { line-height: 1.12; margin: 0 0 12px; letter-spacing: -.3px; }
+h2 { font-size: clamp(28px, 4vw, 40px); }
+h3 { font-size: 20px; }
+p { margin: 0 0 14px; }
+.site { max-width: 1180px; margin: 0 auto; padding: 0 20px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; padding: 14px 22px; border-radius: 14px; font-weight: 750; font-size: 17px; text-decoration: none; border: 0; cursor: pointer; font-family: inherit; }
+.btn.amber { background: var(--amber); color: var(--deep); }
+.btn.line { background: transparent; color: #fff; border: 2px solid rgba(255,255,255,.55); }
+.btn.navy { background: var(--navy); color: #fff; }
+.btn:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+.bar { position: sticky; top: 0; z-index: 10; background: rgba(8, 47, 64, .96); backdrop-filter: blur(8px); color: #fff; }
+.bar .site { display: flex; align-items: center; gap: 18px; height: 64px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 850; font-size: 21px; color: #fff; text-decoration: none; }
+.brand img { width: 34px; height: 34px; border-radius: 9px; }
+.bar nav { margin-left: auto; display: flex; gap: 18px; align-items: center; }
+.bar nav a { color: #d6e6ee; text-decoration: none; font-weight: 600; font-size: 15px; }
+.bar nav a.btn { color: var(--deep); padding: 10px 16px; min-height: 42px; font-size: 15px; }
+@media (max-width: 920px) { .bar nav a.opt { display: none; } }
+.hero { background: radial-gradient(1200px 500px at 80% 10%, #13739a 0%, transparent 60%), linear-gradient(160deg, var(--deep), var(--navy)); color: #fff; padding: 56px 0 64px; }
+.hero .site { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: 44px; align-items: center; }
+.hero h1 { font-size: clamp(36px, 5.4vw, 60px); line-height: 1.04; margin-bottom: 18px; }
+.hero h1 span { color: var(--amber); }
+.hero .lead { font-size: 20px; color: #d3e5ee; max-width: 620px; }
+.hero .cta { display: flex; gap: 12px; flex-wrap: wrap; margin: 24px 0 16px; }
+.hero .note { color: #a9c5d3; font-size: 15px; }
+.phone { background: #0a1a22; border: 10px solid #1c3644; border-radius: 38px; padding: 14px; max-width: 340px; margin: 0 auto; box-shadow: 0 40px 90px rgba(0,0,0,.45); color: var(--ink); }
+.phone .scr { background: var(--bg); border-radius: 24px; overflow: hidden; }
+.phone .top { background: var(--navy); color: #fff; padding: 12px 14px; font-weight: 750; font-size: 15px; }
+.phone .top small { display: block; font-weight: 500; opacity: .8; font-size: 12px; }
+.phone .res { margin: 12px; border-radius: 16px; background: var(--red); color: #fff; text-align: center; padding: 16px 10px; }
+.phone .res b { display: block; font-size: 28px; }
+.phone .tk { margin: 0 12px 10px; background: #fff; border-radius: 14px; padding: 10px 12px; font-size: 13px; border: 1px solid var(--line); }
+.phone .tk .r { display: flex; justify-content: space-between; padding: 3px 0; }
+.phone .tk .bad { color: var(--red); font-weight: 800; }
+.phone .sig { margin: 0 12px 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.phone .sig div { background: #fff; border: 1px dashed #b9c6cf; border-radius: 10px; height: 46px; font: italic 600 15px/46px cursive; text-align: center; color: #33424d; }
+.band { padding: 72px 0; }
+.band.grey { background: var(--bg); }
+.band.navy { background: var(--deep); color: #fff; }
+.band.navy p, .band.navy li { color: #d3e5ee; }
+.kicker { color: var(--navy-2); font-weight: 800; font-size: 15px; margin-bottom: 8px; }
+.band.navy .kicker { color: var(--amber); }
+.lead2 { font-size: 19px; color: var(--soft); max-width: 780px; margin-bottom: 30px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; align-items: start; }
+.box { background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 22px; }
+.band.grey .box { box-shadow: 0 1px 2px rgba(10,40,60,.05); }
+.box .ic { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--red-soft); color: var(--red); margin-bottom: 12px; }
+.box.fix .ic { background: var(--green-soft); color: var(--green); }
+.box p { color: var(--soft); margin: 0; }
+.steps { list-style: none; padding: 0; margin: 0; display: grid; gap: 14px; counter-reset: s; }
+.steps li { display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 16px; background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 18px; counter-increment: s; }
+.steps li::before { content: counter(s); width: 54px; height: 54px; border-radius: 14px; background: var(--navy); color: var(--amber); display: grid; place-items: center; font-weight: 900; font-size: 22px; }
+.steps li.stop::before { background: var(--red); color: #fff; }
+.steps h3 { margin-bottom: 4px; }
+.steps p { margin: 0; color: var(--soft); }
+.calc { background: #fff; border: 1px solid var(--line); border-radius: 18px; overflow: hidden; }
+.calc table { width: 100%; border-collapse: collapse; font-size: 16px; }
+.calc th, .calc td { padding: 12px 16px; border-bottom: 1px solid var(--line); text-align: left; }
+.calc td:last-child, .calc th:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.calc tr.tot td { font-weight: 850; font-size: 19px; background: var(--red-soft); color: var(--red); border: 0; }
+.calc caption { text-align: left; padding: 14px 16px; font-weight: 750; background: var(--bg); }
+.small { font-size: 15px; color: var(--soft); }
+.ticks { list-style: none; padding: 0; margin: 0; }
+.ticks li { padding: 8px 0 8px 34px; position: relative; border-bottom: 1px solid var(--line); }
+.band.navy .ticks li { border-color: rgba(255,255,255,.12); }
+.ticks li::before { content: ''; position: absolute; left: 4px; top: 14px; width: 16px; height: 9px; border-left: 3px solid var(--green); border-bottom: 3px solid var(--green); transform: rotate(-45deg); }
+.band.navy .ticks li::before { border-color: var(--amber); }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.stat { background: #fff; border-radius: 16px; padding: 16px; border: 1px solid var(--line); color: var(--ink); }
+.stat .l { font-size: 14px; color: var(--soft); font-weight: 650; }
+.stat .v { font-size: 30px; font-weight: 900; }
+.stat.red { background: var(--red); color: #fff; border-color: var(--red); }
+.stat.red .l { color: #ffe1de; }
+.stopcard { background: var(--red); color: #fff; border-radius: 22px; padding: 26px; text-align: center; }
+.stopcard .oct { width: 120px; height: 120px; margin: 0 auto 14px; background: #fff; color: var(--red); display: grid; place-items: center; font-weight: 950; font-size: 30px; clip-path: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%); }
+.stopcard p { color: #ffe9e6; margin: 0; }
+.warn { background: #fff; border-left: 6px solid var(--red); border-radius: 14px; padding: 16px 18px; font-weight: 750; font-size: 19px; box-shadow: 0 1px 2px rgba(10,40,60,.06); margin-bottom: 10px; }
+.warn small { display: block; font-weight: 500; color: var(--soft); font-size: 15px; }
+.pill { display: inline-block; background: var(--amber); color: var(--deep); font-weight: 800; font-size: 13px; padding: 4px 10px; border-radius: 999px; vertical-align: middle; }
+.qgroup h3 { margin: 26px 0 10px; color: var(--navy); }
+details.q { background: #fff; border: 1px solid var(--line); border-radius: 14px; margin-bottom: 8px; }
+details.q summary { cursor: pointer; padding: 15px 18px; font-weight: 700; list-style: none; display: flex; justify-content: space-between; gap: 14px; }
+details.q summary::-webkit-details-marker { display: none; }
+details.q summary::after { content: '+'; color: var(--navy-2); font-weight: 900; font-size: 20px; line-height: 1; }
+details.q[open] summary::after { content: '–'; }
+details.q p { padding: 0 18px 16px; margin: 0; color: #33424d; }
+.qtools { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.qtools input { flex: 1 1 260px; }
+form .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+label { display: block; font-weight: 650; margin: 12px 0 6px; font-size: 15px; }
+input, select, textarea { font: inherit; font-size: 16px; width: 100%; padding: 12px 13px; border: 1.5px solid var(--line); border-radius: 12px; background: #fff; color: var(--ink); min-height: 50px; }
+textarea { min-height: 110px; resize: vertical; }
+.formbox { background: #fff; color: var(--ink); border-radius: 22px; padding: 26px; box-shadow: 0 30px 70px rgba(0,0,0,.25); }
+.formbox .msg { margin-top: 12px; font-weight: 650; }
+.formbox .msg.ok { color: var(--green); } .formbox .msg.bad { color: var(--red); }
+.hp { position: absolute; left: -5000px; }
+footer { background: #061f2b; color: #9fb7c3; padding: 34px 0; font-size: 15px; }
+footer .site { display: flex; flex-wrap: wrap; gap: 14px 30px; justify-content: space-between; }
+footer a { color: #d6e6ee; }
+@media (max-width: 860px) {
+  .hero .site, .grid2 { grid-template-columns: minmax(0, 1fr); }
+  .grid3 { grid-template-columns: minmax(0, 1fr); }
+  .hero { padding-top: 36px; }
+  .band { padding: 52px 0; }
+  form .row { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<header class="bar"><div class="site">
+  <a class="brand" href="#top"><img src="/public/icons/icon.svg" alt="">{{APP}}</a>
+  <nav aria-label="Main">
+    <a class="opt" href="#how">How it works</a>
+    <a class="opt" href="#shortage">Shortages</a>
+    <a class="opt" href="#owners">Owners</a>
+    <a class="opt" href="#fuel-companies">Fuel companies</a>
+    <a class="opt" href="#questions">Questions</a>
+    <a class="opt" href="/demo">Try the demo</a>
+    <a class="btn amber" href="#request">Request a demo</a>
+  </nav>
+</div></header>
+
+<main id="top">
+<section class="hero"><div class="site">
+  <div>
+    <h1>Every litre on the ticket, <span>in the tank.</span></h1>
+    <p class="lead">{{APP}} takes the paper out of fuel deliveries to gas stations. It warns you before a tank runs dry, checks the right fuel goes into the right tank, and shows any shortage in litres and in dollars, with signed proof the fuel company can't argue with.</p>
+    <div class="cta"><a class="btn amber" href="/demo">Try the demo now</a><a class="btn line" href="#request">Request a demo</a></div>
+    <p class="note">Works on any phone, tablet or computer. Keeps working with no signal. Nothing to install.</p>
+  </div>
+  <div class="phone" aria-label="The app at the end of a delivery: short 335 litres, worth $395.30">
+    <div class="scr">
+      <div class="top">Delivery saved<small>Northgate Service Station · sample</small></div>
+      <div class="res"><b>Short 335 L</b>Worth $395.30</div>
+      <div class="tk">
+        <div class="r"><span>Diesel, Tank 3: ticket</span><b>10,000 L</b></div>
+        <div class="r"><span>Before the drop</span><span>4,210 L</span></div>
+        <div class="r"><span>After it settled</span><span>13,800 L</span></div>
+        <div class="r"><span>Sold during the drop</span><span>75 L</span></div>
+        <div class="r"><span>Went in</span><b>9,665 L</b></div>
+        <div class="r bad"><span>Missing</span><span>335 L · $395.30</span></div>
+      </div>
+      <div class="sig"><div>A. Brown</div><div>K. Lewis</div></div>
+    </div>
+  </div>
+</div></section>
+
+<section class="band" id="problem"><div class="site">
+  <div class="kicker">The problem</div>
+  <h2>Fuel deliveries still run on paper and trust</h2>
+  <p class="lead2">The truck comes, a ticket gets signed, and nobody can say for sure that every litre went in. When the numbers don't add up, it's one person's word against another's, and the owner usually finds out last.</p>
+  <div class="grid3">
+    <div class="box"><div class="ic" aria-hidden="true">1</div><h3>Short drops nobody can prove</h3><p>A few hundred litres missing on a delivery is real money, every week. Without readings before and after, written down at the time, there's nothing to show the fuel company.</p></div>
+    <div class="box"><div class="ic" aria-hidden="true">2</div><h3>Paper tickets that go missing</h3><p>Tickets get wet, lost or filed in a drawer. Months later nobody can find which delivery was short, or who signed for it.</p></div>
+    <div class="box"><div class="ic" aria-hidden="true">3</div><h3>Arguments at the fill pipe</h3><p>The driver says it's all there, the manager isn't sure, and the truck needs to leave. Disputes end with whoever talks loudest.</p></div>
+    <div class="box"><div class="ic" aria-hidden="true">4</div><h3>Wrong fuel in the wrong tank</h3><p>Premium into the regular tank, or worse, gasoline into diesel. One wrong hose means pumped-out tanks, damaged engines and angry customers.</p></div>
+    <div class="box"><div class="ic" aria-hidden="true">5</div><h3>Running dry without warning</h3><p>A tank runs out on a busy day because nobody saw it coming. Every hour a pump sits empty is sales lost to the station down the road.</p></div>
+    <div class="box"><div class="ic" aria-hidden="true">6</div><h3>Owners in the dark</h3><p>With several stations, the owner can't be at every delivery. What happened, how much went missing and what it cost should be one look away.</p></div>
+  </div>
+</div></section>
+
+<section class="band grey" id="how"><div class="site">
+  <div class="kicker">How it works</div>
+  <h2>From the order to a signed record, step by step</h2>
+  <p class="lead2">The manager taps "Truck's here" and {{APP}} walks them through the whole delivery. Every step is saved on the phone as it happens, with the time.</p>
+  <ol class="steps">
+    <li><div><h3>Order in seconds</h3><p>Pick the fuel, the amount (the app suggests how much) and the day. {{APP}} writes the order out neatly and opens WhatsApp or email with it ready for your fuel company. You press send, and the order is logged.</p></div></li>
+    <li><div><h3>The truck arrives: photo of the ticket</h3><p>Take a photo of the driver's paper ticket. The app can read the compartments, litres, ticket number and seals from it (the manager checks every number), or they can be typed.</p></div></li>
+    <li class="stop"><div><h3>Right fuel, right tank, or STOP</h3><p>Each fill pipe has a QR sticker linked to its tank. Before the hose goes on, the manager scans it and picks the truck compartment. If the fuel doesn't match the tank, the screen turns red: STOP, do not connect.</p></div></li>
+    <li><div><h3>Dip before the hose goes on</h3><p>Each tank getting fuel is dipped first: type the stick reading, take a photo of the stick, or take it straight from the electronic tank gauge. The app turns stick depth into litres from the tank's chart or size.</p></div></li>
+    <li><div><h3>The fuel goes in, then it settles</h3><p>If the pumps keep selling during the drop, the manager notes how much. Then the app counts down the settle time the owner set, so the after-dip is true.</p></div></li>
+    <li><div><h3>Dip again and see the result</h3><p>Green if everything on the ticket went in. If not, the shortage for each tank in litres and in dollars, straight away, while the driver is still there.</p></div></li>
+    <li><div><h3>Both sign on the screen</h3><p>The driver and the manager sign with a finger. If the driver won't sign, that's recorded too. Once signed, the delivery can't be changed.</p></div></li>
+    <li><div><h3>Proof sent, owner told</h3><p>A shortage report with every reading, photo, time and signature is ready to send to the fuel company by WhatsApp or email. The owner sees it on the dashboard at once.</p></div></li>
+  </ol>
+</div></section>
+
+<section class="band" id="shortage"><div class="site grid2">
+  <div>
+    <div class="kicker">Shortages in litres and dollars</div>
+    <h2>No guessing. The same sums, every delivery.</h2>
+    <p>For each tank, {{APP}} works out what really went in: <b>the reading after, minus the reading before, plus anything the pumps sold during the drop</b>. It compares that with what the ticket says went into that tank.</p>
+    <p>If less went in than the ticket says, the difference is the shortage. It's multiplied by the owner's own cost per litre, so the manager and the owner both see what it's worth in dollars.</p>
+    <ul class="ticks">
+      <li>Every compartment is matched to its tank, so two fuels in one truck are checked separately.</li>
+      <li>A small allowance (set by the owner) stops tiny dip-stick differences being called short.</li>
+      <li>The ticket is also checked against what was ordered.</li>
+      <li>More than the ticket? It says so too.</li>
+    </ul>
+    <p class="small">A dip stick is read to the nearest mark, and in a big tank one centimetre can be well over a hundred litres. That's why the allowance exists, and why an electronic tank gauge gives the most exact numbers. {{APP}} compares the ticket's litres with the tank's litres as measured; it does not correct for temperature.</p>
+  </div>
+  <div class="calc">
+    <table>
+      <caption>Example: one diesel compartment (sample numbers)</caption>
+      <tbody>
+        <tr><td>Ticket says</td><td>10,000 L</td></tr>
+        <tr><td>Tank before the drop</td><td>4,210 L</td></tr>
+        <tr><td>Tank after it settled</td><td>13,800 L</td></tr>
+        <tr><td>Sold by the pumps during the drop</td><td>+ 75 L</td></tr>
+        <tr><td>Really went in</td><td>9,665 L</td></tr>
+        <tr><td>Allowance (0.5%)</td><td>50 L</td></tr>
+        <tr><td>Your cost per litre</td><td>$1.18</td></tr>
+        <tr class="tot"><td>Short</td><td>335 L = $395.30</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div></section>
+
+<section class="band grey" id="wrong-fuel"><div class="site grid2">
+  <div class="stopcard" aria-label="Example of the stop screen"><div class="oct">STOP</div><h3>Do not connect the hose</h3><p>Compartment 2 is Premium 90. Tank 1 holds Regular 87.</p></div>
+  <div>
+    <div class="kicker">The wrong-fuel check</div>
+    <h2>Scan the sticker before the hose goes on</h2>
+    <p>{{APP}} makes a QR sticker for every tank, in that fuel's colour. Stick it by the fill pipe. At each delivery, the manager scans it and picks the truck compartment that's going in.</p>
+    <ul class="ticks">
+      <li>Fuel matches: a green go-ahead, and the scan is recorded.</li>
+      <li>Fuel doesn't match: a big red STOP, a sound and a buzz, and that compartment can't go on.</li>
+      <li>Sticker damaged? Pick the tank from the list: the fuel is still checked, and the record shows it was picked by hand.</li>
+    </ul>
+    <p class="small">It's a check on the phone, not a lock on the valve: it works because the app asks for the scan at exactly the right moment, and the record shows whether each pipe was scanned.</p>
+  </div>
+</div></section>
+
+<section class="band" id="never-dry"><div class="site grid2">
+  <div>
+    <div class="kicker">Never run dry</div>
+    <h2>Know which tank runs out, and when</h2>
+    <p>Each morning the manager dips the tanks (or the tank gauge sends the readings by itself). {{APP}} learns how much each tank sells a day, counts in every delivery, and tells you in plain words when to order.</p>
+    <ul class="ticks">
+      <li>Warns when a tank will run out within the days you set, matching how long your fuel company takes.</li>
+      <li>Warns when a tank drops below the level you set.</li>
+      <li>Suggests how much to order to fill each tank, ready to send.</li>
+    </ul>
+  </div>
+  <div>
+    <div class="warn">Diesel runs out tomorrow. Order today.<small>Northgate, Tank 3: about 4,200 L left, sells about 2,700 L a day (sample)</small></div>
+    <div class="warn" style="border-color:#e0a400">Diesel is low. It runs out Wednesday.<small>Hillcrest, Tank 3 (sample)</small></div>
+    <div class="warn" style="border-color:var(--green)">Premium 90 lasts until Thursday.<small>Northgate, Tank 2 (sample)</small></div>
+  </div>
+</div></section>
+
+<section class="band navy" id="owners"><div class="site grid2">
+  <div>
+    <div class="kicker">For owners</div>
+    <h2>Every station, every delivery, on one screen</h2>
+    <p>Your private dashboard shows what you need without calling anyone: shortages this week and this month, in litres and dollars, big and clear on the front screen.</p>
+    <ul class="ticks">
+      <li>Every delivery at every station, with its full proof one tap away.</li>
+      <li>New shortages flagged the moment the station's phone sends them.</li>
+      <li>Low tanks and run-out dates across all your stations.</li>
+      <li>Orders sent, and who sent them.</li>
+      <li>Your prices, your allowance, litres or gallons, your settings. Managers can't change them.</li>
+      <li>Download every delivery as a spreadsheet for your accountant.</li>
+      <li>Add a station in a minute: each gets its own private link for the manager.</li>
+    </ul>
+  </div>
+  <div class="stats" aria-label="Example owner dashboard numbers (sample)">
+    <div class="stat red"><div class="l">Short this week</div><div class="v">$395.30</div><div class="l">335 L in 1 delivery</div></div>
+    <div class="stat red"><div class="l">Short this month</div><div class="v">$995.92</div><div class="l">844 L in 3 deliveries</div></div>
+    <div class="stat"><div class="l">Deliveries this month</div><div class="v">15</div><div class="l">234,211 L</div></div>
+    <div class="stat"><div class="l">Tanks needing fuel</div><div class="v">2</div><div class="l">1 order out</div></div>
+  </div>
+</div></section>
+
+<section class="band" id="proof"><div class="site grid2">
+  <div>
+    <div class="kicker">Proof you can stand on</div>
+    <h2>What every delivery record holds</h2>
+    <p>Each delivery is saved with everything that happened, in the order it happened, and it can't be changed after it's signed. A shortage report has its own private link you can send to the fuel company, your accountant or anyone you choose.</p>
+  </div>
+  <ul class="ticks">
+    <li>The fuel company, driver, truck, ticket number and seal numbers</li>
+    <li>A photo of the driver's paper ticket</li>
+    <li>Which compartment went into which tank, and whether the sticker was scanned</li>
+    <li>Tank readings before and after, with the times, and stick photos where taken</li>
+    <li>What the pumps sold during the drop, and the settle wait (or that it was skipped)</li>
+    <li>The result per tank, in litres and dollars, and against the order</li>
+    <li>Both signatures, or a note that the driver refused to sign</li>
+    <li>Who received the delivery</li>
+  </ul>
+</div></section>
+
+<section class="band grey" id="gauges"><div class="site grid2">
+  <div>
+    <div class="kicker">Tank gauges and dip sticks</div>
+    <h2>Works with a dip stick. Even better with a tank gauge.</h2>
+    <p>Most stations dip by hand, and {{APP}} is built around that: type the reading or take a photo of the stick. Set each tank up once with its dip chart, or just its width and length for a round tank, and the app turns centimetres or inches into litres or gallons.</p>
+    <p>If your station has an electronic tank gauge, its readings can come in by themselves: morning readings, and the before and after readings at a delivery.</p>
+  </div>
+  <div class="box fix">
+    <h3>Electronic tank gauges</h3>
+    <ul class="ticks">
+      <li>Veeder-Root TLS gauges, and gauges that use the same report format, are understood directly.</li>
+      <li>Other makes send their readings through a small bridge at the station.</li>
+      <li>We set it up with you, and check the first readings side by side with a stick dip.</li>
+    </ul>
+  </div>
+</div></section>
+
+<section class="band" id="anywhere"><div class="site">
+  <div class="kicker">Made for the forecourt</div>
+  <h2>Simple, fast, and it works where you work</h2>
+  <div class="grid3">
+    <div class="box fix"><h3>Any phone, tablet or computer</h3><p>iPhone, Android, Windows, Mac: it runs in the web browser. Nothing to download. Add it to the home screen and it opens like an app.</p></div>
+    <div class="box fix"><h3>Keeps working with no signal</h3><p>Readings, orders and whole deliveries save on the phone straight away and send themselves when signal comes back.</p></div>
+    <div class="box fix"><h3>A friendly voice guide</h3><p>New stations and owners are welcomed and set up one step at a time, by voice and on screen, at their own pace.</p></div>
+    <div class="box fix"><h3>Fast on ordinary phones</h3><p>Built to open quickly and stay quick, even on older phones and weak signal.</p></div>
+    <div class="box fix"><h3>Litres or gallons</h3><p>Centimetres or inches on the stick, and your own currency sign.</p></div>
+    <div class="box fix"><h3>Private links, no passwords to forget</h3><p>Each station and the owner get their own private link. Lost a phone? The owner makes a new link and the old one stops working.</p></div>
+  </div>
+</div></section>
+
+<section class="band navy" id="fuel-companies"><div class="site grid2">
+  <div>
+    <div class="kicker">For fuel companies <span class="pill">Coming</span></div>
+    <h2>Both sides of the delivery, on one app</h2>
+    <p>{{APP}} has a side for fuel companies and their drivers, so nobody is on paper while the other side is digital. It's built, and it's being opened to fuel companies one at a time.</p>
+    <p><a class="btn amber" href="#request">Talk to us about it</a></p>
+  </div>
+  <ul class="ticks">
+    <li>A fuel company dashboard: orders from stations land there, ready to give to a driver</li>
+    <li>A private link for each driver, on their own phone</li>
+    <li>Photo of the depot loading ticket, read by the app</li>
+    <li>"Loaded, leaving now": the station gets a heads-up straight away</li>
+    <li>Where the truck is, for the station and the office, while the driver's app is open</li>
+    <li>At a station without the app, the driver records the drop alone: photos, litres, and the station signs on the driver's phone</li>
+    <li>Proof on your side too: stations that are short-changed and stations that claim a shortage both meet the same facts</li>
+  </ul>
+</div></section>
+
+<section class="band grey" id="questions"><div class="site">
+  <div class="kicker">Questions and answers</div>
+  <h2>Everything people ask us</h2>
+  <p class="lead2">If your question isn't here, ask it in the form below and we'll answer you.</p>
+  <div class="qtools"><input id="qsearch" type="search" placeholder="Search the questions" aria-label="Search the questions"><button class="btn navy" type="button" id="qall">Open all</button></div>
+  <div id="qlist">
+{{FAQ}}
+  </div>
+  <p id="qnone" class="small" hidden>No question matches that. Try another word, or ask us below.</p>
+</div></section>
+
+<section class="band navy" id="request"><div class="site grid2">
+  <div>
+    <div class="kicker">Get started</div>
+    <h2>See {{APP}} with your own stations</h2>
+    <p>Tell us a little about your business and The Marlon Team will get back to you to set up a demo with your stations, your tanks and your fuel company, and go through the price with you.</p>
+    <p>Want to look around first? The demo has three sample stations, a month of deliveries and a truck on the way. No sign-up.</p>
+    <p><a class="btn line" href="/demo">Open the demo</a></p>
+  </div>
+  <form class="formbox" id="leadform" novalidate>
+    <h3>Request a demo</h3>
+    <div class="row"><div><label for="f-name">Your name</label><input id="f-name" name="name" autocomplete="name" required></div><div><label for="f-business">Business</label><input id="f-business" name="business" autocomplete="organization"></div></div>
+    <div class="row"><div><label for="f-email">Email</label><input id="f-email" name="email" type="email" autocomplete="email"></div><div><label for="f-phone">Phone or WhatsApp</label><input id="f-phone" name="phone" type="tel" autocomplete="tel"></div></div>
+    <div class="row">
+      <div><label for="f-role">You are</label><select id="f-role" name="role"><option>Gas station owner</option><option>Station manager</option><option>Fuel company</option><option>Other</option></select></div>
+      <div><label for="f-stations">How many stations?</label><select id="f-stations" name="stations"><option>1</option><option>2 to 5</option><option>6 to 20</option><option>More than 20</option><option>Not a station</option></select></div>
+    </div>
+    <label for="f-gauge">Electronic tank gauge?</label>
+    <select id="f-gauge" name="gauge"><option>None, we dip by hand</option><option>Veeder-Root</option><option>Another make</option><option>Not sure</option></select>
+    <label for="f-message">Anything we should know? (optional)</label>
+    <textarea id="f-message" name="message"></textarea>
+    <div class="hp" aria-hidden="true"><label for="f-website">Leave this empty</label><input id="f-website" name="website" tabindex="-1" autocomplete="off"></div>
+    <button class="btn amber" type="submit" style="width:100%;margin-top:16px">Request a demo</button>
+    <p class="small" style="margin-top:10px">Give us an email or a phone number so we can reach you. We only use them to answer you.</p>
+    <p class="msg" id="formmsg" role="status" aria-live="polite"></p>
+  </form>
+</div></section>
+</main>
+
+<footer><div class="site">
+  <div><b style="color:#fff">{{APP}}</b> · Fuel deliveries, checked and proven.<br>© 2026 The Marlon Team, M. D. Williams Enterprise</div>
+  <div><a href="#how">How it works</a> · <a href="#questions">Questions</a> · <a href="/demo">Demo</a> · <a href="#request">Request a demo</a></div>
+</div></footer>
+<script type="module" src="/public/site.js"></script>
+</body>
+</html>
