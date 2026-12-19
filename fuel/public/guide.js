@@ -30,7 +30,7 @@ export const STATION_DONE = `You're all set. When a truck arrives, just tap Truc
 export const OWNER_STEPS = [
   { title: 'Your prices', say: 'Step 1, your prices. Put in what you pay per litre for each fuel. I use it to show every shortage in dollars, so you can see exactly what it costs you. You can also set how small a difference still counts as matching.', go: 'settings' },
   { title: 'Your stations', say: 'Step 2, your stations. Add each of your stations. For each one you get a private link for the manager. Send it to them, and they\'ll get their own friendly guide to set up their tanks.', go: 'stations' },
-  { title: 'Your dashboard', say: 'Step 3, your dashboard. This front screen shows your shortages this week and this month, in litres and dollars, every delivery at every station, low tanks and orders. Shortages show up here as soon as a station sends them.', go: 'home' },
+  { title: 'Your dashboard', say: 'Step 3, your dashboard. This front screen shows your shortages this week and this month, in litres and dollars, every delivery at every station, low tanks and orders. Shortages show up here as soon as a station sends them, and I\'ll email you straight away at the address you put in Settings, under Email alerts.', go: 'home' },
 ];
 export const OWNER_DONE = `You're all set. We're really glad to have you with the Marlon team. Enjoy ${APP_NAME}, and come back to this guide any time from More.`;
 

@@ -277,6 +277,65 @@ for (const store of ['d1', 'mem']) {
     assert.equal((await call(none, 'GET', '/api/admin/accounts', { key: '' })).status, 401);
   });
 
+  t('shortage email: sent once to each alert address with the facts and the report link; held with no email service; off when switched off', async () => {
+    const short = (id) => ({ docs: [{ id, kind: 'delivery', at: NOW, updated_at: NOW, data: {
+      status: 'done', started_at: NOW - 3600000, finished_at: NOW, supplier_name: 'Coastal Petroleum', driver_name: 'Andre', ticket: { number: 'T-77', compartments: [{ no: 1, fuel: 'diesel', litres: 10000 }] },
+      drops: [{ compartment_no: 1, tank_id: 'st_demo1_t3' }], dips: { st_demo1_t3: { before: { litres: 4000 }, after: { litres: 13650 } } }, by: 'Kim' } }] });
+    // 1. With the email service set up: one email per address, the right facts, and only once.
+    const sent = [];
+    let env = makeEnv({ store, RESEND_API_KEY: 're_test', EMAIL_FROM: 'Fuel alerts <alerts@fuel.test>', __fetch: async (url, init) => { sent.push({ url, auth: init.headers.Authorization, body: JSON.parse(init.body) }); return new Response('{"id":"x"}', { status: 200 }); } });
+    await call(env, 'PATCH', '/api/owner/account', { key: OWN, body: { settings: { alert_emails: 'boss@example.com, partner@example.com' } } });
+    const r = await call(env, 'POST', '/api/station/sync', { key: ST, body: short('d_mail1') });
+    assert.equal(r.data.results.d_mail1.result.short_litres, 350);
+    assert.equal(sent.length, 2);
+    assert.deepEqual(sent.map((m) => m.body.to[0]).sort(), ['boss@example.com', 'partner@example.com']);
+    assert.equal(sent[0].url, 'https://api.resend.com/emails');
+    assert.equal(sent[0].auth, 'Bearer re_test');
+    assert.equal(sent[0].body.from, 'Fuel alerts <alerts@fuel.test>');
+    assert.equal(sent[0].body.subject, 'Short delivery at Northgate Service Station: 350 L of Diesel ($413.00)');
+    assert.match(sent[0].body.text, /Short: 350 L, worth \$413\.00\./);
+    assert.match(sent[0].body.text, /Ticket no\.: T-77/);
+    assert.ok(sent[0].body.text.includes(`https://fuel.test/report/${r.data.results.d_mail1.report_token}`));
+    assert.ok(sent[0].body.html.includes('Open the proof report'));
+    assert.doesNotMatch(sent[0].body.text + sent[0].body.html, /jamaica/i);
+    const alert = (await call(env, 'GET', '/api/owner/data', { key: OWN })).data.docs.find((d) => d.id === 'd_mail1_alert');
+    assert.equal(alert.data.email.status, 'sent');
+    assert.equal(alert.data.email.sent, 2);
+    await call(env, 'POST', '/api/station/sync', { key: ST, body: { docs: [{ ...short('d_mail1').docs[0], updated_at: NOW + 5 }] } });
+    assert.equal(sent.length, 2, 'a delivery sent again never emails again');
+    assert.equal((await call(env, 'POST', '/api/owner/test-email', { key: OWN })).data.status, 'sent');
+    assert.equal(sent.length, 4);
+    // 2. No email service yet: nothing breaks, the alert is held, the dashboard knows.
+    env = makeEnv({ store });
+    await call(env, 'PATCH', '/api/owner/account', { key: OWN, body: { settings: { alert_emails: ['boss@example.com'] } } });
+    const r2 = await call(env, 'POST', '/api/station/sync', { key: ST, body: short('d_mail2') });
+    assert.equal(r2.status, 200);
+    const o2 = await call(env, 'GET', '/api/owner/data', { key: OWN });
+    assert.equal(o2.data.email_ready, false);
+    assert.equal(o2.data.docs.find((d) => d.id === 'd_mail2_alert').data.email.status, 'held');
+    assert.equal((await call(env, 'POST', '/api/owner/test-email', { key: OWN })).data.status, 'held');
+    // 3. Switched off, or no address: no email, the dashboard alert still there.
+    const sent3 = [];
+    env = makeEnv({ store, RESEND_API_KEY: 're_test', EMAIL_FROM: 'a@b.co', __fetch: async (u, i) => { sent3.push(i); return new Response('{}', { status: 200 }); } });
+    await call(env, 'PATCH', '/api/owner/account', { key: OWN, body: { settings: { alert_emails: ['boss@example.com'], email_alerts: false } } });
+    await call(env, 'POST', '/api/station/sync', { key: ST, body: short('d_mail3') });
+    await call(env, 'PATCH', '/api/owner/account', { key: OWN, body: { settings: { alert_emails: [], email_alerts: true } } });
+    await call(env, 'POST', '/api/station/sync', { key: ST, body: short('d_mail4') });
+    assert.equal(sent3.length, 0);
+    const o3 = (await call(env, 'GET', '/api/owner/data', { key: OWN })).data.docs;
+    assert.equal(o3.find((d) => d.id === 'd_mail3_alert').data.email.status, 'off');
+    assert.equal(o3.find((d) => d.id === 'd_mail4_alert').data.email.status, 'no_address');
+    // 4. The email service failing never loses the delivery.
+    env = makeEnv({ store, RESEND_API_KEY: 're_test', EMAIL_FROM: 'a@b.co', __fetch: async () => { throw new Error('down'); } });
+    await call(env, 'PATCH', '/api/owner/account', { key: OWN, body: { settings: { alert_emails: ['boss@example.com'] } } });
+    const r5 = await call(env, 'POST', '/api/station/sync', { key: ST, body: short('d_mail5') });
+    assert.deepEqual(r5.data.saved, ['d_mail5']);
+    assert.equal((await call(env, 'GET', '/api/owner/data', { key: OWN })).data.docs.find((d) => d.id === 'd_mail5_alert').data.email.status, 'failed');
+    // Bad addresses are refused; more than 5 are refused.
+    assert.equal((await call(env, 'PATCH', '/api/owner/account', { key: OWN, body: { settings: { alert_emails: 'not-an-email' } } })).status, 400);
+    assert.equal((await call(env, 'PATCH', '/api/owner/account', { key: OWN, body: { settings: { alert_emails: ['a@b.co', 'c@d.co', 'e@f.co', 'g@h.co', 'i@j.co', 'k@l.co'] } } })).status, 400);
+  });
+
   t('demo can be switched off on the live site', async () => {
     const env = makeEnv({ store, DEMO: 'off' });
     assert.equal((await call(env, 'GET', '/api/station/state', { key: ST })).status, 401);

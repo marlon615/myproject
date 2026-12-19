@@ -80,9 +80,10 @@ function home(ctx, main) {
       big('Short this month', fmtMoney(tot.month.short_money, s.currency), `${fmtVol(tot.month.short_litres, s.unit)} in ${tot.month.short_count} ${tot.month.short_count === 1 ? 'delivery' : 'deliveries'}`, tot.month.short_money > 0 ? 'bad' : 'ok'),
       big('Deliveries this month', fmtNum(tot.month.deliveries), fmtVol(tot.month.litres, s.unit)),
       big('Tanks needing fuel', fmtNum(urgent.length), `${openOrders.length} ${openOrders.length === 1 ? 'order' : 'orders'} out`, urgent.length ? 'warn' : '')),
+    emailNote(ctx, s),
     alerts.length ? h('div', { class: 'card badbox' }, h('h3', {}, `New ${alerts.length === 1 ? 'shortage' : 'shortages'}`), alerts.map((a) => {
       const d = dels.find((x) => x.id === a.data.delivery_id);
-      return h('div', { class: 'row between alertrow' }, h('div', { class: 'grow' }, h('b', {}, stationName(ctx, a.station_id)), h('div', { class: 'small' }, d ? `${fmtDateTime(d.finished_at, s.timezone)} · ${resultHeadline(d.result, s)}` : 'Shortage')),
+      return h('div', { class: 'row between alertrow' }, h('div', { class: 'grow' }, h('b', {}, stationName(ctx, a.station_id)), h('div', { class: 'small' }, d ? `${fmtDateTime(d.finished_at, s.timezone)} · ${resultHeadline(d.result, s)}` : 'Shortage'), emailLine(a)),
         h('button', { class: 'btn-small', onclick: () => { ctx.go('deliveries', a.data.delivery_id); seen(ctx, a.id); } }, 'View'), h('button', { class: 'btn-plain btn-small', onclick: () => seen(ctx, a.id) }, 'Seen'));
     })) : null,
     (ctx.data.trips || []).filter((t) => t.status === 'on_way').map((t) => h('div', { class: 'trip' }, h('div', { class: 'grow' }, h('b', {}, `${t.company} is on the way to ${stationName(ctx, t.station_id)}`), h('div', { class: 'small' }, [t.driver, t.truck, t.left_at ? `left ${timeAgo(t.left_at)}` : null].filter(Boolean).join(' · '))),
@@ -91,6 +92,22 @@ function home(ctx, main) {
     h('h2', { class: 'sec' }, 'Your stations'),
     ctx.data.stations.length ? h('div', { class: 'stations' }, ctx.data.stations.map((st) => stationCard(ctx, st, fcs.filter((x) => x.t.station_id === st.id), dels.filter((d) => d.station_id === st.id), tot.by_station[st.id]))) : emptyState('⛽', 'Add your first station', 'Each station gets its own private link for the manager.', h('button', { onclick: () => ctx.go('stations') }, 'Add a station')),
   );
+}
+
+const EMAIL_STATUS = { sent: 'Emailed to you', partly_sent: 'Emailed to some of your addresses', held: 'Email held: email alerts need setting up', failed: 'The email did not go through', off: 'Email alerts are off', no_address: 'No email address set for alerts' };
+function emailLine(a) {
+  const e = a.data.email;
+  if (!e || isLocal()) return null;
+  return h('div', { class: `tiny ${e.status === 'sent' ? 'ok-t' : 'muted'}` }, EMAIL_STATUS[e.status] || '');
+}
+
+/** Tells the owner, once, what stops shortage emails reaching them. */
+function emailNote(ctx, s) {
+  if (s.email_alerts === false) return null;
+  if (isLocal()) return h('div', { class: 'card small muted' }, `Shortage alerts are emailed to ${s.alert_emails.join(', ') || 'the owner'}. In this demo no email is sent.`);
+  if (!s.alert_emails.length) return h('div', { class: 'card warnbox row between' }, h('span', { class: 'grow' }, 'Add your email address to get shortage alerts by email.'), h('button', { class: 'btn-small', onclick: () => ctx.go('more') }, 'Add email'));
+  if (!ctx.data.email_ready) return h('div', { class: 'card warnbox small' }, 'Email alerts need setting up by The Marlon Team before emails can go out. Until then, shortages show here on your dashboard.');
+  return null;
 }
 
 async function seen(ctx, id) {
@@ -195,17 +212,27 @@ function settings(ctx, main) {
     currency: h('input', { value: s.currency, maxlength: 4 }),
     tol: num(s.tolerance_pct), tolMin: num(s.tolerance_min), settle: num(s.settle_minutes, '1'), low: num(s.low_pct, '1'), lead: num(s.lead_days, '1'), fill: num(s.fill_pct, '1'),
     tz: h('input', { value: s.timezone, list: 'tzlist' }),
+    emailOn: h('input', { type: 'checkbox', checked: s.email_alerts !== false ? true : null }),
+    emails: h('input', { type: 'email', multiple: true, value: s.alert_emails.join(', '), placeholder: 'you@yourbusiness.com', autocomplete: 'email' }),
   };
   const tzs = (() => { try { return Intl.supportedValuesOf('timeZone'); } catch { return []; } })();
   const row = (label, input, hint) => h('div', {}, h('label', {}, label), input, hint ? h('div', { class: 'small muted' }, hint) : null);
   screen(main, 'Settings',
     h('div', { class: 'card' }, h('h3', {}, 'What you pay per ' + (s.unit === 'gal' ? 'gallon' : 'litre')), h('p', { class: 'small muted' }, 'Used to show every shortage in dollars.'), prices.map(({ f, inp }) => h('div', { class: 'row nowrap' }, h('span', { class: 'grow' }, fuelChip(s, f.code)), h('span', {}, s.currency), inp))),
     h('div', { class: 'card' }, h('h3', {}, 'Shortages'), row('A difference this small still counts as matching (% of the delivery)', fl.tol), row('…and never less than (litres)', fl.tolMin, 'Stick dips are not exact to the litre, so tiny differences are normal.'), row('Settle wait before the after-dip (minutes)', fl.settle)),
+    h('div', { class: 'card', id: 'email-alerts' }, h('h3', {}, 'Email alerts'),
+      h('label', { class: 'check' }, fl.emailOn, h('span', {}, 'Email me straight away when a delivery is short')),
+      row('Send alerts to (up to 5 addresses, separated by commas)', fl.emails, 'Each alert has the station, the fuel, the litres and dollars short, and a link to the proof report. No text messages are used.'),
+      isLocal() ? h('p', { class: 'small muted' }, 'In this demo no email is sent.') : !ctx.data.email_ready ? h('p', { class: 'small warn-t' }, 'Email alerts need setting up by The Marlon Team before emails can go out.') : null,
+      h('button', { class: 'btn-soft btn-small', onclick: async () => {
+        if (isLocal()) return toast('In this demo no email is sent.');
+        try { const r = await api('POST', '/api/owner/test-email', undefined, ctx.key); toast(r.status === 'sent' ? 'Test email sent. Check your inbox.' : r.reason || 'The test email did not go through.', r.status === 'sent' ? 'ok' : 'bad'); } catch (e) { toast(e.message, 'bad'); }
+      } }, 'Send me a test email'), h('div', { class: 'small muted' }, 'Save first if you changed the addresses.')),
     h('div', { class: 'card' }, h('h3', {}, 'Running low'), row('Warn when a tank is below (% full)', fl.low), row('Warn when a tank runs out within (days)', fl.lead, 'Set this to how long your fuel company takes to deliver.'), row('Suggested orders fill tanks to (% full)', fl.fill)),
     h('div', { class: 'card' }, h('h3', {}, 'Units and business'), row('Volume', fl.unit), row('Dip stick', fl.dip), row('Currency sign', fl.currency), row('Time zone', fl.tz), h('datalist', { id: 'tzlist' }, tzs.map((z) => h('option', { value: z }))), row('Business name', fl.name), row('Your name', fl.owner)),
     h('button', { class: 'btn-block', onclick: async () => {
       const unit = fl.unit.value;
-      const body = { name: fl.name.value, owner_name: fl.owner.value, settings: { unit, dip_unit: fl.dip.value, currency: fl.currency.value, tolerance_pct: fl.tol.value, tolerance_min: fl.tolMin.value, settle_minutes: fl.settle.value, low_pct: fl.low.value, lead_days: fl.lead.value, fill_pct: fl.fill.value, timezone: fl.tz.value, prices: Object.fromEntries(prices.map(({ f, inp }) => [f.code, Math.round(pricePerLitre(Number(inp.value) || 0, s.unit) * 100000) / 100000])) } };
+      const body = { name: fl.name.value, owner_name: fl.owner.value, settings: { unit, dip_unit: fl.dip.value, currency: fl.currency.value, tolerance_pct: fl.tol.value, tolerance_min: fl.tolMin.value, settle_minutes: fl.settle.value, low_pct: fl.low.value, lead_days: fl.lead.value, fill_pct: fl.fill.value, timezone: fl.tz.value, email_alerts: fl.emailOn.checked, alert_emails: fl.emails.value, prices: Object.fromEntries(prices.map(({ f, inp }) => [f.code, Math.round(pricePerLitre(Number(inp.value) || 0, s.unit) * 100000) / 100000])) } };
       try { await api('PATCH', '/api/owner/account', body, ctx.key); await ctx.load(); toast('Settings saved.', 'ok'); draw(ctx); } catch (e) { toast(e.message, 'bad'); }
     } }, 'Save settings'),
     h('div', { class: 'stack mt' },

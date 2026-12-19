@@ -11,7 +11,7 @@ function rng(seed) {
 const SIZES = { 30000: [260, 565], 25000: [250, 509], 20000: [240, 442] };
 
 export function buildSample(now) {
-  const settings = settingsWith({ timezone: 'America/New_York' });
+  const settings = settingsWith({ timezone: 'America/New_York', alert_emails: ['owner@harborpointfuels.example'] });
   const tz = settings.timezone;
   const R = rng(20261219);
   const acc = { id: 'acc_demo', kind: 'stations', name: 'Harbor Point Fuels (sample)', owner_name: 'Sample Owner', settings, setup_done: 1, is_demo: 1, created_at: now - 40 * DAY };

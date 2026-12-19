@@ -30,12 +30,15 @@ export const DEFAULT_SETTINGS = {
   timezone: 'America/New_York',
   fuels: DEFAULT_FUELS,
   prices: { regular: 1.12, premium: 1.24, diesel: 1.18, kerosene: 1.05 }, // cost per litre, set by the owner
+  email_alerts: true, // shortage alerts by email to alert_emails (no text messages)
+  alert_emails: [],
 };
 
 export function settingsWith(s) {
   const out = { ...DEFAULT_SETTINGS, ...(s || {}) };
   out.fuels = Array.isArray(out.fuels) && out.fuels.length ? out.fuels : DEFAULT_FUELS;
   out.prices = { ...(out.prices || {}) };
+  out.alert_emails = Array.isArray(out.alert_emails) ? out.alert_emails : [];
   return out;
 }
 

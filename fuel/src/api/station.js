@@ -4,6 +4,7 @@ import { HttpError, json, readJson, clean, cleanPhone, cleanEmail, num, nowMs, r
 import { stationFromReq } from '../lib/auth.js';
 import { deliveryResult, settingsWith } from '../../public/shared/core.js';
 import { readPhoto } from '../lib/vision.js';
+import { shortageAlert } from '../lib/email.js';
 
 const KINDS = new Set(['tank', 'reading', 'order', 'delivery', 'alert']);
 const MAX_DOC = 60000;
@@ -87,7 +88,9 @@ export async function sync(req, env) {
         if (!rep) { rep = { token: randomToken(18), delivery_id: id, station_id: station.id, account_id: account.id, created_at: now }; await env.STORE.addReport(rep); rep = await env.STORE.reportFor(id); }
         data.report_token = rep.token;
         if (data.result.status === 'short' && !(await env.STORE.doc(id + '_alert'))) {
-          await env.STORE.putDoc({ id: id + '_alert', account_id: account.id, station_id: station.id, kind: 'alert', data: { type: 'shortage', delivery_id: id, seen: false }, at, updated_at: now, deleted: false });
+          // The owner hears about it once: on the dashboard, and by email to the alert addresses in Settings.
+          const email = await shortageAlert(env, { account, station, delivery: { ...data, finished_at: at }, reportToken: data.report_token });
+          await env.STORE.putDoc({ id: id + '_alert', account_id: account.id, station_id: station.id, kind: 'alert', data: { type: 'shortage', delivery_id: id, seen: false, email: { ...email, at: nowMs(env) } }, at, updated_at: now, deleted: false });
         }
       }
       if (data.trip_id) {

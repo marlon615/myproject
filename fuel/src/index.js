@@ -28,6 +28,7 @@ api.post('/api/owner/stations', O.addStation);
 api.patch('/api/owner/stations/:id', O.updateStation);
 api.post('/api/owner/stations/:id/link', O.stationLink);
 api.post('/api/owner/alerts/:id/seen', O.alertSeen);
+api.post('/api/owner/test-email', O.testEmail);
 // Shareable delivery report
 api.get('/api/report/:token', R.get);
 api.get('/api/report/:token/photo/:id', R.photo);

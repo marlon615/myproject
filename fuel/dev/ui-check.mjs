@@ -168,6 +168,8 @@ await click(w, 'Add station', 800);
 check(all(w, '.copybox input').some((i) => i.value.includes('/station#key=')), 'new station gets its manager link');
 w.document.querySelectorAll('nav.tabs button')[3].click(); await sleep(300);
 check(text(w).includes('What you pay per litre') && all(w, '.card input[type=number]').length >= 4, 'owner settings with prices');
+check(text(w).includes('Email alerts') && all(w, '#email-alerts input[type=email]')[0]?.value === 'owner@harborpointfuels.example', 'email alerts in settings, with the owner address');
+check(text(w).includes('In this demo no email is sent'), 'demo says no email is sent');
 await click(w, 'Save settings', 600);
 check(!text(w).includes('Please check'), 'settings save');
 

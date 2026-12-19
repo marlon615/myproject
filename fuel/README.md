@@ -25,7 +25,7 @@ plus `name` in `wrangler.toml` and `package.json` if the address should change t
 
 **Owner dashboard** (`/owner#key=…`): short this week and this month in litres and dollars (big, on the front screen),
 deliveries, low tanks, open orders, every station's tanks, new-shortage alerts (with a chime while open), every delivery's
-full proof, a spreadsheet download, stations and their manager links (new link = old link stops), prices per litre or
+full proof, shortage alerts by email, a spreadsheet download, stations and their manager links (new link = old link stops), prices per litre or
 gallon, allowance, settle time, low level, lead days, units, currency, time zone. Voice setup guide.
 
 **Fuel company and drivers (built, switched off)**: each fuel company account has `fleet_on = 0` until Marlon turns it on
@@ -45,6 +45,14 @@ No prices, no phone number, no meetings, no mention of the country.
 **Demo** (`/demo`): the real server code runs inside the visitor's page with sample data (3 stations, a month of
 readings and deliveries, short deliveries, a truck on the way). Nothing is sent anywhere; closing the page resets it.
 
+## Shortage alerts by email (no texts)
+When a delivery is short, the server emails the owner's alert addresses (Settings › Email alerts, up to 5, on by
+default) once, as soon as the station's record reaches it: station, fuel, litres and dollars short, the ticket and a
+link to the proof report. Each address gets its own email. Sent through Resend with the secrets `RESEND_API_KEY` and
+`EMAIL_FROM` (a domain verified with Resend). Without them nothing breaks: the alert is marked held, it still shows
+on the dashboard (with the chime), and the dashboard says email alerts need setting up. Owners can send themselves a
+test email from Settings. Code: `src/lib/email.js`.
+
 ## Offline
 The station's phone keeps everything (`public/sync.js`): records go into an outbox, photos into IndexedDB, and both
 send themselves when signal is back. The service worker (`public/sw.js`) keeps the app's files.
@@ -61,8 +69,8 @@ With `ANTHROPIC_API_KEY` set, tickets and dip sticks are read from photos (`AI_M
 at most 60 photos per station per hour. The manager always checks the numbers. Without the key, people type them.
 
 ## Run and test
-- `npm test`: 43 tests (maths, every API on both the real database and the demo's in-memory store, offline outbox, QR read-back).
-- `node dev/server.mjs` then `node dev/ui-check.mjs` (needs happy-dom in /tmp/hd): 74 screen checks through the demo,
+- `npm test`: 45 tests (maths, every API on both the real database and the demo's in-memory store, offline outbox, QR read-back).
+- `node dev/server.mjs` then `node dev/ui-check.mjs` (needs happy-dom in /tmp/hd): 76 screen checks through the demo,
   the full delivery, the owner, fuel company and driver, a real station link and the website.
 - `node dev/build-preview.mjs`: the two stand-alone previews (demo and website) used for the claude.ai pages.
 
@@ -70,6 +78,6 @@ at most 60 photos per station per hour. The manager always checks the numbers. W
 Cloudflare Worker + D1. `wrangler deploy` runs `dev/build.mjs` first (copies `public/` and `src/` into `dist/`).
 1. `npx wrangler d1 create fuel_db`, put the id in `wrangler.toml`
 2. `npm run db:migrate:remote`
-3. `npx wrangler secret put ADMIN_KEY` (32+ random characters); optional `ANTHROPIC_API_KEY`
+3. `npx wrangler secret put ADMIN_KEY` (32+ random characters); for alert emails `RESEND_API_KEY` and `EMAIL_FROM`; optional `ANTHROPIC_API_KEY`
 4. Check `APP_URL` in `wrangler.toml`, then `npm run deploy`
 5. Optional: `DEMO = "off"` in `[vars]` turns off the sample accounts behind `demo-…` keys (the `/demo` page runs in the browser and stays on).

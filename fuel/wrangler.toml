@@ -29,3 +29,5 @@ AI_MODEL = "claude-sonnet-5-5"
 # Secrets (npx wrangler secret put NAME):
 #   ADMIN_KEY           your own long key for /admin (at least 16 characters)
 #   ANTHROPIC_API_KEY   optional: reads tickets and dip sticks from photos. Without it, people type the numbers.
+#   RESEND_API_KEY      shortage alert emails to owners (Resend). Without it, alerts are held and show on the dashboard only.
+#   EMAIL_FROM          the From address for alert emails, on a domain verified with Resend, e.g. "Fuel alerts <alerts@yourdomain.com>"
