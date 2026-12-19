@@ -79,6 +79,9 @@ button.row { width: 100%; background: none; border: 0; border-bottom: 1px solid 
 .stat .v { font-size: 26px; font-weight: 800; margin: 4px 0 2px; letter-spacing: -0.5px; }
 .stat .d { color: var(--soft); font-size: 12.5px; }
 .stat.money .v { color: var(--green); }
+/* Side-by-side figures line up even when one label runs to two lines. */
+.stats.acc .stat { display: flex; flex-direction: column; }
+.stats.acc .stat .v { margin-top: auto; }
 .stat.owed .v { color: var(--amber); }
 .bars { display: flex; align-items: flex-end; gap: 6px; height: 90px; padding-top: 6px; }
 .bars .b { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; }
