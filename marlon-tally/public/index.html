@@ -40,7 +40,8 @@
   .box h3 { margin: 6px 0 6px; font-size: 19px; }
   .box p { margin: 0; color: var(--soft); }
   .num { width: 38px; height: 38px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-weight: 800; display: grid; place-items: center; font-size: 18px; }
-  .ico { font-size: 28px; }
+  .ico { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--green-bg); color: var(--green); margin-bottom: 12px; }
+  .ico svg { width: 24px; height: 24px; }
   .ticks { list-style: none; padding: 0; margin: 14px 0 0; }
   .ticks li { padding: 7px 0 7px 30px; position: relative; }
   .ticks li::before { content: '✓'; position: absolute; left: 0; color: var(--accent); font-weight: 800; }
@@ -84,9 +85,9 @@
   <h2>Why stores switch to __APP_NAME__</h2>
   <p class="lead">Counting stock with pen and paper takes a whole team, a whole day, and the numbers still don't add up. Then someone has to type it all in and work out what went missing.</p>
   <div class="grid3">
-    <div class="box"><div class="ico">⚡</div><h3>Much faster</h3><p>No pen, no paper, no typing it up afterwards. Your team counts a shelf in seconds, and every count goes straight to the boss.</p></div>
-    <div class="box"><div class="ico">🎯</div><h3>Fewer mistakes</h3><p>The camera counts what it sees, and every count keeps the shelf photo it came from. When a number looks wrong, the boss can check the picture.</p></div>
-    <div class="box"><div class="ico">📊</div><h3>The work after the count, done</h3><p>Missing stock, losses, stock value and the reorder list are worked out for you, and the report is ready for your accountant.</p></div>
+    <div class="box"><div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></div><h3>Much faster</h3><p>No pen, no paper, no typing it up afterwards. Your team counts a shelf in seconds, and every count goes straight to the boss.</p></div>
+    <div class="box"><div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg></div><h3>Fewer mistakes</h3><p>The camera counts what it sees, and every count keeps the shelf photo it came from. When a number looks wrong, the boss can check the picture.</p></div>
+    <div class="box"><div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></div><h3>The work after the count, done</h3><p>Missing stock, losses, stock value and the reorder list are worked out for you, and the report is ready for your accountant.</p></div>
   </div>
 </div></section>
 
@@ -99,8 +100,8 @@
     <div class="box"><div class="num">3</div><h3>Check the total and tap Add</h3><p>The screen shows the total, like "Total: 18 tins". If it's off by one, tap + or −. Tap Add, and the screen is clear for the next product.</p></div>
   </div>
   <div class="grid2" style="margin-top:14px">
-    <div class="box"><h3>Tight shelf? No problem</h3><p>Where there isn't room to slide the phone over the top, the camera counts the front row and the worker taps how many deep it goes. __APP_NAME__ does the sum.</p></div>
-    <div class="box"><h3>No signal? Keep counting</h3><p>Every count is saved on the phone the moment the worker taps Add, even with no signal in the back of the store. It sends itself as soon as the phone is back online. When they're done, they tap Finish count.</p></div>
+    <div class="box"><div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5z"/><path d="m2 12 10 5 10-5M2 17l10 5 10-5"/></svg></div><h3>Tight shelf? No problem</h3><p>No room to slide the phone over the top? The camera counts the front row. The worker taps Gap too tight and types how many rows go back, say 3. __APP_NAME__ works out the total: 6 across × 3 deep = 18.</p></div>
+    <div class="box"><div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2l20 20"/><path d="M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 5.2-2.8M19 13a10 10 0 0 0-2.4-1.7M2 8.8a15 15 0 0 1 4.2-2.6M22 8.8A15 15 0 0 0 10.7 5M12 20h.01"/></svg></div><h3>No signal? Keep counting</h3><p>Every count is saved on the phone the moment the worker taps Add, even with no signal in the back of the store. It sends itself as soon as the phone is back online. When they're done, they tap Finish count.</p></div>
   </div>
   <h3 style="margin-top:22px">How accurate is it?</h3>
   <div class="stats acc" style="margin-top:10px">
@@ -115,8 +116,8 @@
   <h2>Setting up, one time only</h2>
   <p class="lead">A friendly voice guide walks you through set-up, step by step. You only do this once.</p>
   <div class="grid2">
-    <div class="box"><div class="ico">📄</div><h3>Have a till or stock system?</h3><p>Upload its product list as a spreadsheet: names, barcodes, cost prices, selling prices and stock numbers all come in at once. __APP_NAME__ only reads the file. It never connects to your till and never changes anything in it.</p></div>
-    <div class="box"><div class="ico">📱</div><h3>No till list? That's fine</h3><p>Set products up on the phone: scan the barcode, type the name and how many are on the shelf, and take one photo of the front so the camera learns what it looks like. From then on, __APP_NAME__ keeps its own record, and each count is checked against the last one.</p></div>
+    <div class="box"><div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg></div><h3>Have a till or stock system?</h3><p>Upload its product list as a spreadsheet: names, barcodes, cost prices, selling prices and stock numbers all come in at once. __APP_NAME__ only reads the file. It never connects to your till and never changes anything in it.</p></div>
+    <div class="box"><div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg></div><h3>No till list? That's fine</h3><p>Set products up on the phone: scan the barcode, type the name and how many are on the shelf, and take one photo of the front so the camera learns what it looks like. From then on, __APP_NAME__ keeps its own record, and each count is checked against the last one.</p></div>
   </div>
 </div></section>
 
@@ -124,12 +125,12 @@
   <h2>After the count, __APP_NAME__ does the rest</h2>
   <p class="lead">This is the work a manager and an accountant would do behind closed doors. __APP_NAME__ does it the moment counting closes.</p>
   <div class="grid3">
-    <div class="box"><div class="ico">🔍</div><h3>Compares every product</h3><p>Each count is checked against what your records say should be on the shelf. Big gaps are flagged, and with one tap the boss can ask the team to count that product again.</p></div>
-    <div class="box"><div class="ico">📉</div><h3>Records your losses</h3><p>For anything missing, the boss picks the reason: theft, damage, expired, a counting mistake or a delivery not entered. You see what each one cost you.</p></div>
-    <div class="box"><div class="ico">💵</div><h3>Values your stock</h3><p>Your remaining stock is valued at cost, and at selling price, ready for your profit and tax books.</p></div>
-    <div class="box"><div class="ico">🛒</div><h3>Makes the reorder list</h3><p>Products running low are listed with how many to order, so restocking after the count is quick.</p></div>
-    <div class="box"><div class="ico">📑</div><h3>Finished report</h3><p>A clean PDF report and a spreadsheet, with stock value, missing stock, losses by reason and every product.</p></div>
-    <div class="box"><div class="ico">✉️</div><h3>To your accountant in one tap</h3><p>The boss checks the report, approves it, and sends it to the accountant. Every past stock take is kept, so you can look back any time.</p></div>
+    <div class="box"><div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></div><h3>Compares every product</h3><p>Each count is checked against what your records say should be on the shelf. Big gaps are flagged, and with one tap the boss can ask the team to count that product again.</p></div>
+    <div class="box"><div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6l6 6 4-4 8 8"/><path d="M15 16h6v-6"/></svg></div><h3>Records your losses</h3><p>For anything missing, the boss picks the reason: theft, damage, expired, a counting mistake or a delivery not entered. You see what each one cost you.</p></div>
+    <div class="box"><div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/></svg></div><h3>Values your stock</h3><p>Your remaining stock is valued at cost, and at selling price, ready for your profit and tax books.</p></div>
+    <div class="box"><div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.6 12.2a2 2 0 0 0 2 1.6h7.9a2 2 0 0 0 2-1.5L21 8H6"/></svg></div><h3>Makes the reorder list</h3><p>Products running low are listed with how many to order, so restocking after the count is quick.</p></div>
+    <div class="box"><div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3h9l4 4v12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M16 3v5h5M10 13h7M10 17h5M3 7v13a2 2 0 0 0 2 2"/></svg></div><h3>Finished report</h3><p>A clean PDF report and a spreadsheet, with stock value, missing stock, losses by reason and every product.</p></div>
+    <div class="box"><div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m3 6 9 7 9-7"/></svg></div><h3>To your accountant in one tap</h3><p>The boss checks the report, approves it, and sends it to the accountant. Every past stock take is kept, so you can look back any time.</p></div>
   </div>
 </div></section>
 
