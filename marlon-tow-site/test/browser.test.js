@@ -52,11 +52,11 @@ test('browser: pick plan, fill company, PayPal button opens PayPal for the right
   assert.ok(visible(d, 'step-plan'));
   assert.equal(d.querySelectorAll('input[name=plan]').length, 3);
   assert.equal(d.querySelector('input[name=plan]:checked').value, 'fleet', 'Fleet is picked to start');
-  assert.match(d.getElementById('plan-pick').textContent, /\$39\/mo.*\$99\/mo.*\$249\/mo/s);
+  assert.match(d.getElementById('plan-pick').textContent, /\$34\/mo.*\$90\/mo.*\$235\/mo/s);
   d.querySelector('input[value=solo]').checked = true;
   d.getElementById('plan-form').dispatchEvent(new w.Event('submit', { cancelable: true }));
   assert.ok(visible(d, 'step-company'));
-  assert.match(d.getElementById('plan-line').textContent, /Solo plan, \$39 a month after 14 days free/);
+  assert.match(d.getElementById('plan-line').textContent, /Solo plan, \$34 a month after 14 days free/);
   await until(() => d.getElementById('f-country').options.length === 3);
 
   // a missing field is caught before anything is sent
@@ -73,7 +73,7 @@ test('browser: pick plan, fill company, PayPal button opens PayPal for the right
   assert.match(sum, /Solo/);
   assert.match(sum, /Today\$0\.00/);
   assert.match(sum, /December 28, 2026/);
-  assert.match(sum, /\$39 USD/);
+  assert.match(sum, /\$34 USD/);
   assert.equal(d.getElementById('f-pw').value, '', 'password is cleared from the page');
   assert.equal(env.APP.companies.get('co1').plan_id, 'solo');
 
@@ -90,7 +90,7 @@ test('browser: pick plan, fill company, PayPal button opens PayPal for the right
   const back = await openPage(env, `/start?s=${sid}&paypal=done&subscription_id=${subId}&ba_token=BA-1&token=T1`, { storage: w.sessionStorage.getItem('mt_signup') });
   await until(() => visible(back.d, 'step-done'));
   assert.match(back.d.getElementById('done-summary').textContent, /pat@quickhook\.test/);
-  assert.match(back.d.getElementById('done-summary').textContent, /Solo, \$39\/mo/);
+  assert.match(back.d.getElementById('done-summary').textContent, /Solo, \$34\/mo/);
   assert.equal(back.d.getElementById('open-app').href, 'https://marlon-tow.marlon615.workers.dev/?login=1');
   assert.equal((await env.DB.prepare('SELECT sub_status FROM signups').first()).sub_status, 'active');
 });
@@ -167,7 +167,7 @@ test('browser: owner page asks for the key, then shows sign-ups, plans and lets 
   assert.match(d.getElementById('o-stats').textContent, /3Sign-ups3On free trial0Paying/);
   assert.equal(d.getElementById('o-plans').textContent, 'Solo: 1Fleet: 1Enterprise: 1');
   assert.equal(d.querySelectorAll('#o-list .su').length, 3);
-  assert.match(d.getElementById('o-list').textContent, /Enterprise \$249\/mo/);
+  assert.match(d.getElementById('o-list').textContent, /Enterprise \$235\/mo/);
   // connect PayPal from the page
   d.getElementById('pp-id').value = 'CLIENT_ID_live_0123456789abcdef';
   d.getElementById('pp-secret').value = 'SECRET_live_0123456789abcdef';

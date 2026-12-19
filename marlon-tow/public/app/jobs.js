@@ -5,9 +5,14 @@ import {
 } from '../common.js';
 import { computeBill, intlPhone, isAfterHours, straightDistance, vehicleName, JOB_TYPES, PAY_METHODS } from '../shared/core.js';
 import { S, screen, go } from './state.js';
+import { jobShareCard, wireJobShare } from './share.js';
+import { proofButton, wireProof } from './proof.js';
+import { trackingBanner } from './track.js';
+import { micCard, wireMic, wirePickType, storeVoice, takeVoice, fillForm, heardBanner } from './voice.js';
 
 const STATUS = {
   towing: ['On the road', 'blue'], held: ['Held', 'amber'], delivered: ['Dropped off', ''], released: ['Released', 'green'], cancelled: ['Cancelled', 'red'],
+  passed: ['Passed on', ''],
 };
 const REASONS = ['Expired licence or registration', 'No insurance', 'Not fit for the road', 'Unlicensed driver', 'Abandoned', 'Illegal parking', 'Evidence hold'];
 
@@ -60,6 +65,7 @@ export async function myJobs() {
   main.innerHTML = `
     ${offline ? '<div class="banner amber">No signal. You can keep working: new jobs and payments are saved on this phone and sent later.</div>' : ''}
     <a class="btn primary block" href="#/new" style="padding:18px;font-size:18px">+ New tow</a>
+    ${road.length ? `<div id="track-note">${trackingBanner()}</div>` : ''}
     <div class="section-title"><span>On the road</span><span>${road.length}</span></div>
     ${road.length ? `<div class="card tight">${road.map((j) => jobRow(j)).join('')}</div>` : '<div class="card soft">Nothing on the truck right now.</div>'}
     <div class="section-title"><span>Done today</span><span>${done.length}</span></div>
@@ -103,11 +109,13 @@ export async function list() {
 // ---------- new tow ----------
 export function pickType() {
   const main = screen({ title: 'New tow', back: '#/' });
-  main.innerHTML = `<p class="soft">What kind of job is this?</p>
+  main.innerHTML = `${micCard('Say the car, plate, where from and where to. Or tap the kind of job below.')}
+    <p class="soft">What kind of job is this?</p>
     <div class="types">
       <a class="type impound" href="#/new/impound"><span class="ic">🚓</span><span><span class="n">Police impound</span><br><small>Police stopped the vehicle. It goes to the pound.</small></span></a>
       <a class="type crash" href="#/new/crash"><span class="ic">💥</span><span><span class="n">Crash recovery</span><br><small>Collect a crashed vehicle.</small></span></a>
     </div>`;
+  wirePickType(main, go);
 }
 
 // ---------- where the phone is ----------
@@ -291,6 +299,7 @@ function newForm(t) {
       <button type="button" class="on" data-go="1">1 · Car</button><button type="button" data-go="2">2 · Extras</button><button type="button" data-go="3">3 · Check</button>
     </div>
     <section data-step="1">
+      ${micCard()}
       <label class="snap" id="snap"><span class="ic">📷</span><span><b>Photo of the car</b><small>Front or back, with the plate showing. It fills in the car for you and is the first damage photo.</small></span>
         <input type="file" accept="image/*" capture="environment" hidden></label>
       <p class="soft" id="snap-note"></p>
@@ -418,7 +427,7 @@ function newForm(t) {
     const rows = ROWS.filter(([n]) => (ALWAYS.has(n) && !(noOwner && n.startsWith('owner_'))) || val(f, n) || miss.has(n));
     const { data, extras } = readForm(f, prices);
     const bill = computeBill({ ...data, type: t, prices, extras, paid_minor: 0 }, S.company, Date.now());
-    check.innerHTML = `<div class="banner ${t === 'impound' ? 'blue' : 'amber'}">${typeIcon(t)} ${esc(JOB_TYPES[t])}. Check everything. Tap any box to fix it.</div>
+    check.innerHTML = `${heardBanner(voice, t)}<div class="banner ${t === 'impound' ? 'blue' : 'amber'}">${typeIcon(t)} ${esc(JOB_TYPES[t])}. Check everything. Tap any box to fix it.</div>
       ${miss.size ? `<div class="banner red">Still needed: ${esc([...miss].map((m) => MISSING_TEXT[m]).join(', '))}</div>` : ''}
       <div class="card ck">${rows.map(([n, l, type]) => `<label class="ckrow ${miss.has(n) ? 'miss' : ''}"><span>${esc(l)}</span><input data-k="${n}" type="${type || 'text'}" value="${esc(f.elements[n].value)}" placeholder="${miss.has(n) ? 'Needed' : ''}"></label>`).join('')}
         <label class="ckrow"><span>Picked up</span><input data-k="picked_up_at" type="datetime-local" value="${esc(f.elements.picked_up_at.value)}"></label>
@@ -442,7 +451,22 @@ function newForm(t) {
       c.onclick = () => { const box = f.elements['x_' + c.dataset.x]; box.checked = !box.checked; if (c.dataset.x === 'after_hours') ahTouched = true; drawCheck(); };
     }
     check.querySelector('[data-back2]').onclick = (e) => { e.preventDefault(); show(2); };
+    const sw = check.querySelector('#heard-switch');
+    if (sw) sw.onclick = (e) => { e.preventDefault(); storeVoice({ text: voice.heard, result: { type: voice.type, fields: voice.fields, extras: voice.extras, no_owner: voice.no_owner } }); go(`#/new/${voice.type}`); };
   }
+
+  // Talking job slip: what was said fills the boxes, then the Check page shows it all. Never saved without Save.
+  let voice = null;
+  const voiceFilled = {};
+  const useVoice = (v) => {
+    voice = v;
+    fillForm(f, v, t, voiceFilled);
+    advanced = true; // the driver is going straight to Check, don't jump to Extras later
+    show(3);
+  };
+  wireMic(main, { type: t, onHeard: (got) => useVoice({ heard: got.text, type: got.result.type, fields: got.result.fields, extras: got.result.extras, no_owner: got.result.no_owner }) });
+  const said = takeVoice();
+  if (said) useVoice(said);
 
   // One Save. Locked while saving; one tap makes one job, then the job opens.
   let saving = false;
@@ -604,7 +628,7 @@ async function fullJob(id) {
   if (navigator.onLine && !(local?.local && local.pending)) {
     try {
       const r = await api('GET', `/api/jobs/${encodeURIComponent(id)}`);
-      await S.off.saveServerJobs([r.job]);
+      await S.off.saveServerJobs([S.boss ? { ...r.job, share: r.share || null } : r.job]);
       local = await S.off.job(id); // server copy plus anything not sent yet
       return { ...r, job: local || r.job, online: true };
     } catch (e) {
@@ -641,12 +665,12 @@ export async function detail(id) {
   const localPhotos = await S.off.localPhotos(j.id);
   const bill = j.bill;
   const bal = bill?.balance || 0;
-  const live = j.status !== 'cancelled' && j.status !== 'released';
+  const live = !['cancelled', 'released', 'passed'].includes(j.status);
   const pendingPays = (j.pending_payments || []);
   const acts = [];
-  if (canEdit && j.status === 'towing') acts.push('<button class="btn primary block" id="drop">Dropped off</button>');
+  if (canEdit && j.status === 'towing' && !(j.share && j.share.status === 'open')) acts.push('<button class="btn primary block" id="drop">Dropped off</button>');
   if (S.boss && j.status === 'held') acts.push(`<button class="btn green block" id="release">${bal > 0 ? `Release and pay ${esc(S.fmt(bal))}` : 'Release vehicle'}</button>`);
-  if (canEdit && bal > 0 && j.status !== 'cancelled') acts.push(`<button class="btn ${j.status === 'towing' || (S.boss && j.status === 'held') ? '' : 'primary'} block" id="pay">${S.boss && j.status === 'held' ? 'Take part payment (keep holding)' : 'Take payment'}</button>`);
+  if (canEdit && bal > 0 && !['cancelled', 'passed'].includes(j.status)) acts.push(`<button class="btn ${j.status === 'towing' || (S.boss && j.status === 'held') ? '' : 'primary'} block" id="pay">${S.boss && j.status === 'held' ? 'Take part payment (keep holding)' : 'Take payment'}</button>`);
   if (canEdit && ['held', 'delivered'].includes(j.status) && !S.boss) acts.push('<button class="btn block ghost" id="drop">Change drop-off</button>');
 
   main.innerHTML = `
@@ -654,10 +678,11 @@ export async function detail(id) {
     ${j.local ? '<div class="banner amber">Saved on this phone. It gets its job number when it is sent.</div>' : ''}
     <div class="card">
       <div style="display:flex;gap:12px;align-items:center"><div style="font-size:34px">${typeIcon(j.type)}</div>
-        <div class="grow" style="flex:1;min-width:0"><h2 class="mb0">${esc(j.vehicle)}</h2><div>${statusBadge(j)}${j.days_held ? ` <span class="badge">${j.days_held} day${j.days_held === 1 ? '' : 's'} held</span>` : ''}${j.release_approved && j.status === 'held' ? ' <span class="badge green">Release approved</span>' : ''}</div></div></div>
+        <div class="grow" style="flex:1;min-width:0"><h2 class="mb0">${esc(j.vehicle)}</h2><div>${statusBadge(j)}${j.shared_from ? ` <span class="badge blue">From ${esc(j.shared_from)}</span>` : ''}${j.days_held ? ` <span class="badge">${j.days_held} day${j.days_held === 1 ? '' : 's'} held</span>` : ''}${j.release_approved && j.status === 'held' ? ' <span class="badge green">Release approved</span>' : ''}</div></div></div>
     </div>
     ${acts.length ? `<div>${acts.join('<div style="height:8px"></div>')}</div><div style="height:12px"></div>` : ''}
-    ${billCard(bill)}
+    ${jobShareCard(j)}
+    ${j.status === 'passed' ? '' : billCard(bill)}
     ${pendingPays.length ? `<div class="banner amber">${pendingPays.map((p) => `${esc(S.fmt(p.amount_minor))} ${esc(PAY_METHODS[p.method] || '')} taken. The receipt is made when this phone is online.`).join('<br>')}</div>` : ''}
     ${payments.length ? `<div class="section-title">Receipts</div><div class="card tight">${payments.map((p) => `<button class="row" data-pay="${esc(p.id)}">
       <div class="grow"><div class="t">${esc(p.receipt_no_text)} · ${esc(S.fmt(p.amount_minor))}</div><div class="s">${esc(p.method_label)} · ${esc(fmtWhen(p.paid_at, S.tz))}${p.payer_name ? ' · ' + esc(p.payer_name) : ''}</div></div>
@@ -681,11 +706,13 @@ export async function detail(id) {
     <div class="section-title">Photos</div>
     <div class="card"><div class="photos" id="photos">${photos.map((p) => `<a class="ph" href="/api/photos/${esc(p.id)}" target="_blank"><img src="/api/photos/${esc(p.id)}" alt="Damage photo" loading="lazy"></a>`).join('')}</div></div>
 
+    ${proofButton(j)}
+
     ${j.signature ? `<div class="section-title">Signature</div><div class="card"><img class="sig-img" src="${esc(j.signature)}" alt="Signature">${j.signed_by ? `<p class="soft mt mb0">${esc(j.signed_by)}</p>` : ''}</div>` : ''}
 
     ${events.length ? `<div class="section-title">History</div><div class="card"><ul class="tl">${events.slice().reverse().map((e) => `<li><div>${esc(e.text)}</div><div class="when">${esc(fmtWhen(e.at, S.tz))}${e.who ? ' · ' + esc(e.who) : ''}</div></li>`).join('')}</ul></div>` : ''}
 
-    ${S.boss && j.status !== 'cancelled' ? `<div class="section-title">Boss</div><div class="card">
+    ${S.boss && !['cancelled', 'passed'].includes(j.status) ? `<div class="section-title">Boss</div><div class="card">
       ${j.status === 'held' && bal > 0 ? `<button class="btn block" id="approve">${j.release_approved ? 'Take back release approval' : 'Approve release before full payment'}</button><div style="height:8px"></div>` : ''}
       ${j.status !== 'released' ? `<button class="btn block" id="adjust">Discount or extra charge</button><div style="height:8px"></div>` : ''}
       ${!j.paid_minor && !j.local ? '<button class="btn block danger" id="cancel">Cancel this job</button><div style="height:8px"></div>' : ''}
@@ -696,7 +723,7 @@ export async function detail(id) {
   const box = main.querySelector('#photos');
   const waiting = localPhotos.map((p) => ({ url: URL.createObjectURL(p.blob) }));
   box.insertAdjacentHTML('beforeend', waiting.map((p) => `<div class="ph"><img src="${p.url}" alt="Photo waiting to send"><span class="p">Not sent yet</span></div>`).join(''));
-  if (canEdit && j.status !== 'cancelled') {
+  if (canEdit && !['cancelled', 'passed'].includes(j.status)) {
     box.insertAdjacentHTML('beforeend', '<label class="add">📷<br>Add photo<input type="file" accept="image/*" capture="environment" multiple hidden></label>');
     box.querySelector('input').onchange = async (e) => {
       for (const file of e.target.files) {
@@ -711,6 +738,8 @@ export async function detail(id) {
   }
   if (!box.innerHTML.trim()) box.outerHTML = '<p class="soft mb0">No photos.</p>';
 
+  wireJobShare(main, j, () => detail(id));
+  wireProof(main, j);
   main.querySelector('#drop')?.addEventListener('click', () => dropSheet(j));
   main.querySelector('#pay')?.addEventListener('click', () => paySheet(j));
   main.querySelector('#release')?.addEventListener('click', () => releaseSheet(j));

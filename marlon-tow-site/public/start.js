@@ -4,9 +4,9 @@
   var $ = function (s) { return document.querySelector(s); };
   var PREVIEW = !!window.MT_PREVIEW;
   var PLANS = [
-    { id: 'solo', name: 'Solo', price_cents: 3900, trucks: '1 truck' },
-    { id: 'fleet', name: 'Fleet', price_cents: 9900, trucks: 'Up to 10 trucks' },
-    { id: 'enterprise', name: 'Enterprise', price_cents: 24900, trucks: 'Any number of trucks' },
+    { id: 'solo', name: 'Solo', price_cents: 3400, trucks: '1 truck' },
+    { id: 'fleet', name: 'Fleet', price_cents: 9000, trucks: 'Up to 10 trucks' },
+    { id: 'enterprise', name: 'Enterprise', price_cents: 23500, trucks: 'Any number of trucks' },
   ];
   var state = { plan: 'fleet', config: null, signup: null, paypal: true, appUrl: '' };
   var params = new URLSearchParams(location.search);

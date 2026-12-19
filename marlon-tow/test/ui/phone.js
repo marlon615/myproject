@@ -41,6 +41,17 @@ export class Phone {
     this.canShareFiles = false; // most phones: true; a computer browser: false
     this.geoDenied = false; // the person blocked location for the site
     this.iphone = false;
+    this.watchers = new Map(); // GPS watches the page started
+    this.where = { latitude: 17.9971, longitude: -76.7936, accuracy: 12 };
+    this.listens = false; // the phone has built-in speech recognition (Chrome, Safari) or not (some browsers)
+    this.speech = null; // what the driver says next: { pieces: ['Toyota', ['plate 1234 HJ', 'plate 1234 AJ']] } or { error: 'network' }
+    this.recognisers = [];
+  }
+
+  /** Move the truck: every GPS watch the page started hears about it. */
+  moveTo(latitude, longitude, accuracy = 10) {
+    this.where = { latitude, longitude, accuracy };
+    for (const [, w] of this.watchers) w.ok({ coords: { ...this.where, speed: null, heading: null }, timestamp: Date.now() });
   }
 
   /** Talk to the worker like a browser: cookies, same-origin header, no network when offline. */
@@ -116,11 +127,46 @@ export class Phone {
       value: {
         getCurrentPosition: (ok, fail) => setTimeout(() => (phone.geoDenied
           ? fail({ code: 1, message: 'User denied Geolocation' })
-          : ok({ coords: { latitude: 17.9971, longitude: -76.7936, accuracy: 12 } })), 5),
+          : ok({ coords: { ...phone.where } })), 5),
+        watchPosition: (ok, fail) => {
+          const id = phone.watchers.size + 1 + Math.floor(Math.random() * 1e6);
+          phone.watchers.set(id, { ok, fail });
+          setTimeout(() => (phone.geoDenied ? fail({ code: 1, message: 'User denied Geolocation' }) : ok({ coords: { ...phone.where, speed: null, heading: null }, timestamp: Date.now() })), 5);
+          return id;
+        },
+        clearWatch: (id) => { phone.watchers.delete(id); },
       },
     });
     if (this.iphone) {
       Object.defineProperty(w.navigator, 'userAgent', { configurable: true, value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1' });
+    }
+    // The phone's built-in speech recognition (Chrome calls it webkitSpeechRecognition). It "hears" phone.speech.
+    if (this.listens) {
+      w.webkitSpeechRecognition = class {
+        constructor() { this.lang = ''; this.continuous = false; this.interimResults = false; this.maxAlternatives = 1; phone.recognisers.push(this); }
+        start() {
+          if (this.started) throw new w.DOMException('already started', 'InvalidStateError');
+          this.started = true;
+          const plan = phone.speech || {};
+          setTimeout(() => {
+            if (this.stopped) return;
+            if (plan.error) { this.onerror?.({ error: plan.error }); this.onend?.(); return; }
+            const results = [];
+            // { sessions: [[...], [...]] }: the phone stops after each sentence (some Androids do) and is started again.
+            const pieces = plan.sessions ? plan.sessions.shift() || [] : plan.pieces || [];
+            const more = plan.sessions && plan.sessions.length > 0;
+            if (more) setTimeout(() => { if (!this.stopped) this.onend?.(); }, 20);
+            for (const piece of pieces) {
+              const alts = (Array.isArray(piece) ? piece : [piece]).slice(0, this.maxAlternatives).map((t) => ({ transcript: t, confidence: 0.9 }));
+              alts.isFinal = true;
+              results.push(alts);
+              this.onresult?.({ resultIndex: results.length - 1, results: results.slice() });
+            }
+          }, 5);
+        }
+        stop() { if (this.stopped) return; this.stopped = true; setTimeout(() => this.onend?.(), 1); }
+        abort() { this.stopped = true; }
+      };
     }
     // The phone's built-in voice.
     w.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };

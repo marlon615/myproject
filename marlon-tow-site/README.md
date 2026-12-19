@@ -30,7 +30,7 @@ Not live yet. Marlon said yes on Dec 15: deploy it with the steps below.
 
 ## How a sign-up works
 
-1. Pick a plan (Solo $39, Fleet $99, Enterprise $249 a month; every plan has every feature, unlimited drivers and tows).
+1. Pick a plan (Solo $34, Fleet $90, Enterprise $235 a month; every plan has every feature, unlimited drivers and tows).
 2. Company details and password: the Marlon Tow account and boss login are made at once, with a 14-day free trial.
 3. PayPal: $0 today; PayPal takes the first monthly payment on the day the trial ends, then every month until cancelled.
 4. Done screen with "Open Marlon Tow and log in". If PayPal is not connected yet, the trial still starts and the

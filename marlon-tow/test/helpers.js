@@ -60,7 +60,7 @@ export function makeR2() {
   return {
     store,
     async put(key, body, opts) { store.set(key, { body: new Uint8Array(body), type: opts?.httpMetadata?.contentType }); return {}; },
-    async get(key) { const o = store.get(key); return o ? { body: o.body, httpMetadata: { contentType: o.type } } : null; },
+    async get(key) { const o = store.get(key); return o ? { body: o.body, httpMetadata: { contentType: o.type }, arrayBuffer: async () => o.body.slice().buffer } : null; }, // like R2: body, metadata, arrayBuffer()
     async delete(key) { store.delete(key); },
   };
 }

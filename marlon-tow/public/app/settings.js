@@ -10,6 +10,8 @@ export function more() {
   const main = screen({ title: 'More' });
   const items = S.boss ? [
     ['#/money', '💵', 'Money', 'Receipts, by payment type, money owed'],
+    ['#/map', '🗺️', 'Trucks on the map', 'Where each truck is while on a job'],
+    ['#/settings/sharing', '🤝', 'Job sharing', 'Pass jobs to nearby companies, and get theirs'],
     ['#/settings/prices', '🏷️', 'Prices', 'Tow, distance, extras, storage'],
     ['#/settings/team', '👥', 'Team', 'Drivers and their sign-in links'],
     ['#/settings/trucks', '🚛', 'Trucks', ''],
@@ -312,6 +314,7 @@ async function plan() {
   const d = await api('GET', '/api/billing');
   const a = d.access;
   const usd = (c) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(c / 100);
+  const mine = d.plans.find((p) => p.id === d.plan_id);
   const stateText = {
     trial: `Free trial until ${fmtDate(Date.parse(a.until + 'T12:00:00Z'), 'UTC')}`,
     paid: `Paid until ${fmtDate(Date.parse(a.until + 'T12:00:00Z'), 'UTC')}`,
@@ -324,10 +327,66 @@ async function plan() {
     <p class="soft mb0">Every plan has unlimited drivers, unlimited tows and every feature.</p>
     <div class="card tight">${d.plans.map((p) => `<div class="row"><div class="grow"><div class="t">${esc(p.name)} ${p.id === d.plan_id ? '<span class="badge green">your plan</span>' : ''}</div><div class="s">${p.max_trucks ? `Up to ${p.max_trucks} truck${p.max_trucks === 1 ? '' : 's'}` : 'Any number of trucks'} · unlimited drivers, unlimited tows · every feature</div></div><div class="r"><b>${esc(usd(p.price_usd_cents))}</b></div></div>`).join('')}</div>
     <p class="soft">You have ${d.trucks} truck${d.trucks === 1 ? '' : 's'} on the road. To change plan, message Marlon Tow.</p>
-    ${d.paypal_link ? `<a class="btn primary block" href="${esc(d.paypal_link)}" target="_blank" rel="noopener">Pay with PayPal</a><p class="soft center mt">Put your company name in the PayPal note. Your plan is marked paid once the payment is checked.</p>`
+    ${d.subscription ? '<div class="card soft">Your monthly PayPal subscription from the Marlon Tow website pays this plan. Each month is added here by itself, so there is nothing to pay in the app.</div>'
+    : d.paypal && mine ? `<button class="btn primary block" id="pay">Pay with PayPal</button><p class="soft center mt">${esc(mine.name)} plan, ${esc(usd(mine.price_usd_cents))} a month. Pay with PayPal or a debit or credit card. The app opens as soon as PayPal takes the payment.</p>`
     : '<div class="card soft">Online payment is not switched on yet. Message Marlon Tow to pay.</div>'}
     ${d.support_whatsapp || d.support_email ? `<div class="btns">${d.support_whatsapp ? `<a class="btn" href="https://wa.me/${esc(String(d.support_whatsapp).replace(/\D/g, ''))}" target="_blank" rel="noopener">WhatsApp Marlon Tow</a>` : ''}${d.support_email ? `<a class="btn" href="mailto:${esc(d.support_email)}">Email Marlon Tow</a>` : ''}</div>` : ''}
     ${d.payments.length ? `<div class="section-title">Payments</div><div class="card tight">${d.payments.map((p) => `<div class="row"><div class="grow"><div class="t">${esc(usd(p.amount_cents))}</div><div class="s">${p.months} month${p.months === 1 ? '' : 's'} · ${esc(p.method || '')}</div></div><div class="r s">${esc(fmtDate(p.paid_at, S.tz))}</div></div>`).join('')}</div>` : ''}`;
+  const pay = main.querySelector('#pay');
+  if (pay) pay.onclick = () => payNow(mine, d.months || [1, 3, 6, 12], usd);
+}
+
+function payNow(plan, months, usd) {
+  const s = sheet(`<h2>Pay with PayPal</h2><p class="soft">${esc(plan.name)} plan, ${esc(usd(plan.price_usd_cents))} a month. Pick how many months to pay for.</p>
+    <div class="btns col">${months.map((n) => `<button class="btn block${n === 1 ? ' primary' : ''}" data-m="${n}">${n} month${n > 1 ? 's' : ''} · ${esc(usd(plan.price_usd_cents * n))}</button>`).join('')}</div>
+    <p class="err" id="perr"></p><button class="btn block" data-close>Not now</button>`);
+  const buttons = [...s.el.querySelectorAll('[data-m]')];
+  for (const b of buttons) {
+    b.onclick = async () => {
+      if (!navigator.onLine) { s.el.querySelector('#perr').textContent = 'Paying needs signal. Try again when you have signal.'; return; }
+      buttons.forEach((x) => { x.disabled = true; });
+      b.textContent = 'Opening PayPal…';
+      try {
+        const r = await api('POST', '/api/billing/paypal/order', { months: Number(b.dataset.m) });
+        location.href = r.url;
+      } catch (err) {
+        buttons.forEach((x) => { x.disabled = false; });
+        b.textContent = `${b.dataset.m} month${b.dataset.m === '1' ? '' : 's'} · ${usd(plan.price_usd_cents * Number(b.dataset.m))}`;
+        s.el.querySelector('#perr').textContent = err.message;
+      }
+    };
+  }
+}
+
+/** Back from PayPal's page: take the payment and open the app. Returns true when it handled a return. */
+export async function paypalReturn() {
+  const q = new URLSearchParams(location.search);
+  const state = q.get('paypal');
+  if (!state) return false;
+  history.replaceState(null, '', '/app' + (location.hash || ''));
+  if (state !== 'done' || !q.get('token')) { toast('Payment cancelled. Nothing was charged.'); return true; }
+  const token = q.get('token');
+  // Keep the payment to finish later if the signal drops right here.
+  try { localStorage.setItem('mt-paypal-order', token); } catch { /* private mode */ }
+  return finishPaypal(token);
+}
+
+/** Finish a PayPal payment the boss already made (also after the signal comes back). */
+export async function finishPaypal(token = null) {
+  try { token = token || localStorage.getItem('mt-paypal-order'); } catch { /* private mode */ }
+  if (!token) return false;
+  try {
+    const r = await api('POST', '/api/billing/paypal/capture', { order_id: token });
+    try { localStorage.removeItem('mt-paypal-order'); } catch { /* ignore */ }
+    await S.refreshMe?.();
+    if (S.me?.access?.usable) S.locked = null;
+    toast(`Paid, thank you. Your plan is paid until ${fmtDate(Date.parse(r.paid_until + 'T12:00:00Z'), 'UTC')}.`);
+  } catch (e) {
+    if (e.status === 0) { toast('Your PayPal payment is done. It shows here as soon as you have signal.', true); return true; }
+    if (e.status !== 409) { try { localStorage.removeItem('mt-paypal-order'); } catch { /* ignore */ } }
+    toast(e.message, true);
+  }
+  return true;
 }
 
 // ---------- my login ----------

@@ -3,6 +3,7 @@ import { api, esc, fmtWhen, fmtDate } from '../common.js';
 import { PAY_METHODS, localParts } from '../shared/core.js';
 import { S, screen } from './state.js';
 import { jobRow, typeIcon } from './jobs.js';
+import { offersCard, wireOffers } from './share.js';
 
 function accessBanner() {
   const a = S.me.access;
@@ -35,6 +36,8 @@ export async function dashboard() {
     d = await S.off.getKv('dashboard');
     if (!d) { main.innerHTML = '<div class="empty"><div class="ic">📶</div>No signal. The dashboard shows when you are online.</div>'; return; }
   }
+  const offers = await offersCard(d);
+  const onRoad = d.tows.on_the_road;
   const max = Math.max(1, ...d.last7.map((x) => x.total));
   const dayName = (date) => new Date(date + 'T12:00:00Z').toLocaleDateString(undefined, { weekday: 'narrow', timeZone: 'UTC' });
   main.innerHTML = `
@@ -49,6 +52,8 @@ export async function dashboard() {
       ${stat('Collected today', esc(S.fmt(d.collected.today.total)), `${d.collected.today.count} receipt${d.collected.today.count === 1 ? '' : 's'}`, 'money', '#/money')}
       ${stat('Money owed', esc(S.fmt(d.owed.total)), `${d.owed.count} job${d.owed.count === 1 ? '' : 's'}`, 'owed', '#/money')}
     </div>
+    ${offers}
+    <a class="card row" href="#/map" style="display:flex;gap:12px;align-items:center;text-decoration:none;color:inherit"><span style="font-size:26px">🗺️</span><div class="grow"><div class="t"><b>Trucks on the map</b></div><div class="s soft">${onRoad ? `${onRoad} job${onRoad === 1 ? '' : 's'} on the road now. See where each truck is.` : 'See where each truck is while it is on a job.'}</div></div><span class="chev">›</span></a>
     <div class="card">
       <div class="section-title" style="margin-top:0"><span>Collected, last 7 days</span><span>This month ${esc(S.fmt(d.collected.month.total))}</span></div>
       <div class="bars">${d.last7.map((x) => `<div class="b" title="${esc(x.date)}: ${esc(S.fmt(x.total))}"><i style="height:${Math.round((x.total / max) * 100)}%"></i><span>${esc(dayName(x.date))}</span></div>`).join('')}</div>
@@ -62,6 +67,7 @@ export async function dashboard() {
       </details>`).join('')}</div>` : '<div class="card soft">No drivers yet. <a href="#/settings/team">Add your drivers</a> and send each one a sign-in link.</div>'}
     ${d.owed.jobs.length ? `<div class="section-title"><span>Biggest amounts owed</span><a href="#/money">All</a></div>
     <div class="card tight">${d.owed.jobs.slice(0, 5).map((j) => `<a class="row" href="#/job/${esc(j.id)}"><div class="grow"><div class="t">${esc(j.vehicle)}</div><div class="s">${esc(j.job_no_text)}${j.insurance_company ? ' · ' + esc(j.insurance_company) : j.owner_name ? ' · ' + esc(j.owner_name) : ''}</div></div><div class="r money-a num">${esc(S.fmt(j.balance))}</div></a>`).join('')}</div>` : ''}`;
+  wireOffers(main, d, dashboard);
 }
 
 export async function yard() {

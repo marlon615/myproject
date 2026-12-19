@@ -1,0 +1,18 @@
+Put the Marlon Tow update live on Cloudflare: the five additions (job sharing, talking job slip, live truck tracking,
+proof pack PDF, new prices $34/$90/$235) and Pay with PayPal set up the FullChair way. Do every step yourself.
+Don't touch any other app or Worker. Don't change the code; it is finished and tested.
+
+Repo marlon615/myproject. The finished code is on branch claude/project-thread-s9nbvt (it is the live branch
+claude/new-session-ejxg6m plus one commit). Merge it into your branch:
+  git fetch origin claude/project-thread-s9nbvt && git merge --no-edit FETCH_HEAD
+
+1. cd marlon-tow && npm install && npm test (130 tests must pass) && npm run check
+2. npm run db:migrate:remote (applies 0004, 0005 and 0006 to marlon_tow_db; nothing is deleted)
+3. npm run deploy (Worker marlon-tow)
+4. cd ../marlon-tow-site && npm install && npm test (29 tests must pass) && npm run deploy (Worker marlon-tow-site)
+5. Open https://marlon-tow.marlon615.workers.dev/ , /app and /owner and the website's front page; check they load
+   and the website shows $34, $90 and $235.
+6. Push your branch.
+
+Reply in one short message: live or not, test counts, and that Marlon pastes his PayPal Client ID and Secret in the
+PayPal keys card at https://marlon-tow.marlon615.workers.dev/owner (same owner key as before).

@@ -35,6 +35,49 @@ async function load() {
   draw();
 }
 
+// ---------- PayPal (set up the FullChair way) ----------
+function paypalCard() {
+  const p = data.paypal || { connected: false };
+  if (p.connected) {
+    return `<div class="card" id="ppcard"><h3>PayPal keys</h3><p><span class="badge green">Connected</span> ${p.mode === 'sandbox' ? '<span class="badge amber">Sandbox (test money)</span>' : 'Live'} · Client ID ending ${esc(p.client_id_end)}</p>
+      <p class="soft">Bosses tap Pay with PayPal on their plan page. Once PayPal takes the money, their app opens by itself and the payment shows here.</p>
+      ${p.from === 'dashboard' ? '<button class="btn danger" id="ppoff">Disconnect PayPal</button>' : '<p class="soft">Set as Worker secrets.</p>'}</div>`;
+  }
+  return `<div class="card" id="ppcard"><h3>PayPal keys</h3><div class="banner amber">PayPal is not connected yet, so companies see "message Marlon Tow to pay".</div>
+    <p class="soft">In PayPal Developer, open your app (Live), copy the Client ID and the Secret, and paste them here. Marlon Tow checks them with PayPal before saving. The Secret is kept locked.</p>
+    <form id="ppf"><label class="f"><span>Client ID</span><input name="client_id" autocomplete="off" spellcheck="false"></label>
+      <label class="f"><span>Secret</span><input name="secret" type="password" autocomplete="off" spellcheck="false"></label>
+      <label class="f"><span>Which keys</span><select name="mode"><option value="live">Live (real money)</option><option value="sandbox">Sandbox (test money)</option></select></label>
+      <p class="err" id="pperr"></p><button class="btn primary block">Save PayPal keys</button></form></div>`;
+}
+
+function wirePaypal() {
+  const f = main().querySelector('#ppf');
+  if (f) {
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = f.querySelector('button');
+      btn.disabled = true; btn.textContent = 'Checking with PayPal…';
+      try {
+        const r = await api('POST', '/api/owner/paypal', { client_id: f.elements.client_id.value.trim(), secret: f.elements.secret.value.trim(), mode: f.elements.mode.value });
+        data.paypal = r.paypal;
+        toast('PayPal connected');
+        draw();
+      } catch (err) {
+        btn.disabled = false; btn.textContent = 'Save PayPal keys';
+        f.querySelector('#pperr').textContent = err.message;
+      }
+    };
+  }
+  const off = main().querySelector('#ppoff');
+  if (off) {
+    off.onclick = async () => {
+      if (!(await confirmSheet('Disconnect PayPal?', 'Bosses will be told to message Marlon Tow to pay until you paste the keys again.', { yes: 'Disconnect', danger: true }))) return;
+      try { data.paypal = (await api('DELETE', '/api/owner/paypal')).paypal; draw(); } catch (err) { toast(err.message, true); }
+    };
+  }
+}
+
 function draw() {
   const t = data.totals;
   const list = data.companies.filter((c) => filter === 'all' || (filter === 'overdue' ? ['grace', 'locked'].includes(c.access) : c.access === filter));
@@ -43,7 +86,7 @@ function draw() {
       ${stat('Companies', t.companies)}${stat('Paying', t.paying, '', 'money')}${stat('On trial', t.trial)}
       ${stat('Overdue', t.overdue, '', t.overdue ? 'owed' : '')}${stat('Monthly plans', esc(usd(t.monthly_cents)), 'from paying companies', 'money')}${stat('Collected this month', esc(usd(t.collected_month_cents)), `all time ${usd(t.collected_all_cents)}`, 'money')}
     </div>
-    ${!data.paypal_link ? '<div class="banner amber">Your PayPal link is not set yet, so companies see "message Marlon Tow to pay". Add PAYPAL_LINK when you deploy.</div>' : ''}
+    ${paypalCard()}
     <div class="chips">${[['all', 'All'], ['paid', 'Paying'], ['trial', 'Trial'], ['overdue', 'Overdue'], ['off', 'Off']].map(([k, l]) => `<button class="chip ${k === filter ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
     <div class="card tight" style="overflow-x:auto"><table class="tbl"><thead><tr><th>Company</th><th>Country</th><th>Plan</th><th>Status</th><th>Trucks</th><th>Jobs 30d</th><th>Paid to you</th><th>Last used</th></tr></thead><tbody>
       ${list.map((c) => `<tr class="click" data-c="${esc(c.id)}"><td><b>${esc(c.name)}</b><br><small>${esc(c.email || '')}</small></td><td>${esc(c.country_name)}<br><small>${esc(c.currency)}</small></td>
@@ -54,6 +97,7 @@ function draw() {
     <div class="section-title">Plans</div>
     <div class="card tight">${data.plans.map((p) => `<button class="row" data-p="${esc(p.id)}"><div class="grow"><div class="t">${esc(p.name)}</div><div class="s">${p.max_trucks ? `Up to ${p.max_trucks} trucks` : 'Any number of trucks'}</div></div><b>${esc(usd(p.price_usd_cents))}/mo</b><span class="chev">›</span></button>`).join('')}</div>
     <p class="foot">Marlon Tow · M. D. Williams Enterprise · times in Jamaica time</p>`;
+  wirePaypal();
   for (const b of main().querySelectorAll('[data-f]')) b.onclick = () => { filter = b.dataset.f; draw(); };
   for (const r of main().querySelectorAll('[data-c]')) r.onclick = () => companySheet(r.dataset.c);
   for (const r of main().querySelectorAll('[data-p]')) r.onclick = () => planSheet(data.plans.find((p) => p.id === r.dataset.p));

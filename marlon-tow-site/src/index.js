@@ -4,7 +4,7 @@ import {
   HttpError, bad, json, nowMs, randomId, randomToken, sha256Hex, timingSafeEqual, readJson, str, emailParam, clientIp,
   rateLimit, dateIn, addDays, PLANS, planById, getSetting, setSetting, siteUrl,
 } from './util.js';
-import { paypalSettings, connect, createSubscription, getSubscription, getSale, subStatus, ppMessage } from './paypal.js';
+import { paypalSettings, connect, createSubscription, getSubscription, getSale, subStatus, ppMessage, isOurPlan } from './paypal.js';
 import { createAppAccount, appCountries, setAppPlan, markAppPaid, appOverview } from './app.js';
 
 const PAGES = {
@@ -189,7 +189,7 @@ async function payConfirm(request, env) {
   if (!s) throw new HttpError(409, 'Online payment is not switched on', 'paypal_off');
   const r = await getSubscription(env, s, subId);
   if (!r.ok) throw new HttpError(502, 'PayPal could not be checked just now: ' + ppMessage(r), 'paypal_check');
-  if (r.data.custom_id !== row.id || r.data.plan_id !== s.plans[row.plan]) throw new HttpError(400, 'That PayPal subscription is not for this sign-up', 'paypal_mismatch');
+  if (r.data.custom_id !== row.id || !isOurPlan(s, row.plan, r.data.plan_id)) throw new HttpError(400, 'That PayPal subscription is not for this sign-up', 'paypal_mismatch');
   const status = subStatus(r.data.status);
   await env.DB.prepare('UPDATE signups SET paypal_sub_id = ?, sub_status = ?, next_billing_at = ?, updated_at = ? WHERE id = ?')
     .bind(subId, status, r.data.billing_info?.next_billing_time || null, nowMs(env), row.id).run();

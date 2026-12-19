@@ -35,8 +35,7 @@ APP_URL = "https://marlon-tow.marlon615.workers.dev"
 TRIAL_DAYS = "14"
 GRACE_DAYS = "3"
 OWNER_TIMEZONE = "America/Jamaica"
-# Your PayPal payment link (paypal.me or a PayPal button link). Empty = companies are told to message you.
-PAYPAL_LINK = ""
+# PayPal: paste the Client ID and Secret on the owner dashboard (/owner) once it is live. No link needed.
 # Optional: your WhatsApp number with country code (digits only) and support email, shown on the plan page.
 SUPPORT_WHATSAPP = ""
 SUPPORT_EMAIL = ""

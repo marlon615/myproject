@@ -13,6 +13,9 @@ import * as P from './api/pound.js';
 import * as V from './api/verify.js';
 import * as O from './api/owner.js';
 import * as Vision from './api/vision.js';
+import * as Share from './api/share.js';
+import * as Track from './api/track.js';
+import * as PP from './api/paypal.js';
 
 const api = new Router();
 /** The route table, exported so tests can check that every call the pages make has a route. */
@@ -37,6 +40,8 @@ const u = (method, path, handler, { allowLocked = false, boss = false } = {}) =>
 u('get', '/api/me', A.me, { allowLocked: true });
 u('post', '/api/me/password', A.changePassword, { allowLocked: true });
 u('get', '/api/billing', S.billing, { allowLocked: true, boss: true });
+u('post', '/api/billing/paypal/order', PP.order, { allowLocked: true, boss: true });
+u('post', '/api/billing/paypal/capture', PP.capture, { allowLocked: true, boss: true });
 u('get', '/api/company', S.getCompany);
 u('patch', '/api/company', S.updateCompany, { boss: true });
 u('put', '/api/company/prices', S.updatePrices, { boss: true });
@@ -61,9 +66,16 @@ u('delete', '/api/jobs/:id', J.remove, { boss: true });
 u('post', '/api/vision/car', Vision.readCar);
 u('post', '/api/payments/:id/void', J.voidPay, { boss: true });
 u('get', '/api/payments/:id/pdf', J.paymentPdf);
+u('get', '/api/jobs/:id/proof.pdf', J.proofPack);
+u('post', '/api/location', Track.send);
+u('get', '/api/tracking', Track.map, { boss: true });
 u('get', '/api/dashboard', J.dashboard, { boss: true });
 u('get', '/api/yard', J.yard);
 u('get', '/api/money', J.money, { boss: true });
+u('get', '/api/share/near', Share.near, { boss: true });
+u('get', '/api/share/offers', Share.offers, { boss: true });
+u('get', '/api/share/tally', Share.tally, { boss: true });
+u('patch', '/api/share/settings', Share.settings, { boss: true });
 
 // Pound link
 api.post('/api/pound/open', P.open);
@@ -88,12 +100,15 @@ ow('post', '/api/owner/companies/:id/trial', O.extendTrial);
 ow('post', '/api/owner/companies/:id/reset-password', O.resetPassword);
 ow('delete', '/api/owner/payments/:id', O.undoPaid);
 ow('patch', '/api/owner/plans/:id', O.updatePlan);
+ow('get', '/api/owner/paypal', PP.ownerGet);
+ow('post', '/api/owner/paypal', PP.ownerConnect);
+ow('delete', '/api/owner/paypal', PP.ownerDisconnect);
 
 const CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  "img-src 'self' data: blob: https://tile.openstreetmap.org", // the free OpenStreetMap map tiles for live tracking
   "connect-src 'self'",
   "worker-src 'self'",
   "frame-ancestors 'none'",

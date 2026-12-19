@@ -1,11 +1,12 @@
 // Keeps the app on the phone so it opens fast on weak signal and with no signal at all. Never keeps /api answers.
 // Deployed, the app page loads one bundled file (/b/app.<hash>.js); the hash changes with every update, so that file
 // is kept for good. SHELL lists the separate script files, kept only when the page loads them (not bundled).
-const VERSION = 'mt-v4';
-const BASE = ['/app', '/ui.css', '/icons/icon-192.png', '/manifest.webmanifest?app=app'];
+const VERSION = 'mt-v5';
+const BASE = ['/app', '/ui.css', '/icons/icon-192.png', '/manifest.webmanifest?app=app', '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css'];
 const SHELL = [
   '/app.js', '/common.js', '/offline.js',
   '/app/state.js', '/app/jobs.js', '/app/boss.js', '/app/settings.js', '/app/setup.js',
+  '/app/share.js', '/app/proof.js', '/app/track.js', '/app/voice.js', '/shared/speech.js',
   '/shared/core.js', '/shared/countries.js', '/vendor/qrcode.js',
 ];
 const NAV_WAIT_MS = 3500; // weak signal: after this, open the phone's copy of the page instead of waiting

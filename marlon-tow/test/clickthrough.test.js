@@ -8,7 +8,7 @@ import { Phone } from './ui/phone.js';
 import { makeEnv, root } from './helpers.js';
 
 process.env.TZ = 'America/New_York';
-const env = makeEnv({ __now: undefined, PAYPAL_LINK: 'https://www.paypal.com/ncp/payment/TESTLINK', SUPPORT_WHATSAPP: '18765550100' });
+const env = makeEnv({ __now: undefined, PAYPAL_CLIENT_ID: 'CLIENTID'.padEnd(30, 'x'), PAYPAL_SECRET: 'S'.repeat(40), SUPPORT_WHATSAPP: '18765550100' });
 const phones = [];
 const phone = (name) => { const p = new Phone(env, name); phones.push(p); return p; };
 const log = [];
@@ -166,9 +166,9 @@ test('Boss: first-time setup guide talks them through prices, drivers and trucks
 test('Plan page: Solo, Fleet and Enterprise in US dollars, with unlimited drivers and unlimited tows', async () => {
   await boss.go('#/settings/plan');
   const t = boss.text();
-  assert.match(t, /Solo .*Up to 1 truck · unlimited drivers, unlimited tows.*\$39\.00/);
-  assert.match(t, /Fleet .*Up to 10 trucks · unlimited drivers, unlimited tows.*\$99\.00/);
-  assert.match(t, /Enterprise .*Any number of trucks · unlimited drivers, unlimited tows.*\$249\.00/);
+  assert.match(t, /Solo .*Up to 1 truck · unlimited drivers, unlimited tows.*\$34\.00/);
+  assert.match(t, /Fleet .*Up to 10 trucks · unlimited drivers, unlimited tows.*\$90\.00/);
+  assert.match(t, /Enterprise .*Any number of trucks · unlimited drivers, unlimited tows.*\$235\.00/);
   assert.match(t, /Every plan has unlimited drivers, unlimited tows/);
   noErrors(boss);
 });
@@ -235,7 +235,7 @@ test('Boss: company settings (hours, tax), yard and pound list, pound link, add 
   await boss.go('#/settings/plan');
   shot(boss, 'plan and payment');
   assert.match(boss.text(), /trial/i);
-  assert.ok(boss.$$('a').some((a) => a.href.startsWith('https://www.paypal.com/')), 'PayPal button shown');
+  assert.ok(boss.$('#pay'), 'Pay with PayPal button shown');
   noErrors(boss);
 });
 

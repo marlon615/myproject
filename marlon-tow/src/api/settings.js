@@ -2,6 +2,7 @@
 import { HttpError, bad, json, notFound, nowMs, randomId, randomToken, readJson, str, int, bool, sha256Hex, emailParam } from '../lib/util.js';
 import { cleanPrices, validTimeZone } from '../../public/shared/core.js';
 import { countryInfo, CURRENCIES } from '../../public/shared/countries.js';
+import { paypalStatus, MONTH_CHOICES } from '../lib/paypal.js';
 
 const JOIN_TTL = 7 * 86400000;
 
@@ -9,9 +10,14 @@ export async function billing({ env, company, access }) {
   const plans = (await env.DB.prepare('SELECT * FROM plans ORDER BY sort').all()).results;
   const trucks = await env.DB.prepare('SELECT COUNT(*) AS n FROM trucks WHERE company_id = ? AND active = 1').bind(company.id).first();
   const payments = (await env.DB.prepare('SELECT amount_cents, months, method, paid_at FROM subscription_payments WHERE company_id = ? ORDER BY paid_at DESC LIMIT 12').bind(company.id).all()).results;
+  // A company that pays monthly by PayPal subscription from the Marlon Tow website gets each month added by itself
+  // (its payments are noted "PayPal <sale id>"). Hide the in-app Pay button then, so nobody pays twice.
+  const subPaid = await env.DB.prepare("SELECT MAX(paid_at) AS at FROM subscription_payments WHERE company_id = ? AND method = 'paypal' AND note LIKE 'PayPal %' AND note NOT LIKE 'PayPal app %'").bind(company.id).first();
+  const subscription = Boolean(subPaid?.at && nowMs(env) - subPaid.at < 32 * 86400000);
   return json({
-    plan_id: company.plan_id, plans, access, trucks: trucks.n, payments,
-    paypal_link: env.PAYPAL_LINK || null,
+    plan_id: company.plan_id, plans, access, trucks: trucks.n, payments, subscription,
+    paypal: (await paypalStatus(env)).connected,
+    months: MONTH_CHOICES,
     support_whatsapp: env.SUPPORT_WHATSAPP || null,
     support_email: env.SUPPORT_EMAIL || null,
   });

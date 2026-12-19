@@ -53,7 +53,7 @@ test('home page has every section Marlon asked for, and nothing he ruled out', a
   const env = makeEnv();
   const html = (await call(env, 'GET', '/')).data;
   for (const s of ['Run your whole tow company', 'any computer, laptop, tablet or phone', 'Voice setup guide', 'Car photo fills it in', 'id="demo"', 'id="demo-play"', 'No paper books', 'No lost slips', 'No chasing payments', 'Start free trial',
-    'New tow', 'Dropped off', 'Release and pay', 'Unlimited drivers', 'Unlimited tows', '$39', '$99', '$249', '14 days',
+    'New tow', 'Dropped off', 'Release and pay', 'Unlimited drivers', 'Unlimited tows', '$34', '$90', '$235', '14 days',
     'marlonappsales@gmail.com', 'The Marlon Team', 'M. D. Williams Enterprise', 'QR', 'offline', 'Signature on screen', 'id="video-frame"']) {
     assert.ok(html.includes(s), 'missing: ' + s);
   }
@@ -69,7 +69,7 @@ test('home page has every section Marlon asked for, and nothing he ruled out', a
 test('config: plans in US dollars, 14-day trial, PayPal off until connected, no video yet', async () => {
   const env = makeEnv();
   const r = await call(env, 'GET', '/api/config');
-  assert.deepEqual(r.data.plans.map((p) => [p.id, p.price_cents]), [['solo', 3900], ['fleet', 9900], ['enterprise', 24900]]);
+  assert.deepEqual(r.data.plans.map((p) => [p.id, p.price_cents]), [['solo', 3400], ['fleet', 9000], ['enterprise', 23500]]);
   assert.equal(r.data.trial_days, 14);
   assert.equal(r.data.paypal, false);
   assert.equal(r.data.video, null);
@@ -154,7 +154,7 @@ test('owner connects PayPal: product, three monthly USD plans with the right pri
   const env = makeEnv();
   await connectPaypal(env);
   const prices = [...pp.plans.values()].map((p) => [p.name, p.billing_cycles[0].pricing_scheme.fixed_price.value, p.billing_cycles[0].pricing_scheme.fixed_price.currency_code, p.billing_cycles[0].frequency.interval_unit]);
-  assert.deepEqual(prices, [['Marlon Tow Solo', '39.00', 'USD', 'MONTH'], ['Marlon Tow Fleet', '99.00', 'USD', 'MONTH'], ['Marlon Tow Enterprise', '249.00', 'USD', 'MONTH']]);
+  assert.deepEqual(prices, [['Marlon Tow Solo', '34.00', 'USD', 'MONTH'], ['Marlon Tow Fleet', '90.00', 'USD', 'MONTH'], ['Marlon Tow Enterprise', '235.00', 'USD', 'MONTH']]);
   assert.equal(pp.webhooks[0].url, 'https://site.test/api/paypal/webhook');
   assert.equal((await call(env, 'GET', '/api/config')).data.paypal, true);
   // connecting again with the same keys makes no new plans
@@ -203,21 +203,21 @@ test('full paid path: sign up, PayPal monthly from trial end, back from PayPal, 
   assert.equal(ov.signups[0].plan_name, 'Enterprise');
 
   // First monthly payment comes in by webhook; the site checks it with PayPal before counting it.
-  pp.sales.set('SALE0001ABC', { id: 'SALE0001ABC', state: 'completed', billing_agreement_id: subId, amount: { total: '249.00', currency: 'USD' } });
+  pp.sales.set('SALE0001ABC', { id: 'SALE0001ABC', state: 'completed', billing_agreement_id: subId, amount: { total: '235.00', currency: 'USD' } });
   const wh = await call(env, 'POST', '/api/paypal/webhook', { body: { event_type: 'PAYMENT.SALE.COMPLETED', resource: { id: 'SALE0001ABC' } }, client: client(), headers: { origin: 'https://paypal.com' } });
   assert.equal(wh.status, 200);
   const paid = env.APP.companies.get('co1').paid;
   assert.equal(paid.length, 1);
-  assert.deepEqual({ months: paid[0].months, cents: paid[0].amount_cents, method: paid[0].method }, { months: 1, cents: 24900, method: 'paypal' });
+  assert.deepEqual({ months: paid[0].months, cents: paid[0].amount_cents, method: paid[0].method }, { months: 1, cents: 23500, method: 'paypal' });
   // the same event again is not counted twice
   await call(env, 'POST', '/api/paypal/webhook', { body: { event_type: 'PAYMENT.SALE.COMPLETED', resource: { id: 'SALE0001ABC' } }, client: client() });
   assert.equal(env.APP.companies.get('co1').paid.length, 1);
 
   ov = (await call(env, 'GET', '/api/owner/overview', { client: o })).data;
   assert.equal(ov.totals.paying, 1);
-  assert.equal(ov.totals.monthly_cents, 24900);
-  assert.equal(ov.totals.collected_all_cents, 24900);
-  assert.equal(ov.totals.collected_month_cents, 24900);
+  assert.equal(ov.totals.monthly_cents, 23500);
+  assert.equal(ov.totals.collected_all_cents, 23500);
+  assert.equal(ov.totals.collected_month_cents, 23500);
   assert.equal(ov.unmarked_payments, 0);
   assert.equal(ov.signups[0].app.access, 'paid');
 
@@ -268,7 +268,7 @@ test('pay later: find a sign-up by email; unknown email says so', async () => {
   const r = await call(env, 'POST', '/api/pay/find', { body: { email: 'LATER@x.test' }, client: client() });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.signup.plan_name, 'Solo');
-  assert.equal(r.data.signup.price_cents, 3900);
+  assert.equal(r.data.signup.price_cents, 3400);
   const nf = await call(env, 'POST', '/api/pay/find', { body: { email: 'who@x.test' }, client: client() });
   assert.equal(nf.status, 404);
 });
@@ -349,4 +349,32 @@ test('standing in plain words', () => {
   assert.equal(standing({ sub_status: 'active', trial_ends: '2026-12-01', last_paid_at: 1 }, today), 'paying');
   assert.equal(standing({ sub_status: 'none', trial_ends: '2026-12-01' }, today), 'not_paying');
   assert.equal(standing({ sub_status: 'cancelled', trial_ends: '2026-12-20' }, today), 'stopped');
+});
+
+test('new prices (Dec 15) with PayPal already connected at the old prices: a new plan is made at the new price, old sign-ups still recognised', async (t) => {
+  const pp = withPaypal(t);
+  const env = makeEnv();
+  await connectPaypal(env);
+  // Pretend PayPal was connected before the price change: the stored plans are at $39, $99 and $249.
+  const raw = env.DB.raw.prepare("SELECT value FROM settings WHERE key = 'paypal'").get().value;
+  const s = JSON.parse(raw);
+  const oldSolo = s.plans.solo;
+  s.prices = { solo: '39.00', fleet: '99.00', enterprise: '249.00' };
+  env.DB.raw.prepare("UPDATE settings SET value = ? WHERE key = 'paypal'").run(JSON.stringify(s));
+  const before = pp.plans.size;
+  const sign = await call(env, 'POST', '/api/signup', { body: form({ plan: 'solo', email: 'solo@price.test' }), client: client() });
+  const start = await call(env, 'POST', '/api/pay/start', { body: { signup_id: sign.data.signup_id }, client: client() });
+  assert.equal(start.status, 200, JSON.stringify(start.data));
+  assert.equal(pp.plans.size, before + 3, 'one new PayPal plan per plan, made once');
+  const subCall = pp.calls.filter((c) => c.path === '/v1/billing/subscriptions' && c.method === 'POST').pop();
+  const used = pp.plans.get(subCall.body.plan_id);
+  assert.equal(used.billing_cycles[0].pricing_scheme.fixed_price.value, '34.00');
+  assert.notEqual(subCall.body.plan_id, oldSolo);
+  // A second sign-up makes no more plans.
+  const sign2 = await call(env, 'POST', '/api/signup', { body: form({ plan: 'fleet', email: 'fleet@price.test' }), client: client() });
+  await call(env, 'POST', '/api/pay/start', { body: { signup_id: sign2.data.signup_id }, client: client() });
+  assert.equal(pp.plans.size, before + 3);
+  // Someone who started on PayPal at the old Solo price is still recognised as this sign-up when they come back.
+  const saved = JSON.parse(env.DB.raw.prepare("SELECT value FROM settings WHERE key = 'paypal'").get().value);
+  assert.equal(saved.old_plans[oldSolo], 'solo');
 });

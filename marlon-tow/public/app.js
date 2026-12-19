@@ -6,6 +6,9 @@ import * as Jobs from './app/jobs.js';
 import * as Boss from './app/boss.js';
 import * as Cfg from './app/settings.js';
 import * as Setup from './app/setup.js';
+import * as Share from './app/share.js';
+import * as Track from './app/track.js';
+import { makeWaitingProofs } from './app/proof.js';
 
 S.fmt = (minor) => formatMoney(minor, S.cur);
 
@@ -48,10 +51,16 @@ S.paintSync = () => {
   el.onclick = () => syncSheet();
 };
 
+const FAILED_LABEL = {
+  photo: 'A photo', 'job.create': 'A new job', 'job.update': 'A job change', 'job.dropoff': 'A drop-off', 'payment.create': 'A payment',
+  'share.offer': 'Passing a job on', 'share.withdraw': 'Taking an offer back', 'share.accept': 'Taking a job', 'share.decline': 'Saying no to a job',
+  'share.settings': 'A job sharing setting',
+};
+
 async function syncSheet() {
   const { sheet } = await import('./common.js');
   const s = await S.off.status();
-  const failed = s.failed.map((f) => `<div class="row"><div class="grow"><div class="t">${esc(f.kind === 'photo' ? 'A photo' : f.kind.replace('job.', 'Job ').replace('payment.create', 'Payment'))} was not saved</div><div class="s">${esc(f.error || '')}</div></div><button class="btn small" data-dismiss="${esc(f.op_id)}">OK</button></div>`).join('');
+  const failed = s.failed.map((f) => `<div class="row"><div class="grow"><div class="t">${esc(FAILED_LABEL[f.kind] || 'A change')} was not saved</div><div class="s">${esc(f.error || '')}</div></div><button class="btn small" data-dismiss="${esc(f.op_id)}">OK</button></div>`).join('');
   const sh = sheet(`<h2>${s.online ? 'Online' : 'No signal'}</h2>
     <p class="soft">${s.pending ? `${s.pending} change${s.pending === 1 ? '' : 's'} saved on this phone ${s.online ? 'and being sent now' : 'and will be sent by itself when you have signal'}.` : 'Everything on this phone is saved to the office.'}</p>
     ${failed ? `<div class="section-title">Not saved</div><div class="card tight">${failed}</div>` : ''}
@@ -72,6 +81,8 @@ const ROUTES = [
   [/^#\/yard$/, () => Boss.yard()],
   [/^#\/money$/, () => Boss.money()],
   [/^#\/more$/, () => Cfg.more()],
+  [/^#\/map$/, () => (S.boss ? Track.mapPage() : go('#/'))],
+  [/^#\/settings\/sharing$/, () => (S.boss ? Share.settingsPage() : go('#/more'))],
   [/^#\/settings\/(company|prices|team|trucks|places|plan|account)$/, (m) => Cfg.page(m[1])],
   [/^#\/setup$/, () => Setup.welcome()],
   [/^#\/setup\/(prices|team|trucks)$/, (m) => Cfg.page(m[1], { guide: true })],
@@ -263,9 +274,17 @@ async function start() {
     begin();
   }
   window.addEventListener('hashchange', () => { sessionStorage.setItem('mt-in-app', '1'); reroute(); });
-  window.addEventListener('online', () => { S.refreshMe(); });
+  window.addEventListener('online', () => { S.refreshMe(); Cfg.finishPaypal().then((h) => { if (h) reroute(); }).catch(() => {}); });
+  // Back from PayPal's page: take the payment first, so the app opens straight away.
+  await Cfg.paypalReturn().catch(() => {});
   try { await reroute(); } catch (e) { showError(e); }
   S.off.flush();
+  // Live truck tracking (only while a job is on the road), offers from nearby companies, and proof packs asked for with no signal.
+  Track.startTracking();
+  Share.startOfferWatch();
+  S.off.subscribe((st) => { if (st.online && !st.pending) makeWaitingProofs().catch(() => {}); });
+  window.addEventListener('online', () => { setTimeout(() => makeWaitingProofs().catch(() => {}), 3000); });
+  makeWaitingProofs().catch(() => {});
   storageIsPersistent().then((ok) => {
     if (!ok) toast('Private browsing: changes stay on this page until you close it. Open Marlon Tow in a normal tab to keep them.', true);
   }).catch(() => {});

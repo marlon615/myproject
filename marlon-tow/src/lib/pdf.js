@@ -35,14 +35,14 @@ export function pdfMoney(minor, currency) {
   return `${currency} ${d}`;
 }
 
-function textWidth(text, size, bold) {
+export function textWidth(text, size, bold) {
   const widths = bold ? W_BOLD : W_REG;
   let w = 0;
   for (const c of winAnsi(text)) w += c >= 32 && c <= 126 ? widths[c - 32] : 556;
   return (w * size) / 1000;
 }
 
-function hex(text) {
+export function hex(text) {
   return '<' + winAnsi(text).map((c) => c.toString(16).padStart(2, '0')).join('') + '>';
 }
 
@@ -54,7 +54,7 @@ function fit(text, size, bold, maxW) {
   return t + '...';
 }
 
-class Page {
+export class Page {
   constructor() { this.ops = []; }
   text(x, y, text, { size = 10, bold = false, color = [0.1, 0.1, 0.12], align = 'left', maxW = null } = {}) {
     let t = maxW ? fit(text, size, bold, maxW) : String(text ?? '');
@@ -191,12 +191,12 @@ export async function signatureImage(dataUrl) {
   return { w, h, data: await streamAll(grey, new CompressionStream('deflate')) };
 }
 
-function when(ms, tz) {
+export function when(ms, tz) {
   if (!ms) return '';
   return new Intl.DateTimeFormat('en-US', { timeZone: tz, dateStyle: 'medium', timeStyle: 'short' }).format(new Date(ms)).replace(/[  ]/g, ' ');
 }
 
-const LETTER = new Set(['US', 'CA', 'MX', 'PH', 'CL', 'CO', 'VE', 'PR', 'GT', 'CR', 'DO', 'SV', 'PA']);
+export const LETTER = new Set(['US', 'CA', 'MX', 'PH', 'CL', 'CO', 'VE', 'PR', 'GT', 'CR', 'DO', 'SV', 'PA']);
 
 /**
  * The receipt PDF. bill is the bill as it stood when this payment was made.

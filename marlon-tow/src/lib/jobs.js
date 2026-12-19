@@ -4,6 +4,11 @@ import {
 } from '../../public/shared/core.js';
 import { HttpError, bad, notFound, nowMs, randomToken, str, int, num, timeParam, idParam } from './util.js';
 
+/** Withdraw an offer still open on a job (see share.js; kept here so jobs.js has no import loop). */
+export function closeOpenSharesStmt(env, jobId) {
+  return env.DB.prepare("UPDATE job_shares SET status = 'withdrawn' WHERE from_job_id = ? AND status = 'open'").bind(jobId);
+}
+
 export const TEXT_FIELDS = {
   plate: 20, vehicle_desc: 120, make: 40, model: 40, colour: 30, vin: 30,
   pickup_location: 200, dropoff_location: 200,
@@ -33,7 +38,7 @@ export async function getJob(env, companyId, id) {
 
 /** Is everything settled on this job, so it can leave the "money owed" list? */
 export function isClosed(job, company, now) {
-  if (job.status === 'cancelled') return 1;
+  if (job.status === 'cancelled' || job.status === 'passed') return 1;
   if (job.status !== 'released' && job.status !== 'delivered') return 0;
   return computeBill(job, company, now).balance <= 0 ? 1 : 0;
 }
@@ -109,7 +114,7 @@ function hasVehicle(f) {
 }
 
 /** Make a new job. Only the job type, the pickup location and a plate or vehicle description are needed. */
-export async function createJob(env, company, user, input) {
+export async function createJob(env, company, user, input, { sharedFrom = null } = {}) {
   const now = nowMs(env);
   const id = idParam(input.id, 'Job id');
   const existing = await env.DB.prepare('SELECT * FROM jobs WHERE id = ?').bind(id).first();
@@ -151,12 +156,13 @@ export async function createJob(env, company, user, input) {
     notes: t.notes ?? null, signature: cleanSignature(input.signature) ?? null, signed_by: t.signed_by ?? null,
     distance_x100: dist == null ? null : Math.round(dist), distance_source: dist == null ? null : (['gps', 'manual', 'estimate'].includes(input.distance_source) ? input.distance_source : 'manual'),
     extras_json: JSON.stringify(extras), prices_json: JSON.stringify(prices),
+    shared_from: sharedFrom,
     created_by: user.id, created_at: now, updated_at: now,
   };
   const cols = Object.keys(row);
   await env.DB.batch([
     env.DB.prepare(`INSERT INTO jobs (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...cols.map((c) => row[c])),
-    eventStmt(env, id, user.name, `${JOB_TYPES[type]} job made, vehicle picked up at ${t.pickup_location}`, pickedUp),
+    eventStmt(env, id, user.name, sharedFrom ? `${JOB_TYPES[type]} job passed on by ${sharedFrom}, pickup at ${t.pickup_location}` : `${JOB_TYPES[type]} job made, vehicle picked up at ${t.pickup_location}`, pickedUp),
   ]);
   return await env.DB.prepare('SELECT * FROM jobs WHERE id = ?').bind(id).first();
 }
@@ -166,6 +172,7 @@ export async function updateJob(env, company, user, id, input) {
   const job = await getJob(env, company.id, id);
   if (user.role === 'driver' && job.driver_id !== user.id && job.created_by !== user.id) throw new HttpError(403, 'This job belongs to another driver', 'forbidden');
   if (job.status === 'cancelled') throw bad('This job was cancelled');
+  if (job.status === 'passed') throw bad(`This job was passed to ${job.passed_to || 'another company'}`);
   const now = nowMs(env);
   const set = cleanText(input);
   if ('pickup_location' in set && !set.pickup_location) throw bad('Pickup location is required');
@@ -208,7 +215,7 @@ export async function updateJob(env, company, user, id, input) {
 /** The vehicle reached its drop-off: our yard, a pound, or somewhere else (body shop, owner's home). */
 export async function dropOff(env, company, user, id, input) {
   const job = await getJob(env, company.id, id);
-  if (!['towing', 'held', 'delivered'].includes(job.status)) throw bad(job.status === 'released' ? 'This vehicle was already released' : 'This job was cancelled');
+  if (!['towing', 'held', 'delivered'].includes(job.status)) throw bad(job.status === 'released' ? 'This vehicle was already released' : job.status === 'passed' ? `This job was passed to ${job.passed_to || 'another company'}` : 'This job was cancelled');
   const now = nowMs(env);
   const at = timeParam(input.dropped_at, now, 'Drop-off time') ?? now;
   if (at < job.picked_up_at) throw bad('Drop-off time is before the pickup time');
@@ -242,6 +249,7 @@ export async function dropOff(env, company, user, id, input) {
   }
   const keys = Object.keys(set);
   await env.DB.batch([
+    closeOpenSharesStmt(env, id),
     env.DB.prepare(`UPDATE jobs SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).bind(...keys.map((k) => set[k]), id),
     eventStmt(env, id, user.name, place ? `Dropped off at ${place.name}${place.kind === 'pound' ? ' (pound)' : ' (our yard)'}` : `Dropped off at ${location}${freePound ? ' (pound)' : ''}`, at),
   ]);
@@ -252,6 +260,7 @@ export async function dropOff(env, company, user, id, input) {
 export async function takePayment(env, company, user, job, input, { release = null } = {}) {
   const now = nowMs(env);
   if (job.status === 'cancelled') throw bad('This job was cancelled');
+  if (job.status === 'passed') throw bad(`This job was passed to ${job.passed_to || 'another company'}, so they take the payment`);
   const method = input.method;
   if (method && !PAY_METHODS[method]) throw bad('Payment method is not valid');
   const signature = cleanSignature(input.signature) ?? null;
@@ -282,6 +291,7 @@ export async function takePayment(env, company, user, job, input, { release = nu
       .bind(id, company.id, job.id, seq.receipt_seq, token, amount, method, payer, payerPhone, JSON.stringify(after), user.id, paidAt, paidDate, now, signature, signature ? (signedBy ?? payer) : null),
     env.DB.prepare('UPDATE jobs SET paid_minor = paid_minor + ?, updated_at = ? WHERE id = ?').bind(amount, now, job.id),
     eventStmt(env, job.id, user.name, `Paid ${formatMoney(amount, company.currency)} (${PAY_METHODS[method]}), receipt ${receiptNo(seq.receipt_seq)}`, paidAt),
+    closeOpenSharesStmt(env, job.id),
   ];
   if (release) stmts.push(...releaseStmts(env, job, release, user.name, now));
   await env.DB.batch(stmts);
@@ -329,8 +339,12 @@ export async function setReleaseApproval(env, company, user, job, approved, note
 
 export async function cancelJob(env, company, user, job, reason) {
   if (job.paid_minor > 0) throw bad('This job has a payment. Void the payment first.');
+  if (job.status === 'passed') throw bad(`This job was passed to ${job.passed_to || 'another company'}`);
   const now = nowMs(env);
-  await env.DB.prepare("UPDATE jobs SET status = 'cancelled', closed = 1, held_kind = NULL, updated_at = ? WHERE id = ?").bind(now, job.id).run();
+  await env.DB.batch([
+    env.DB.prepare("UPDATE jobs SET status = 'cancelled', closed = 1, held_kind = NULL, updated_at = ? WHERE id = ?").bind(now, job.id),
+    closeOpenSharesStmt(env, job.id),
+  ]);
   await addEvent(env, job.id, user.name, `Cancelled${reason ? `: ${reason}` : ''}`, now);
   return getJob(env, company.id, job.id);
 }
@@ -349,6 +363,7 @@ export async function deleteJob(env, company, job) {
     env.DB.prepare('DELETE FROM job_events WHERE job_id = ?').bind(job.id),
     env.DB.prepare('DELETE FROM payments WHERE job_id = ? AND company_id = ?').bind(job.id, company.id),
     env.DB.prepare('DELETE FROM jobs WHERE id = ? AND company_id = ?').bind(job.id, company.id),
+    closeOpenSharesStmt(env, job.id),
   ]);
   // Photo files kept in R2 (when it is switched on): best effort, the job is already gone.
   if (env.PHOTOS) {

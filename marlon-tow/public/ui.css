@@ -300,3 +300,30 @@ input.ai { border-color: var(--green); }
 .mute { flex: none; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 10px; padding: 7px 10px; font: inherit; font-size: 14px; cursor: pointer; }
 .welcome { text-align: center; padding: 26px 8px; }
 .welcome .ic { font-size: 54px; }
+
+/* Job sharing */
+.card.share-on { border: 2px solid var(--blue); }
+.card.offer { border-left: 4px solid var(--accent); }
+.card.offer .t { font-size: 16px; margin-bottom: 4px; }
+.card.offer .s { color: var(--soft); font-size: 13.5px; margin-top: 2px; }
+.card.offer .btns { margin-top: 10px; }
+
+/* Live truck map */
+.truck-pin span { display: inline-flex; align-items: center; gap: 2px; padding: 3px 7px; border-radius: 999px; color: #fff; font-size: 13px; font-weight: 800; box-shadow: 0 1px 4px rgba(0,0,0,.35); white-space: nowrap; }
+.truck-pin b { font-size: 11px; }
+.truck-dot { flex: none; width: 34px; height: 34px; border-radius: 50%; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; }
+.map .leaflet-popup-content { font-size: 14px; }
+
+/* Talking job slip */
+.mic { display: flex; align-items: center; gap: 14px; width: 100%; border: 2px dashed var(--accent); background: var(--card); color: var(--text); border-radius: 18px; padding: 16px; font: inherit; text-align: left; cursor: pointer; margin-bottom: 14px; }
+.mic .ring { flex: none; width: 64px; height: 64px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: flex; align-items: center; justify-content: center; font-size: 30px; }
+.mic b { display: block; font-size: 17px; }
+.mic small { color: var(--soft); }
+.mic.live { border-style: solid; }
+.mic.live .ring { animation: micpulse 1.1s ease-in-out infinite; }
+.mic:disabled { opacity: .6; }
+@keyframes micpulse { 0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(245, 165, 36, .55); } 50% { transform: scale(1.06); box-shadow: 0 0 0 12px rgba(245, 165, 36, 0); } }
+.heard { background: var(--card2); border-radius: 12px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; }
+.heard q { font-style: italic; }
+.types.pulse .type { animation: micpulse 1.1s ease-in-out 3; }
+.btns.col { grid-template-columns: 1fr; }

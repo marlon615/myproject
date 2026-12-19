@@ -3,6 +3,8 @@ import {
   createJob, updateJob, dropOff, takePayment, releaseVehicle, setReleaseApproval, cancelJob, deleteJob, voidPayment, getJob, jobView,
 } from '../lib/jobs.js';
 import { receiptPdf, signatureImage } from '../lib/pdf.js';
+import { proofPdf } from '../lib/proof.js';
+import * as Share from '../lib/share.js';
 import { HttpError, bad, json, notFound, nowMs, readJson, str, idParam, bool } from '../lib/util.js';
 import { computeBill, localParts, addDays, weekStart, monthStart, receiptNo, jobNo, vehicleName, PAY_METHODS } from '../../public/shared/core.js';
 
@@ -41,6 +43,31 @@ async function applyOp(ctx, op) {
       // that app showed and recorded it as cash, so keep it as cash rather than lose the payment.
       const r = await takePayment(env, company, user, job, d.method ? d : { ...d, method: 'cash' });
       return { job: jobView(r.job, company, now), payment: paymentView(r.payment, ctx.baseUrl) };
+    }
+    case 'share.offer': {
+      const s = await Share.offer(env, company, user, d);
+      const j = await getJob(env, company.id, s.from_job_id);
+      return { job: jobView(j, company, now), share: await Share.shareState(env, j.id, now) };
+    }
+    case 'share.withdraw': {
+      const s = await Share.withdraw(env, company, user, d);
+      const j = await env.DB.prepare('SELECT * FROM jobs WHERE id = ?').bind(s.from_job_id).first();
+      return j ? { job: jobView(j, company, now), share: await Share.shareState(env, j.id, now) } : {};
+    }
+    case 'share.accept': {
+      const j = await Share.accept(env, company, user, d);
+      return { job: jobView(j, company, now) };
+    }
+    case 'share.decline':
+      await Share.decline(env, company, user, d);
+      return {};
+    case 'share.settings': {
+      if (user.role !== 'boss') throw new HttpError(403, 'Only the boss can change job sharing', 'forbidden');
+      const set = Share.cleanSharing(d, company);
+      const keys = Object.keys(set);
+      if (keys.length) await env.DB.prepare(`UPDATE companies SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).bind(...keys.map((k) => set[k]), company.id).run();
+      Object.assign(company, set); // later changes in the same send see the new settings
+      return { sharing: { on: !!company.share_on, free: !!company.share_free, has_base: company.base_lat != null } };
     }
     default:
       throw bad('Unknown change');
@@ -121,7 +148,9 @@ export async function list({ env, url, company, user }) {
     where.push(`(UPPER(j.plate) LIKE ? OR UPPER(j.make) LIKE ? OR UPPER(j.owner_name) LIKE ? OR UPPER(j.vehicle_desc) LIKE ? OR j.job_no = ? OR j.id IN (SELECT job_id FROM payments WHERE company_id = ? AND receipt_no = ?))`);
     args.push(like, like, like, like, jobNoQ, company.id, receiptQ);
   }
-  const rows = (await env.DB.prepare(`SELECT j.*, u.name AS driver_name, t.name AS truck_name FROM jobs j
+  const offerSince = Math.floor(now - Share.OFFER_TTL_MS);
+  const rows = (await env.DB.prepare(`SELECT j.*, u.name AS driver_name, t.name AS truck_name,
+    (SELECT 1 FROM job_shares s WHERE s.from_job_id = j.id AND s.status = 'open' AND s.created_at > ${offerSince} LIMIT 1) AS offer_open FROM jobs j
     LEFT JOIN users u ON u.id = j.driver_id LEFT JOIN trucks t ON t.id = j.truck_id
     WHERE ${where.join(' AND ')} ORDER BY j.picked_up_at DESC LIMIT 200`).bind(...args).all()).results;
   const today = localParts(company.timezone, now).date;
@@ -141,8 +170,10 @@ export async function get({ env, company, user, params, baseUrl }) {
     env.DB.prepare('SELECT id, content_type, size, created_at FROM photos WHERE job_id = ? ORDER BY created_at').bind(j.id).all(),
     env.DB.prepare('SELECT at, who, text FROM job_events WHERE job_id = ? ORDER BY at, id').bind(j.id).all(),
   ]);
+  const share = user.role === 'boss' ? await Share.shareState(env, j.id, nowMs(env)) : null;
   return json({
     job: jobView(j, company, nowMs(env), { full: true }),
+    share,
     payments: payments.results.map((p) => paymentView(p, baseUrl)),
     photos: photos.results,
     events: events.results,
@@ -243,6 +274,48 @@ export async function receiptResponse(env, company, payment, baseUrl) {
   });
 }
 
+const PROOF_MAX_PHOTOS = 40;
+const PROOF_MAX_BYTES = 40 * 1024 * 1024;
+
+/** The photo's bytes, from R2 or from D1. Null if it can't be found. */
+async function photoBytes(env, p) {
+  if (p.r2_key.startsWith('db:')) {
+    const row = await env.DB.prepare('SELECT data FROM photo_data WHERE photo_id = ?').bind(p.id).first();
+    return row ? new Uint8Array(row.data) : null;
+  }
+  if (!env.PHOTOS) return null;
+  const obj = await env.PHOTOS.get(p.r2_key);
+  return obj ? new Uint8Array(await obj.arrayBuffer()) : null;
+}
+
+/** The proof pack: one PDF with everything on the job and every photo, for an insurer or the car owner. */
+export async function proofPack({ env, company, user, params }) {
+  const j = await env.DB.prepare(`SELECT j.*, u.name AS driver_name, t.name AS truck_name FROM jobs j
+    LEFT JOIN users u ON u.id = j.driver_id LEFT JOIN trucks t ON t.id = j.truck_id WHERE j.id = ? AND j.company_id = ?`).bind(params.id, company.id).first();
+  if (!j) throw notFound('Job not found');
+  const now = nowMs(env);
+  const [payments, photoRows, events] = await Promise.all([
+    env.DB.prepare('SELECT receipt_no, amount_minor, method, paid_at, void FROM payments WHERE job_id = ? ORDER BY paid_at').bind(j.id).all(),
+    env.DB.prepare('SELECT id, r2_key, content_type, size, created_at FROM photos WHERE job_id = ? ORDER BY created_at').bind(j.id).all(),
+    env.DB.prepare('SELECT at, who, text FROM job_events WHERE job_id = ? ORDER BY at, id').bind(j.id).all(),
+  ]);
+  const photos = [];
+  let total = 0;
+  for (const p of photoRows.results) {
+    const over = photos.length >= PROOF_MAX_PHOTOS || total + (p.size || 0) > PROOF_MAX_BYTES;
+    const bytes = over ? null : await photoBytes(env, p).catch(() => null);
+    if (bytes) total += bytes.length;
+    photos.push({ id: p.id, created_at: p.created_at, content_type: p.content_type, bytes });
+  }
+  const signature = j.signature ? await signatureImage(j.signature).catch(() => null) : null;
+  const view = jobView(j, company, now, { full: true });
+  const bytes = proofPdf({ company, job: { ...j, driver_name: j.driver_name, truck_name: j.truck_name }, bill: view.bill, photos, events: events.results, payments: payments.results, signature, madeAt: now, by: user.name });
+  const name = `proof-of-tow-${j.job_no ? jobNo(j.job_no) : j.id}.pdf`;
+  return new Response(bytes, {
+    headers: { 'content-type': 'application/pdf', 'content-disposition': `inline; filename="${name}"`, 'cache-control': 'private, no-store' },
+  });
+}
+
 export async function paymentPdf({ env, company, params, baseUrl }) {
   const p = await env.DB.prepare('SELECT * FROM payments WHERE id = ? AND company_id = ?').bind(params.id, company.id).first();
   if (!p) throw notFound('Receipt not found');
@@ -273,9 +346,9 @@ export async function dashboard({ env, company }) {
   const today = localParts(company.timezone, now).date;
   const ws = weekStart(today);
   const ms = monthStart(today);
-  const [recent, held, people, dayPay, weekPay, monthPay, money, daily] = await Promise.all([
+  const [recent, held, people, dayPay, weekPay, monthPay, money, daily, offers] = await Promise.all([
     env.DB.prepare(`SELECT j.*, u.name AS driver_name, t.name AS truck_name FROM jobs j LEFT JOIN users u ON u.id = j.driver_id LEFT JOIN trucks t ON t.id = j.truck_id
-      WHERE j.company_id = ? AND j.picked_up_at >= ? AND j.status != 'cancelled' ORDER BY j.picked_up_at DESC`).bind(company.id, now - 2 * 86400000).all(),
+      WHERE j.company_id = ? AND j.picked_up_at >= ? AND j.status NOT IN ('cancelled', 'passed') ORDER BY j.picked_up_at DESC`).bind(company.id, now - 2 * 86400000).all(),
     env.DB.prepare("SELECT j.*, p.name AS place_name FROM jobs j LEFT JOIN places p ON p.id = j.place_id WHERE j.company_id = ? AND j.status = 'held'").bind(company.id).all(),
     env.DB.prepare('SELECT id, name, role FROM users WHERE company_id = ? AND active = 1 ORDER BY name').bind(company.id).all(),
     paidBetween(env, company.id, today, today),
@@ -283,6 +356,7 @@ export async function dashboard({ env, company }) {
     paidBetween(env, company.id, ms, today),
     owed(env, company, now),
     env.DB.prepare('SELECT paid_date, SUM(amount_minor) AS total FROM payments WHERE company_id = ? AND void = 0 AND paid_date >= ? AND paid_date <= ? GROUP BY paid_date').bind(company.id, addDays(today, -6), today).all(),
+    Share.offersFor(env, company, now),
   ]);
   const todays = recent.results.filter((j) => localParts(company.timezone, j.picked_up_at).date === today);
   const heldJobs = held.results.map((j) => jobView(j, company, now));
@@ -310,6 +384,7 @@ export async function dashboard({ env, company }) {
     owed: money,
     drivers,
     prices_set: !!company.prices_set,
+    share: { on: !!company.share_on, free: !!company.share_free, has_base: company.base_lat != null, offers },
   });
 }
 

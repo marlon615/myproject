@@ -176,10 +176,12 @@ export class Offline {
   apply(v, op) {
     const c = this.ctx?.company;
     const d = op.data;
-    if (op.kind === 'job.create') {
+    if (op.kind === 'job.create' || op.kind === 'share.accept') {
+      // A job taken from another company starts from the offer's details, as the server makes it.
+      const base = op.kind === 'share.accept' ? { ...(d.offer || {}), id: d.job_id, shared_from: d.from_name || null } : d;
       v = {
-        ...d, status: 'towing', job_no_text: 'Not sent yet', prices: c?.prices, extras: d.extras || {}, paid_minor: 0, adjust_minor: 0,
-        picked_up_at: d.picked_up_at || op.created_at, created_at: op.created_at, local: true, pending_payments: [],
+        ...base, status: 'towing', job_no_text: 'Not sent yet', prices: c?.prices, extras: d.extras || {}, paid_minor: 0, adjust_minor: 0,
+        picked_up_at: (op.kind === 'job.create' && d.picked_up_at) || op.created_at, created_at: op.created_at, local: true, pending_payments: [],
       };
     } else if (!v) {
       return null;
@@ -195,6 +197,12 @@ export class Offline {
       v.status = v.held_kind ? 'held' : 'delivered';
       v.storage_from = place?.kind === 'yard' ? v.dropped_at : null;
       if (d.distance_x100 != null) v.distance_x100 = d.distance_x100;
+    } else if (op.kind === 'share.offer') {
+      v.share = { id: d.share_id, status: 'open', sent_to: (d.to || []).length, declined: 0, created_at: op.created_at, expires_at: op.created_at + 3 * 3600000, taken_by: null };
+      v.offer_open = 1;
+    } else if (op.kind === 'share.withdraw') {
+      if (v.share) v.share = { ...v.share, status: 'withdrawn' };
+      v.offer_open = 0;
     } else if (op.kind === 'payment.create') {
       v.paid_minor = (v.paid_minor || 0) + (d.amount_minor || 0);
       v.pending_payments = [...(v.pending_payments || []), { id: d.id, amount_minor: d.amount_minor, method: d.method, paid_at: d.paid_at }];
@@ -248,7 +256,8 @@ export class Offline {
         for (const r of res.results) {
           const op = ops.find((o) => o.op_id === r.op_id);
           if (!op) continue;
-          if (r.job) await db.put('jobs', r.job);
+          if (r.job) await db.put('jobs', r.share !== undefined ? { ...r.job, share: r.share } : r.job);
+          if (r.sharing) await db.put('kv', { k: 'sharing', v: r.sharing });
           if (r.payment) await db.put('kv', { k: 'payment:' + r.payment.id, v: r.payment });
           if (!r.ok) await db.put('failed', { op_id: op.op_id, kind: op.kind, data: op.data, error: r.error, at: Date.now() });
           await db.del('outbox', op.op_id);
@@ -264,7 +273,7 @@ export class Offline {
 
   async uploadPhotos() {
     const photos = await db.all('photos');
-    const waiting = new Set((await db.all('outbox')).filter((o) => o.kind === 'job.create').map((o) => o.data.id));
+    const waiting = new Set((await db.all('outbox')).filter((o) => o.kind === 'job.create' || o.kind === 'share.accept').map((o) => o.data.id || o.data.job_id));
     for (const p of photos) {
       if (waiting.has(p.job_id)) continue;
       let res;

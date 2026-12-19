@@ -78,23 +78,11 @@ export async function connect(env, { client_id, secret, mode }, site) {
     if (same && old.plans?.[plan.id] && old.prices?.[plan.id] === price) {
       s.plans[plan.id] = old.plans[plan.id];
     } else {
-      const r = await pp(env, s, 'POST', '/v1/billing/plans', {
-        product_id: s.product_id,
-        name: `Marlon Tow ${plan.name}`,
-        description: `${plan.trucks}, unlimited drivers and tows, billed monthly`,
-        status: 'ACTIVE',
-        billing_cycles: [{
-          frequency: { interval_unit: 'MONTH', interval_count: 1 },
-          tenure_type: 'REGULAR', sequence: 1, total_cycles: 0,
-          pricing_scheme: { fixed_price: { value: price, currency_code: 'USD' } },
-        }],
-        payment_preferences: { auto_bill_outstanding: true, setup_fee_failure_action: 'CONTINUE', payment_failure_threshold: 3 },
-      });
-      if (!r.ok) throw new HttpError(502, `PayPal would not make the ${plan.name} plan: ` + ppMessage(r), 'paypal_plan');
-      s.plans[plan.id] = r.data.id;
+      s.plans[plan.id] = await makePlan(env, s, plan, price);
     }
     s.prices = { ...(s.prices || {}), [plan.id]: price };
   }
+  if (same) s.old_plans = { ...(old.old_plans || {}), ...oldIds(old, s) };
   // The webhook tells the site about each monthly payment and any cancel.
   const url = site + '/api/paypal/webhook';
   let webhookId = same && old.webhook_url === url ? old.webhook_id : null;
@@ -113,6 +101,54 @@ export async function connect(env, { client_id, secret, mode }, site) {
   return s;
 }
 
+async function makePlan(env, s, plan, price) {
+  const r = await pp(env, s, 'POST', '/v1/billing/plans', {
+    product_id: s.product_id,
+    name: `Marlon Tow ${plan.name}`,
+    description: `${plan.trucks}, unlimited drivers and tows, billed monthly`,
+    status: 'ACTIVE',
+    billing_cycles: [{
+      frequency: { interval_unit: 'MONTH', interval_count: 1 },
+      tenure_type: 'REGULAR', sequence: 1, total_cycles: 0,
+      pricing_scheme: { fixed_price: { value: price, currency_code: 'USD' } },
+    }],
+    payment_preferences: { auto_bill_outstanding: true, setup_fee_failure_action: 'CONTINUE', payment_failure_threshold: 3 },
+  });
+  if (!r.ok) throw new HttpError(502, `PayPal would not make the ${plan.name} plan: ` + ppMessage(r), 'paypal_plan');
+  return r.data.id;
+}
+
+/** PayPal plan ids that were replaced (old prices), so a sign-up that started on one is still recognised. */
+function oldIds(before, after) {
+  const out = {};
+  for (const [id, pid] of Object.entries(before.plans || {})) if (pid && pid !== after.plans[id]) out[pid] = id;
+  return out;
+}
+
+/**
+ * When a plan's price changes (Dec 15: $34, $90, $235), PayPal is already connected with plans at the old prices.
+ * A PayPal plan's price can't be changed for new sign-ups, so a new plan is made at the new price the first time it
+ * is needed, and the owner does not have to connect PayPal again. Old subscriptions keep their own plan.
+ */
+export async function ensurePrices(env, s) {
+  const changed = PLANS.filter((plan) => s.prices?.[plan.id] !== (plan.price_cents / 100).toFixed(2) || !s.plans?.[plan.id]);
+  if (!changed.length) return s;
+  const before = { plans: { ...s.plans } };
+  for (const plan of changed) {
+    const price = (plan.price_cents / 100).toFixed(2);
+    s.plans[plan.id] = await makePlan(env, s, plan, price);
+    s.prices = { ...(s.prices || {}), [plan.id]: price };
+  }
+  s.old_plans = { ...(s.old_plans || {}), ...oldIds(before, s) };
+  await setSetting(env, 'paypal', JSON.stringify(s));
+  return s;
+}
+
+/** Is this PayPal plan id one of ours for this Marlon Tow plan (now, or at an older price)? */
+export function isOurPlan(s, planId, paypalPlanId) {
+  return !!paypalPlanId && (s.plans?.[planId] === paypalPlanId || s.old_plans?.[paypalPlanId] === planId);
+}
+
 export function ppMessage(r) {
   const d = r.data || {};
   return d.details?.[0]?.description || d.message || d.error_description || `error ${r.status}`;
@@ -120,6 +156,7 @@ export function ppMessage(r) {
 
 /** A subscription for one sign-up. The first payment is taken the day the free trial ends. */
 export async function createSubscription(env, s, signup, site) {
+  await ensurePrices(env, s);
   const body = {
     plan_id: s.plans[signup.plan],
     custom_id: signup.id,

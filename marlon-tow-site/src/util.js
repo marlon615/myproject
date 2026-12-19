@@ -95,9 +95,9 @@ export function addDays(date, n) {
 }
 
 export const PLANS = [
-  { id: 'solo', name: 'Solo', price_cents: 3900, trucks: '1 truck', max_trucks: 1 },
-  { id: 'fleet', name: 'Fleet', price_cents: 9900, trucks: 'Up to 10 trucks', max_trucks: 10 },
-  { id: 'enterprise', name: 'Enterprise', price_cents: 24900, trucks: 'Any number of trucks', max_trucks: null },
+  { id: 'solo', name: 'Solo', price_cents: 3400, trucks: '1 truck', max_trucks: 1 },
+  { id: 'fleet', name: 'Fleet', price_cents: 9000, trucks: 'Up to 10 trucks', max_trucks: 10 },
+  { id: 'enterprise', name: 'Enterprise', price_cents: 23500, trucks: 'Any number of trucks', max_trucks: null },
 ];
 export const planById = (id) => PLANS.find((p) => p.id === id) || null;
 

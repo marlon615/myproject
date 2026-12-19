@@ -82,7 +82,7 @@ export async function find({ env, url, company }) {
   if (!rows.length) {
     const plate = q.toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (plate.length >= 2) {
-      rows = (await env.DB.prepare("SELECT * FROM jobs WHERE company_id = ? AND REPLACE(REPLACE(UPPER(plate), ' ', ''), '-', '') = ? AND status != 'cancelled' ORDER BY picked_up_at DESC LIMIT 10").bind(company.id, plate).all()).results;
+      rows = (await env.DB.prepare("SELECT * FROM jobs WHERE company_id = ? AND REPLACE(REPLACE(UPPER(plate), ' ', ''), '-', '') = ? AND status NOT IN ('cancelled', 'passed') ORDER BY picked_up_at DESC LIMIT 10").bind(company.id, plate).all()).results;
     }
   }
   return json({ jobs: rows.map((j) => poundView(j, company, now)) });

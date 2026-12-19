@@ -11,7 +11,7 @@ async function ownerLogin(env) {
 }
 
 test('Owner dashboard: only with the owner key; lists every company, its plan and payments', async () => {
-  const env = makeEnv({ PAYPAL_LINK: 'https://www.paypal.com/ncp/payment/TEST' });
+  const env = makeEnv();
   const a = await signup(env);
   const b = await signup(env, { country: 'JM', timezone: 'America/Jamaica' });
   await makeJob(env, a.client);
@@ -21,8 +21,8 @@ test('Owner dashboard: only with the owner key; lists every company, its plan an
   let o = (await call(env, 'GET', '/api/owner/overview', { client: owner })).data;
   assert.equal(o.totals.companies, 2);
   assert.equal(o.totals.trial, 2);
-  assert.equal(o.paypal_link, 'https://www.paypal.com/ncp/payment/TEST');
-  assert.deepEqual(o.plans.map((p) => [p.id, p.price_usd_cents, p.max_trucks]), [['solo', 3900, 1], ['fleet', 9900, 10], ['enterprise', 24900, null]]);
+  assert.equal(o.paypal.connected, false);
+  assert.deepEqual(o.plans.map((p) => [p.id, p.price_usd_cents, p.max_trucks]), [['solo', 3400, 1], ['fleet', 9000, 10], ['enterprise', 23500, null]]);
   const rowA = o.companies.find((c) => c.id === a.me.company.id);
   assert.equal(rowA.jobs_all, 1);
   assert.equal(rowA.country_name, 'United States');
@@ -77,7 +77,7 @@ test('Trial ends, 3 grace days, then the app pauses until paid; paying opens it 
   const owner = await ownerLogin(env);
   assert.equal((await call(env, 'POST', `/api/owner/companies/${me.company.id}/trial`, { client: owner, body: { days: 7 } })).data.trial_ends, '2027-01-08');
   assert.equal((await call(env, 'GET', '/api/jobs', { client })).status, 200);
-  await call(env, 'POST', `/api/owner/companies/${me.company.id}/paid`, { client: owner, body: { months: 1, amount_cents: 3900 } });
+  await call(env, 'POST', `/api/owner/companies/${me.company.id}/paid`, { client: owner, body: { months: 1, amount_cents: 3400 } });
   assert.equal((await call(env, 'GET', '/api/me', { client })).data.access.state, 'paid');
 });
 

@@ -24,7 +24,7 @@ test('packed build: every page and file is served from inside the Worker', async
   assert.match(bundle.headers.get('cache-control'), /immutable/);
   const code = await bundle.text();
   assert.doesNotMatch(code, /^import |\bimport\s*\{[^}]*\}\s*from\s*['"]\./m, 'no imports left: everything is in the one file');
-  const sources = ['app.js', 'common.js', 'offline.js', 'app/state.js', 'app/jobs.js', 'app/boss.js', 'app/settings.js', 'shared/core.js', 'shared/countries.js', 'vendor/qrcode.js']
+  const sources = ['app.js', 'common.js', 'offline.js', 'app/state.js', 'app/jobs.js', 'app/boss.js', 'app/settings.js', 'app/setup.js', 'app/share.js', 'app/track.js', 'app/proof.js', 'app/voice.js', 'shared/core.js', 'shared/countries.js', 'shared/speech.js', 'vendor/qrcode.js']
     .reduce((n, f) => n + readFileSync(new URL('../public/' + f, import.meta.url)).length, 0);
   assert.ok(code.length < sources * 0.7, `minified: ${code.length} bytes from ${sources}`);
   assert.doesNotMatch(code, /^\s*\/\/ /m, 'no comments left');

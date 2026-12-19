@@ -4,6 +4,7 @@ import { accessState } from '../lib/access.js';
 import { HttpError, bad, json, notFound, nowMs, randomId, randomToken, readJson, str, int, timingSafeEqual } from '../lib/util.js';
 import { localParts, addDays, monthStart } from '../../public/shared/core.js';
 import { countryInfo } from '../../public/shared/countries.js';
+import { paypalStatus } from '../lib/paypal.js';
 
 export async function login({ request, env }) {
   if (!(await rateLimit(env, 'owner:' + clientIp(request), 10, 900000))) throw new HttpError(429, 'Too many tries. Wait 15 minutes.', 'rate');
@@ -75,7 +76,7 @@ export async function overview({ env }) {
     },
     companies: list,
     plans: plans.results,
-    paypal_link: env.PAYPAL_LINK || null,
+    paypal: await paypalStatus(env),
   });
 }
 
