@@ -1,0 +1,34 @@
+# Marlon Tally (M. D. Williams Enterprise) on Cloudflare Workers + D1.
+# Its own Worker and its own database, separate from the other Marlon apps.
+name = "marlon-tally"
+main = "src/packed.js"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+preview_urls = false
+
+# Web files are packed into the Worker (npm run pack), so there is no [assets] block.
+
+[[d1_databases]]
+binding = "DB"
+database_name = "marlon_tally_db"
+# Fill in after `npx wrangler d1 create marlon_tally_db` (done when going live, after Marlon's yes).
+database_id = "58e92b7b-2d6f-460d-8d8a-dd5c5f914c28"
+migrations_dir = "migrations"
+
+[triggers]
+# Once a day at 08:00 UTC: tidy expired sign-ins and old sign-in counters.
+crons = ["0 8 * * *"]
+
+[observability]
+enabled = true
+
+[vars]
+APP_URL = "https://marlon-tally.marlon615.workers.dev"
+GRACE_DAYS = "3"
+# Shown on the website (Contact us, Power Dashboard) and in the boss dashboard.
+SUPPORT_EMAIL = "marlonappsales@gmail.com"
+
+# Secret, set with `npx wrangler secret put OWNER_KEY` (16+ characters). Never put it in this file.
+#   OWNER_KEY  - your private key for the owner dashboard at /owner
+# PayPal's Client ID and Secret are pasted on the owner dashboard (kept encrypted with OWNER_KEY), not here.

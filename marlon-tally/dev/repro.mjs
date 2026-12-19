@@ -1,0 +1,15 @@
+import * as tf from '@tensorflow/tfjs-node';
+import { createCanvas } from '@napi-rs/canvas';
+import { tin, bg, W, H } from './video.mjs';
+import { teach, count } from '../public/shared/vision2.js';
+const model = await tf.loadGraphModel('file:///home/user/model/model.json');
+const img = (draw) => { const cv = createCanvas(W, H); draw(cv.getContext('2d')); const d = cv.getContext('2d').getImageData(0, 0, W, H).data; const a = new Uint8Array(W * H * 3); for (let i = 0, j = 0; i < d.length; i += 4) { a[j++] = d[i]; a[j++] = d[i + 1]; a[j++] = d[i + 2]; } return tf.tensor3d(a, [H, W, 3], 'int32'); };
+const close = img((ctx) => { bg(ctx); tin(ctx, 245, 100, 150, 230); });
+const row = img((ctx) => { bg(ctx); for (let i = 0; i < 6; i++) tin(ctx, 18 + i * 66, 230, 60, 85); for (let i = 0; i < 3; i++) tin(ctx, 430 + i * 66, 230, 60, 85, 'ginger'); });
+const box = JSON.parse(process.argv[2] || '{"x":0.36,"y":0.18,"w":0.28,"h":0.52}');
+const t = await teach(tf, model, close, box);
+const products = [{ id: 'betty', faces: t.faces, colours: process.env.NOCOL ? [] : [t.colour] }];
+const opts = JSON.parse(process.argv[3] || '{}');
+const r = await count(tf, model, row, products, { longSide: 640, ...opts });
+console.log('count', JSON.stringify(r.counts), 'ms', r.ms);
+for (const f of r.found) console.log(f.score, Object.values(f.box).map((v) => v.toFixed(2)).join(' '));

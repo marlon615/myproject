@@ -1,0 +1,15 @@
+import { chromium } from '/home/user/pw/node_modules/playwright-core/index.mjs';
+import { readFileSync } from 'node:fs';
+const BASE = 'http://localhost:8787';
+const st = JSON.parse(readFileSync('/tmp/seed.json', 'utf8'));
+const s2 = JSON.parse(readFileSync('/tmp/seed2.json', 'utf8'));
+const post = async (p, body) => { const r = await fetch(BASE + p, { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE, cookie: st.boss }, body: JSON.stringify(body) }); return r.json(); };
+await post(`/api/counts/${s2.cid}/approve`, { anyway: true });
+const sh = await post(`/api/counts/${s2.cid}/share`, {});
+console.log(sh);
+const b = await chromium.launch({ executablePath: '/home/user/pw/chrome-headless-shell-linux64/chrome-headless-shell' });
+const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true });
+const p = await ctx.newPage(); p.on('pageerror', (e) => console.log('ERR', e.message));
+await p.goto(BASE + sh.link.replace(/^https?:\/\/[^/]+/, '')); await p.waitForTimeout(2000);
+await p.screenshot({ path: '/tmp/shots/report.png', fullPage: true });
+await b.close();

@@ -1,0 +1,28 @@
+{
+  "name": "marlon-tally",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Marlon Tally: stock taking with the phone camera, and the whole report after the count. M. D. Williams Enterprise.",
+  "scripts": {
+    "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=spec test/*.test.js",
+    "dev": "node scripts/pack-assets.cjs && wrangler dev",
+    "db:migrate:local": "wrangler d1 migrations apply marlon_tally_db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply marlon_tally_db --remote",
+    "deploy": "node scripts/pack-assets.cjs && wrangler deploy",
+    "check": "node scripts/pack-assets.cjs && wrangler deploy --dry-run --outdir dist",
+    "pack": "node scripts/pack-assets.cjs"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
+    "@tensorflow/tfjs": "^4.22.0",
+    "@tensorflow/tfjs-node": "^4.22.0",
+    "esbuild": "^0.28.2",
+    "fake-indexeddb": "^6.2.9",
+    "jsdom": "^31.3.0",
+    "xlsx": "^0.18.5"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  }
+}
